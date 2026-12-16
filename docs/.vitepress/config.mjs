@@ -47,7 +47,8 @@ export default defineConfig({
         const html = fence(...args)
         if (!path) return html
         const caption = '<span class="source-file">' + md.utils.escapeHtml(path) + '</span>'
-        return html.replace('<span class="lang">', caption + '<span class="lang">')
+        // VitePress 从复制按钮后的第二个元素读取代码，文件名应放在按钮前。
+        return html.replace('<button ', () => caption + '<button ')
       }
     }
   },
