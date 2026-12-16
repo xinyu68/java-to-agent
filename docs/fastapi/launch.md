@@ -1,0 +1,42 @@
+# 在 PyCharm 启动与调试
+
+上一章测试客户端直接调用应用。现在让 Uvicorn 在本机监听端口，通过浏览器调试一个真实的 HTTP 接口。它会一直运行到你点击 Stop。
+
+## 第一次启动服务
+
+1. 在 Python Packages 面板检查 `fastapi`、`uvicorn`、`httpx` 三项能否找到。若无法导入，先按[依赖排查](../engineering/dependencies)检查解释器。
+2. 在 Project 树右键 `web/f02_launch.py`，选 **Run**。看到 `Application startup complete` 后，打开 [本机接口文档](http://127.0.0.1:8000/docs)。
+3. 展开绿色或蓝色的接口条目，选 `GET /documents/{doc_id}`，点击 **Try it out**，在 doc_id 填 7，点 **Execute**。在 Server response 中找状态码、响应头、响应体。
+4. 切换到 [OpenAPI 描述](http://127.0.0.1:8000/openapi.json)，在 `paths` 下搜索 `doc_id`。文档里输入框的类型和必填标记来自这份描述。
+
+<<< @/../examples/web/f02_launch.py [web/f02_launch.py]
+
+## 调试真实请求
+
+先停止 Run 面板里的进程，在 `return` 行打断点，右键脚本选 **Debug**。刷新文档页面本身不会调用业务函数，还需点 Execute。暂停后看 `doc_id` 是数字，点击 Resume，等待浏览器显示响应。
+
+应用对象负责路由，Uvicorn 负责监听和传输。这里把 `uvicorn.run` 放在入口保护里，导入 `app` 执行测试时不会顺便启动服务器。调试时只启一个进程，避免断点落在重载出来的子进程上。
+
+## 启动报错先看哪里
+
+- `WinError 10048` 或 `Address already in use` 表示端口已占用。先找前一份 Run 配置点 Stop，或把示例端口改成 8001 并同步改访问地址。
+- `Connection refused` 时检查进程是否仍存活、端口是否一致。
+- 假如 /docs 的静态资源因网络策略不可用，直接访问 [示例 GET](http://127.0.0.1:8000/documents/7) 或运行配套 TestClient 实验。教程站搜索和代码阅读本身使用本地资源。
+
+## 自己动手
+
+给函数增加 `verbose: bool = False`，当它为真时才返回 `source` 字段。修改源码后停止并重新启动，再打开文档。
+
+::: details 展开参考解法与验收结果
+```python
+def read_document(doc_id: int, verbose: bool = False):
+    doc = {"id": doc_id, "title": "接口规范"}
+    if verbose:
+        doc["source"] = "guide.md"
+    return doc
+```
+
+保留原有装饰器。分别访问 `/documents/7` 和 `/documents/7?verbose=true`。只有后者多出来源。实验完成后在 PyCharm 停止服务，释放端口。
+:::
+
+延伸阅读 · [官方调试说明](https://fastapi.tiangolo.com/zh/tutorial/debugging/)

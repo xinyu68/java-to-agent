@@ -1,0 +1,16 @@
+{
+  "name": "java-to-agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/bundle.mjs && vitepress dev docs",
+    "build": "node scripts/bundle.mjs && vitepress build docs",
+    "preview": "node scripts/serve.mjs"
+  },
+  "devDependencies": {
+    "fflate": "0.8.2",
+    "@lucide/vue": "1.93.0",
+    "vitepress": "1.6.4",
+    "vue": "3.5.47"
+  }
+}

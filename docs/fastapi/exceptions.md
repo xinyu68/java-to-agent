@@ -1,0 +1,34 @@
+# HTTP 错误与统一异常处理
+
+查不到文档时，业务函数知道资源缺失，调用者可能是 HTTP 请求，也可能是批处理。保持业务异常独立，在 HTTP 边界统一翻译它。
+
+## 把领域错误变成 HTTP 响应
+
+<<< @/../examples/web/f07_exceptions.py [web/f07_exceptions.py]
+
+`MissingDocument` 只是 Python 异常。`@app.exception_handler` 注册了一个应用级处理函数，作用类似 Spring 的 `@RestControllerAdvice`。它接收当前请求和异常对象，返回 `JSONResponse`，状态码和字段由处理器明确指定。
+
+## 选状态码先看失败原因
+
+| 场景 | 常用状态 | 客户端动作 |
+|---|---|---|
+| 路径编号不符合类型 | 422 | 修正输入 |
+| 凭据缺失或无效 | 401 | 重新认证 |
+| 已认证但无权使用功能 | 403 | 申请权限 |
+| 资源不存在 | 404 | 停止查这条记录 |
+| 同名键或版本冲突 | 409 | 刷新状态再决定 |
+| 上游暂时不可用 | 503 | 结合幂等性决定重试 |
+
+只在一个路由里出现的简单错误可以直接 `raise HTTPException(status_code=404, detail="文档不存在")`。记得使用 `raise`。直接把异常对象当成正常返回值不会进入该异常处理流程。
+
+这个例子只统一了自定义异常。默认参数校验仍然使用 FastAPI 的 `detail` 数组，调用端要按自己的契约分别解析。
+
+## 自己动手
+
+让 `doc_id=0` 在进入业务层之前就失败。检查 0、8、7 对应的三个结果。
+
+::: details 展开参考解法与验收结果
+导入 `from fastapi import Path`，把签名改成 `def get_document(doc_id: int = Path(gt=0)):`。三个响应依次是 422、404、200。在 `find` 打断点，第一次请求不会到达它。
+:::
+
+延伸阅读 · [错误处理](https://fastapi.tiangolo.com/zh/tutorial/handling-errors/)

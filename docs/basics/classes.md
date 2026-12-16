@@ -1,0 +1,58 @@
+# 类、实例与数据类
+
+文档有编号、标题和标签。用普通字典表示时，拼错 `title` 往往要到执行路径命中才发现。把文档建模为数据类，可以让 IDE 展示字段、补全构造参数，并给领域行为一个明确位置。
+
+## 先手写一个普通类
+
+```python
+class Note:
+    def __init__(self, title: str):
+        self.title = title.strip()
+
+    def preview(self, size: int = 2) -> str:
+        return self.title[:size]
+
+
+note = Note("  检索系统设计  ")
+print(note.title)
+print(note.preview(), Note.preview(note, 2))
+```
+
+1. 执行 `class` 语句时创建类。执行 `Note(...)` 时创建实例，然后调用 `__init__` 初始化它。这里没有 `new`，`__init__` 也无需返回对象。
+2. `title` 是本次初始化的局部参数，`self.title` 是实例之后还能读取的属性。只写 `title = title.strip()` 会让下一行访问 `note.title` 失败。
+3. `self` 的作用类似 Java 的 `this`。定义方法时显式写出它，调用绑定到实例的方法时 Python 自动传入。最后两个调用都返回“检索”。
+
+当字段增加到十几个，逐个编写初始化、打印调试和比较方法就会很重复。下面保留业务方法，把这些常规工作交给 `dataclass`。
+
+## 用数据类创建文档
+
+<<< @/../examples/basics/b10_classes.py [basics/b10_classes.py]
+
+`@dataclass` 根据带注解的字段生成 `__init__`、展示字符串和相等比较等方法。普通类要自己在 `def __init__(self, title):` 内写 `self.title = title`。调用 `doc.preview` 时，解释器把当前实例作为第一个参数传入，方法体里用 `self` 取它。
+
+## 三个方法入口
+
+| 写法 | 隐式接收 | 这个例子中的用途 |
+|---|---|---|
+| 普通实例方法 | `self` | 根据当前对象生成摘要 |
+| `@property` | `self` | 以属性形式读取计算结果，调用处无括号 |
+| `@classmethod` | `cls` | 按输入行创建对象，子类调用时保留实际类型 |
+
+`field(default_factory=list)` 会为每个实例调用一次 `list()`。普通类的类属性若使用共享列表，修改时会影响所有实例。这里的 dataclass 如果直接用 `[]` 作为字段默认值，会在类定义时报 `ValueError`。这里的类型注解提供编辑器提示。工程化篇会用 Pydantic 在运行时校验来自用户的 JSON。
+
+## 自己动手
+
+添加实例方法 `add_tag`，空标签丢弃，同一标签只保留一次。
+
+::: details 展开参考解法与验收结果
+```python
+def add_tag(self, value: str) -> None:
+    tag = value.strip()
+    if tag and tag not in self.tags:
+        self.tags.append(tag)
+```
+
+把它缩进到类里。对 `doc` 连续传入 `" AI "` 和 `""`，结果仍为 `["AI"]`，`other.tags` 应为空。
+:::
+
+延伸阅读 · [数据类](https://docs.python.org/zh-cn/3.12/library/dataclasses.html)

@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!main.py
+!shelf/
+!shelf/*.py
+**/__pycache__

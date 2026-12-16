@@ -1,0 +1,61 @@
+# 路径、查询参数和请求体
+
+实现“在某个知识库中按关键字查文档”。把知识库 ID、最多返回条数、复杂筛选条件放到同一个函数中，再看 FastAPI 怎样找到它们。
+
+## 同时接收三类输入
+
+<<< @/../examples/web/f04_params.py [web/f04_params.py]
+
+对应的 HTTP 请求长这样。
+
+```http
+POST /libraries/3/search?limit=2 HTTP/1.1
+Content-Type: application/json
+
+{"query":"接口","tags":["后端"]}
+```
+
+- `library_id` 与路径模板同名，来自 URL 路径，类似 `@PathVariable`。
+- `limit` 在 `Query` 中声明，省略时为 10，类似 `@RequestParam`。`Annotated[int, Query(...)]` 同时保留 Python 类型和框架约束。
+- `payload` 的类型是 Pydantic 模型，解析自 JSON 请求体，类似 `@RequestBody`。只有一个普通请求体模型时，直接传字段对象即可。
+
+## 拆开一行带有 Annotated 的参数
+
+先只看 `limit: Annotated[int, Query(ge=1, le=50)] = 10`。从左往右读可以拆出四项。
+
+| 片段 | 谁使用它 | 控制什么 |
+|---|---|---|
+| `limit` | 框架和函数 | 默认从 URL 中寻找同名键 |
+| `int` | 类型检查工具和 FastAPI | 在路由内部拿到整数 |
+| `Query(ge=1, le=50)` | FastAPI | 指定来源和闭区间，`ge` 表示 ≥，`le` 表示 ≤ |
+| `= 10` | Python 和框架 | 没传时使用 10 |
+
+想观察发生了什么，把以下代码缩进到现有的 `with TestClient(app)` 内。每次只改变一个输入。
+
+```python
+for params in [{}, {"limit": "2"}, {"limit": 0}, {"limit": 51}, {"limit": ""}]:
+    response = client.post(url, params=params, json={"query": "接口"})
+    print(response.request.url, response.status_code, response.json())
+```
+
+前两个分别得到 10 和 2。后三个都是 422，错误类型分别对应低于下限、高于上限、无法转换成整数。最后的 `?limit=` 是一个显式提交的空字符串，所以不会使用默认值。
+
+### 请求体为什么不写 payload 这一层
+
+示例只有一个模型请求体，因此 `{"query":"接口"}` 就能匹配。若客户端已经约定了 `{"payload":{"query":"接口"}}`，可以从 `fastapi` 导入 `Body`，将参数改为 `payload: Annotated[Search, Body(embed=True)]`。重新运行后，原先的 JSON 会报缺失，嵌套格式才能通过。改完实验记得还原原始参数。
+
+## 为什么传了参数却说缺失
+
+把 `json=` 改成 `params=` 会把数据放入 URL。框架依然在请求体里查找 `Search`，结果是 422。读 `detail[0]["loc"]` 的第一项可以区分 `path`、`query` 和 `body`。参数类型允许 `None` 和调用时允许省略是两回事，后者还要看是否有默认值。
+
+`model_dump()` 适合把验证过的对象展开成字典。若已经拿到了 JSON 字符串，传给 `json=` 前先解析，否则服务会收到一个字符串而非对象。
+
+## 自己动手
+
+新增可选查询参数 `offset`，最小值为 0。测试传 -1 时，确认错误来自 query。
+
+::: details 展开参考解法与验收结果
+在函数末尾加入 `offset: Annotated[int, Query(ge=0)] = 0`，响应中增加 `"offset": offset`。发送 `client.post(url, params={"offset": -1}, json={"query": "接口"})`，错误路径应是 `["query", "offset"]`。
+:::
+
+延伸阅读 · [请求体](https://fastapi.tiangolo.com/zh/tutorial/body/) · [查询参数校验](https://fastapi.tiangolo.com/zh/tutorial/query-params-str-validations/)

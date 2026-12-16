@@ -1,0 +1,97 @@
+---
+title: 问题速查
+sidebar: false
+outline: [2, 2]
+---
+
+# 问题速查
+
+先找到最接近的现象，对照右侧的验证步骤。按 `Ctrl K` 也可以直接搜错误名、状态码、中文概念或函数名。
+
+[从 Java 写法查 Python](#java-map) · [核对旧教程写法](#old-code) · [示例版本](#versions)
+
+## 从 Java 写法查 Python {#java-map}
+
+| 已经熟悉的写法 | 这里该用什么 | 最容易弄混的地方 |
+|---|---|---|
+| `String.equals`、引用比较 | [`==` 与 `is`](./basics/objects) | 内容相等用 `==`，检查空值用 `is None` |
+| `ArrayList`、`HashMap`、`HashSet` | [list、dict、set](./basics/collections) | `{}` 是空字典，空集合要用 `set()` |
+| `Stream.filter().map()` | [推导式](./basics/comprehensions) | 临时结果太多时换[生成器](./basics/generators) |
+| 构造函数和 Lombok | [`__init__` 与 dataclass](./basics/classes) | 同一个类的多个实例应各有自己的标签列表 |
+| try-with-resources | [with](./basics/context) | 退出代码块时会执行清理逻辑 |
+| Maven 依赖与 Project SDK | [pyproject.toml、锁文件和解释器](./engineering/environment) | 先确认 PyCharm 选中了安装过依赖的环境 |
+| `CompletableFuture` | [asyncio.Task](./engineering/asyncio) | 拿到协程对象后需要等待或调度 |
+| DTO 与 Bean Validation | [Pydantic](./engineering/models) | 字段可为 None 与允许省略是两个条件 |
+| `@GetMapping` | [`@app.get(...)`](./fastapi/routing) | 模块执行时注册，匹配请求后才调用 |
+| `@PathVariable`、`@RequestParam`、`@RequestBody` | [路径、Query 和模型参数](./fastapi/params) | 422 要先看 `loc`，再看具体的类型限制 |
+| Spring 依赖注入 | [Depends](./fastapi/depends) | 一次请求中可复用依赖结果，不能当成进程单例 |
+| `@ControllerAdvice` | [异常处理器](./fastapi/exceptions) | 区分业务错误、请求错误和响应错误 |
+| `@Transactional` | [`with session.begin()`](./fastapi/transactions) | 捕获异常的位置会影响事务能否看到失败 |
+| JUnit 和 MockMvc | [pytest](./engineering/pytest)、[TestClient](./fastapi/testing) | 用显式夹具准备依赖，测试结束后撤销替换 |
+| `SseEmitter` | [EventSourceResponse](./fastapi/sse) | 收到第一段网络数据时可能还没有完整事件 |
+
+## PyCharm 与环境
+
+| 现象 | 先做一次检查 |
+|---|---|
+| ModuleNotFoundError，明明安装过包 | 在报错配置中打印 `sys.executable`，与 Settings → Python Interpreter 的路径比较。[检查环境](./basics/pycharm) |
+| ImportError 或 partially initialized module | 看 traceback 指向的第一个同名文件，打印 `模块名.__file__`，检查 `json.py` 之类的重名。[导入路径](./basics/imports) |
+| FileNotFoundError，换入口后读不到数据 | 比较 `Path.cwd()` 与 `Path(__file__).resolve().parent`。随代码分发的资源以模块目录定位。[文件与 JSON](./basics/files) |
+| TestClient 有依赖弃用提示 | 课程环境同时提供 HTTPX 和新版 Starlette 测试客户端依赖 httpx2，检查完整安装清单。[版本检查](./engineering/dependencies) |
+| pytest 没收集到测试 | 右键 `test_e12_parser.py`，选 Run pytest。确认文件和函数都有 `test_` 前缀，测试运行器指向同一解释器。[pytest](./engineering/pytest) |
+
+## 数据解析与校验
+
+| 现象 | 如何判断 |
+|---|---|
+| UnicodeDecodeError 或标题前多出不可见字符 | 先用 `repr` 查看开头。带 BOM 的 UTF-8 可用 `utf-8-sig`，真正损坏的字节需要单独报告。[断点实验](./engineering/debug) |
+| JSONDecodeError | 先确认输入是 JSON 文本。文件用 `json.load`，字符串用 `json.loads`。记录错误行和列。[JSON 读写](./basics/files) |
+| KeyError、字段值是 None | `get(key, default)` 仅对不存在的键使用默认值。核对字段是否允许 null。[字典](./basics/collections) |
+| 修改一个对象却改变另一个对象 | 检查是否复用了可变默认值或嵌套容器。[拷贝与索引](./basics/copies) |
+| ValidationError、字段未提交和 null 混淆 | 查看 `exc.errors()` 的 loc、type，并比较 `model_dump(exclude_unset=True)`。[模型校验](./engineering/validation) |
+
+## HTTP 与 FastAPI
+
+| 排查入口 | 处理方式 |
+|---|---|
+| WinError 10048、Address already in use | 检查运行中的第 2 章服务和根目录 main.py 是否都占用 8000。[运行调试](./fastapi/launch) |
+| 401、403、404 或越权 | 确认 Bearer 凭据及当前数据所有者。示例中 demo-b 读不到 demo-a 创建的记录。[认证和权限](./fastapi/auth) |
+| 405 Method Not Allowed | 核对 GET / POST，留意同一路径注册的方法以及固定路由顺序。[路由](./fastapi/routing) |
+| 413、415 或上传文件名缺失 | 检查文件字节数、扩展名和 multipart 表单字段名 `file`。[上传与下载](./fastapi/upload) |
+| 422 Unprocessable Entity | 查看 `detail[0].loc`。body 检查 JSON 结构，query 检查 URL 参数，path 检查编号和路由匹配。[四个复现实验](./fastapi/constraints) |
+| ResponseValidationError 或 500 | 检查服务返回值缺失的必填字段，用 TestClient 复现原始堆栈。[响应契约](./fastapi/response) |
+| Depends 被调用多次 | 比较是否同一次请求、同一依赖以及是否禁用了缓存。[依赖注入](./fastapi/depends) |
+
+## 核对旧教程写法 {#old-code}
+
+先用 [e02_environment.py](./engineering/environment) 确认运行环境，以下写法对应本工程版本。
+
+| 读到的代码或现象 | 本工程的处理 |
+|---|---|
+| `obj.dict()`、`obj.json()`、`parse_obj` | Pydantic 2 优先用 [model_dump、model_dump_json](./engineering/validation)、[model_validate](./engineering/models) |
+| `from pydantic import BaseSettings` | 从 [pydantic_settings](./engineering/settings) 导入 `BaseSettings`，安装包名带连字符 |
+| `@validator`、`@root_validator` | [field_validator、model_validator](./engineering/validation) 的签名和返回值要按校验时机重写 |
+| `asyncio.wait([fetch()])` | 先用 [create_task](./engineering/asyncio) 包装协程，再传任务集合 |
+| `session.query(...)` | SQLAlchemy 2 的示例用 [select 与 Session.scalars](./fastapi/orm) |
+| `@app.on_event("startup")` | 用 [lifespan](./fastapi/deploy) 集中创建资源，在 `yield` 之后释放 |
+
+官方说明 · [Pydantic 2 迁移](https://docs.pydantic.dev/latest/migration/) · [SQLAlchemy 2 会话](https://docs.sqlalchemy.org/en/20/orm/session_basics.html) · [FastAPI 生命周期](https://fastapi.tiangolo.com/advanced/events/)
+
+## 并发、存储与流式响应
+
+| 现象 | 处理方式 |
+|---|---|
+| coroutine was never awaited | 调用 async 函数后需要等待或调度它。脚本用 asyncio.run，正在运行的协程内直接 await。[协程](./engineering/asyncio) |
+| Passing coroutines is forbidden | 传给 asyncio.wait 的成员先用 create_task 调度，或用 gather 等待结果。[任务与超时](./engineering/bounds) |
+| 异步接口越写越慢 | 查找 async def 内的同步 HTTP、time.sleep 和大计算，逐段测量耗时。[阻塞排查](./fastapi/async) |
+| no such table 或回滚后 Session 不可用 | 排查内存库连接是否共享，检查异常后的事务边界。[数据库会话](./fastapi/transactions) |
+| 缓存一直返回旧数据 | 检查写入提交和清缓存的先后顺序、键中是否含身份和版本。[缓存失效](./fastapi/cache) |
+| SSE 一次性收到所有文字 | 使用真实流式连接，检查事件间隔、空行和中间层缓冲。[流式响应](./fastapi/sse) |
+
+## 示例版本与自检 {#versions}
+
+本版于 2026 年 12 月 16 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2 和 SQLAlchemy 2.0.59 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
+
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 23 项测试。只想确认文档服务可用时，直接右键 `verify_service.py` 运行，测试数据自动放进临时目录。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+
+Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。
