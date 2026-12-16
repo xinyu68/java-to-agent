@@ -15,6 +15,14 @@ Content-Type: application/json
 {"query":"接口","tags":["后端"]}
 ```
 
+第一次调用的打印结果如下。
+
+```text
+{'library': 3, 'limit': 2, 'query': '接口', 'tags': ['后端']}
+```
+
+路径中的 `"3"` 和查询串中的 `"2"` 都变成了整数。`**payload.model_dump()` 将模型中的两个字段铺到返回字典的同一层，因此响应没有 `payload` 这个键。第二次只提交关键词，`limit` 变成 10，`tags` 变成空列表。
+
 - `library_id` 与路径模板同名，来自 URL 路径，类似 `@PathVariable`。
 - `limit` 在 `Query` 中声明，省略时为 10，类似 `@RequestParam`。`Annotated[int, Query(...)]` 同时保留 Python 类型和框架约束。
 - `payload` 的类型是 Pydantic 模型，解析自 JSON 请求体，类似 `@RequestBody`。只有一个普通请求体模型时，直接传字段对象即可。
@@ -46,11 +54,17 @@ for params in [{}, {"limit": "2"}, {"limit": 0}, {"limit": 51}, {"limit": ""}]:
 
 ## 为什么传了参数却说缺失
 
-把 `json=` 改成 `params=` 会把数据放入 URL。框架依然在请求体里查找 `Search`，结果是 422。读 `detail[0]["loc"]` 的第一项可以区分 `path`、`query` 和 `body`。参数类型允许 `None` 和调用时允许省略是两回事，后者还要看是否有默认值。
+假如只发送 `client.post(url, params={"query": "接口"})`，关键词会进入 URL，请求体为空。框架依然在请求体里查找 `Search`，结果是 422。读 `detail[0]["loc"]` 的第一项可以区分 `path`、`query` 和 `body`。参数类型允许 `None` 和调用时允许省略是两回事，后者还要看是否有默认值。
 
 `model_dump()` 适合把验证过的对象展开成字典。若已经拿到了 JSON 字符串，传给 `json=` 前先解析，否则服务会收到一个字符串而非对象。
 
+::: details 自测 · 只把 limit 放进 JSON 请求体，能改变返回条数吗？
+本例不能。`Search` 没有定义 `limit`，默认会忽略这个额外字段。查询串也没有 `limit` 时，处理函数拿到 10。若希望尽早发现传错位置，可以让请求体模型拒绝额外字段。
+:::
+
 ## 自己动手
+
+在 PyCharm 调试 `f04_params.py`，在 `return` 处看 `library_id`、`limit` 和 `payload`。再把上面的五组参数放进客户端代码块，比较缺省、空串和越界。
 
 新增可选查询参数 `offset`，最小值为 0。测试传 -1 时，确认错误来自 query。
 

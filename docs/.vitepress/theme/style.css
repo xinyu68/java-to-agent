@@ -239,6 +239,8 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
   .vp-doc h1+p { font-size:16px; }
   .vp-doc div[class*="language-"] { margin-inline:0; border-radius:10px; }
   .vp-doc .vp-code-group .tabs { margin-inline:0; border-radius:10px 10px 0 0; }
+  .vp-doc th, .vp-doc td { min-width:5.5em; padding:8px; line-height:1.6; overflow-wrap:anywhere; }
+  .vp-doc table :not(pre) > code { white-space:pre-wrap; overflow-wrap:anywhere; }
   .complete-bar, .chapter-bar { flex-wrap:wrap; }
 }
 @media (prefers-reduced-motion:reduce) {

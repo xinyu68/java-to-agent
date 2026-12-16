@@ -1,6 +1,6 @@
 # 同步、异步与阻塞
 
-已有一个同步文件读取函数，还要并发等两次外部 API。把整个项目机械地改成 `async def`，很可能让其他请求也一起停住。
+一个摘要接口需要标题和标签。旧 SDK 用同步调用取标题，标签服务提供异步接口。两次查询互相独立，如果在事件循环里直接调用旧 SDK，其他任务也得跟着等。
 
 ## 谁负责把工作交给线程池
 
@@ -14,17 +14,29 @@
 
 <<< @/../examples/web/f11_async.py [web/f11_async.py]
 
+```text
+{'title': '接口规范', 'tags': ['HTTP']}
+```
+
+假设忽略调度开销，从 `GET /summary` 进入路由开始计时。工作线程为标题等待约 20 毫秒，事件循环同时启动标签查询。标签协程等待时会交还控制权，循环还可以接别的任务。两项都成功后，`gather` 按参数顺序把结果交给 `title, tags`，两次等待理想情况下只占约 20 毫秒。
+
 `asyncio.gather` 把两个相互独立的等待重叠起来。旧函数使用同步等待，所以交给 `asyncio.to_thread`。如果两次调用有依赖，例如先查权限再读取受保护的正文，就应该先等授权成功再查正文。
 
 ## 调试时检查调用链
 
-1. 在 `legacy_title` 和 `get_tags` 内分别打印 `threading.current_thread().name`，观察线程名。
-2. 如果把 `await asyncio.to_thread(legacy_title)` 改为 `legacy_title()`，同步等待会在构造 `gather` 参数期间立即发生，返回的字符串也无法作为协程等待。
+1. 在 `legacy_title` 和 `get_tags` 内分别打印 `threading.current_thread().name`（需要先 `import threading`），观察线程名。
+2. 如果把 `gather` 里的 `asyncio.to_thread(legacy_title)` 改为 `legacy_title()`，同步等待会在构造 `gather` 参数期间立即发生，返回的字符串也无法作为协程等待。
 3. 在路由内部调用 `asyncio.run` 会遇到“已有事件循环正在运行”。此处由服务器管理循环，直接 `await` 就够了。
 
 给外部服务加超时还要考虑取消。取消等待方不一定能中止线程中已经执行的同步请求，旧客户端本身也要有超时。
 
+::: details 自测 · 写成 asyncio.to_thread(legacy_title())，旧函数在哪里执行？
+Python 先求实参的值，旧函数会在事件循环线程里同步执行。接着 `to_thread` 收到字符串“接口规范”，在线程中试图调用字符串会触发 `TypeError`。正确写法传递函数对象，去掉内层括号。
+:::
+
 ## 自己动手
+
+在 PyCharm 调试 `f11_async.py`，先比较两条线程名。再把两个调用分别写成顺序的 `await`，关闭断点后比较等待时间，保持响应断言不变。
 
 把标签查询改成可选操作。为它设置 10 毫秒的超时，超时后仍返回标题，并标记标签结果不可用。
 

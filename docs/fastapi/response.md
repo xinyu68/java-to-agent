@@ -6,6 +6,20 @@
 
 <<< @/../examples/web/f06_response.py [web/f06_response.py]
 
+```text
+{'id': 7, 'title': '规范'}
+```
+
+从 `GET /documents/7` 到这行打印，数据经过三种形态。
+
+| 位置 | 数据 |
+|---|---|
+| 函数刚返回的 Python 字典 | `{"id": 7, "title": "规范", "internal_note": "待复核"}` |
+| 在线上传输的 JSON 响应体 | `{"id":7,"title":"规范"}` |
+| 测试客户端解析后的字典 | `{'id': 7, 'title': '规范'}` |
+
+在路由函数里打断点能看到内部备注，客户端却读不到。要验证对外承诺，测试必须经过响应处理这一步。
+
 `response_model=DocumentView` 让 FastAPI 在发送成功响应前验证字段、按模型序列化并生成响应文档。客户端看不到 `internal_note`。这类似在 Java 服务层构造响应 VO。实际设计里可以把创建、更新和详情拆成不同模型，避免一次字段变更影响所有接口。
 
 ## 两类错误的责任方不同
@@ -16,7 +30,7 @@
 
 ## 复现一次服务端字段缺失
 
-先把原函数的返回值改成 `{"title": "规范"}`，保留 `response_model`，右键运行。第一次会在 `client.get` 这一行抛出 `ResponseValidationError`。在堆栈底部找到 `response` 和 `id`，就能区分“用户没传编号”和“服务漏回编号”。
+假设函数只返回 `{"title": "规范"}`，仍然保留 `response_model`。默认测试客户端会在 `client.get` 这一行抛出 `ResponseValidationError`。在堆栈底部找到 `response` 和 `id`，就能区分“用户没传编号”和“服务漏回编号”。
 
 把脚本最后的 `with` 段临时替换成下面这段，再执行一次。
 
@@ -27,9 +41,15 @@ with TestClient(app, raise_server_exceptions=False) as client:
     assert response.status_code == 500
 ```
 
-此时查看 `response.text`。默认的 500 内容可能是纯文本，盲目调用 `response.json()` 会先报 JSON 解析失败，掩盖服务端真正的问题。先修复返回字典，再恢复旧测试，确认输出只有 `id` 和 `title`。
+这个客户端得到的典型输出是 `500 Internal Server Error`。默认的 500 内容可能是纯文本，盲目调用 `response.json()` 会先报 JSON 解析失败，掩盖服务端真正的问题。先修复返回字典，再恢复旧测试，确认输出只有 `id` 和 `title`。
+
+::: details 自测 · 如果在测试里直接断言 document() 的结果没有 internal_note，会通过吗？
+不会。普通调用拿到函数原始字典。只有经客户端走完 FastAPI 响应处理后，才适合断言最终字段集合。
+:::
 
 ## 自己动手
+
+在 PyCharm 里用 `f06_response.py` 跑一次原例，再照上面的实验去掉和恢复 `id`。确认错误分支与正常输出都符合推断。
 
 加一个允许为空的摘要字段，没摘要时要求连键名也不返回。
 

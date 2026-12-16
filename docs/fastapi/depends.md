@@ -8,6 +8,15 @@ Spring 常把生命周期长的 Service 注入 Controller。FastAPI 的 `Depends
 
 <<< @/../examples/web/f08_depends.py [web/f08_depends.py]
 
+## 从一条正常请求开始
+
+```http
+GET /documents HTTP/1.1
+X-Reader: alice
+```
+
+把这条请求单独拿出来，先让 `reader` 取出 `"alice"`。`allowed` 收到它并正常结束。接着 `documents` 再次需要同一个依赖，框架从本次请求的缓存取回 `"alice"`，响应为 `{"reader":"alice"}`。这条路径有两个地方依赖 `reader`，真正读头部的函数只执行一次。
+
 ## 一次请求如何执行
 
 1. `reader` 声明 `Header()`，默认把 Python 变量 `x_reader` 映射到 HTTP 头 `X-Reader`。未提供时框架报 422。
@@ -15,9 +24,9 @@ Spring 常把生命周期长的 Service 注入 Controller。FastAPI 的 `Depends
 3. `documents` 本身也需要 `reader`。同一次请求里相同依赖通常会复用已经得到的结果。观察 `calls`，每个真正进入 `reader` 的请求只记一次。
 4. 依赖返回值被填到 `name`，路由只处理业务逻辑。`Annotated` 把类型提示与注入说明放在一起。
 
-## 在 PyCharm 观察同一次请求的复用
+## 对照三次请求的执行路径
 
-分别在 `calls.append(x_reader)`、`if name == "guest"`、`return {"reader": name}` 三行点断点，再右键 **Debug**。每次停下先记下变量，再点 Resume。三次请求按脚本顺序发送。
+按脚本顺序从空的 `calls` 开始。这个列表只是为了记录实验结果，和框架内部的依赖缓存是两件事。
 
 | 头部 | reader | allowed | documents | 对外结果 |
 |---|---|---|---|---|
@@ -33,9 +42,15 @@ Spring 常把生命周期长的 Service 注入 Controller。FastAPI 的 `Depends
 
 `Depends(reader)` 把可调用对象交给框架，下一次请求时再调用。`Depends(reader())` 会在定义阶段就尝试执行它，缺少请求参数或得到不可调用的值。只有“工厂函数返回另一个依赖函数”才适合在里面写一次调用。
 
-这个请求头由调用者填写，不能构成认证凭据。稍后会用[身份与资源权限](./auth)里的令牌映射来替换。第 14 章会用 `yield` 依赖实现会话清理。
+这个请求头由调用者填写，不能构成认证凭据。稍后会用[身份与资源权限](./auth)里的令牌映射来替换。[事务与会话](./transactions)会用 `yield` 依赖实现会话清理。
+
+::: details 自测 · 紧接着再发一次 alice 请求，calls 里会有几个 alice？
+两个。每次 HTTP 请求有自己的依赖缓存。第二次请求仍会执行一次 `reader`，全局实验列表最终是 `["guest", "alice", "alice"]`。生产服务不要用这个列表存放身份。
+:::
 
 ## 自己动手
+
+在 PyCharm 打开 `f08_depends.py`，在 `calls.append(x_reader)`、`if name == "guest"` 和 `return {"reader": name}` 分别打断点。右键 **Debug**，对照上表逐次 Resume。
 
 只把路由参数处的 `Depends(reader)` 改成 `Depends(reader, use_cache=False)`。记录 alice 请求触发了几次 reader，再恢复缓存。
 

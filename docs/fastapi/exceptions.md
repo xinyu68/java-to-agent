@@ -6,7 +6,15 @@
 
 <<< @/../examples/web/f07_exceptions.py [web/f07_exceptions.py]
 
+```text
+404 {'code': 'DOC_MISSING', 'id': 8}
+```
+
+`GET /documents/7` 正常返回 `{"title":"指南"}`，断言通过时没有输出。第二次请求成功把路径中的 8 转成整数，`find(8)` 抛出异常。构造异常时传入的 8 保存在 `exc.args` 元组中，处理器将它取出，组成客户端读到的错误体。
+
 `MissingDocument` 只是 Python 异常。`@app.exception_handler` 注册了一个应用级处理函数，作用类似 Spring 的 `@RestControllerAdvice`。它接收当前请求和异常对象，返回 `JSONResponse`，状态码和字段由处理器明确指定。
+
+再把 8 换成 `oops`。路径仍然匹配，但参数转换失败，`find` 连一次都没有被调用。处理器只接收 `MissingDocument`，所以这次看到的是 422 和框架的校验详情。
 
 ## 选状态码先看失败原因
 
@@ -23,7 +31,13 @@
 
 这个例子只统一了自定义异常。默认参数校验仍然使用 FastAPI 的 `detail` 数组，调用端要按自己的契约分别解析。
 
+::: details 自测 · 在批处理脚本中直接执行 find(8)，能收到带 code 的 JSON 吗？
+不能。脚本会收到 `MissingDocument(8)`，可以选择跳过该文件或记录失败。只有经过应用的异常处理器，异常才被转换成 HTTP 响应。
+:::
+
 ## 自己动手
+
+在 PyCharm 调试 `f07_exceptions.py`，在 `find` 和 `missing` 各打一个断点，给客户端追加一次 `/documents/oops` 请求。记录三次请求分别会停在哪些地方。
 
 让 `doc_id=0` 在进入业务层之前就失败。检查 0、8、7 对应的三个结果。
 

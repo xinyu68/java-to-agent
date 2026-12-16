@@ -10,6 +10,12 @@
 
 <<< @/../examples/web/f09_routers.py [web/f09_routers.py]
 
+```text
+['API 指南']
+```
+
+沿着 `GET /v1/documents/search?q=api` 从外向内读。应用加上 `/v1`，路由组加上 `/documents`，函数注册 `/search`。查询参数 `q` 绑定为 `"api"`。两边都经 `casefold` 处理后，第一条能匹配，第二条被过滤。返回时保留原来的大小写。
+
 `APIRouter(prefix="/documents")` 把同一资源的路由组织到一起。`include_router(..., prefix="/v1")` 再加 API 版本。最终地址由应用前缀、资源前缀和操作路径拼接而成。`tags` 只用于文档分组，不会改变 URL。
 
 ## 拆成多文件时如何决定方向
@@ -21,7 +27,23 @@
 
 先声明路由，再调用 `include_router`。如果文件互相导入，检查路由模块是否又去导入了顶层 `app`。只在路由模块导出 `router` 就能解除这种依赖。
 
+## 把 404、422 和空列表区分开
+
+| 请求 | 结果 | 先检查哪里 |
+|---|---|---|
+| `GET /documents/search?q=api` | 404 | 应用挂载的版本前缀 |
+| `GET /v1/documents/search` | 422 | 必填的查询参数 `q` |
+| `GET /v1/documents/search?q=SQL` | 200，`[]` | 数据和过滤条件 |
+
+最后一种可以直接验证 `filter_titles(["API 指南", "日志"], "SQL")`。这样能把匹配逻辑和路由配置分开排查。
+
+::: details 自测 · 只改 tags 中的“文档”为“检索”，客户端路径要跟着改吗？
+不用。标签只影响接口文档的归类。要改路径，应找 `include_router`、`APIRouter` 和装饰器上的三段路径。
+:::
+
 ## 自己动手
+
+在 PyCharm 运行 `f09_routers.py`，用三个 URL 各发一次请求，先打印状态码和响应，再决定哪些情况应该在 `filter_titles` 处停下。
 
 增加 `GET /v1/documents/count`，返回 2。把列表提成供两个接口读的同一个数据源。
 

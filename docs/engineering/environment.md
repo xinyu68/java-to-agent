@@ -11,12 +11,27 @@
 | pyproject.toml | 声明项目、直接依赖和工具配置 | 示例工程根目录 |
 | uv | 解析依赖、创建环境、按锁文件同步 | 选用 uv 的项目解释器 |
 
+## 读一份环境报告
+
+假设编辑器里能跳转到 FastAPI 源码，点击运行却报 `ModuleNotFoundError`。安装窗口和运行按钮可能各自指向不同的 Python。先看一份正常报告，第一行只保留路径末尾。
+
+```text
+…/.venv/Scripts/python.exe
+pydantic 2.14.4
+pydantic-settings 2.16.4
+fastapi 0.139.2
+httpx 0.28.1
+pytest 9.2.0
+```
+
+假如另一份报告第一行改成了系统解释器，后五行都显示“当前解释器中未安装”，优先把运行配置切回项目环境。若同一解释器下只有一行缺包，再补那个包。可以把前一步类比为检查 IDEA 运行配置的 JDK，下一步才查项目依赖。
+
 ## 按 PyCharm 操作
 
 1. 用 File → Open 打开解压后含 `pyproject.toml` 的工程。进 Settings → Python Interpreter，确认解释器为项目独立的 Python 3.12。
 2. 用普通 venv 时，打开 `requirements.txt`，在依赖提示中选 **Install requirements**。遇到 IDE 没显示提示，可在 Python Packages 搜索要用的库，点击版本列表选择与该文件相同的版本。
 3. 如果已使用 uv，在 Add Local Interpreter 中选 uv 并关联现有工程，使用项目 `uv.lock` 同步。在安装过程中选择一种方式维护同一个环境即可。
-4. 右键运行下面的检查脚本。用部署方式安装和用编辑器安装，最后都应该让这里能看到同一份依赖。
+4. 右键运行下面的检查脚本。示例中的版本来自本书配套清单，换项目要和自己的清单核对。
 
 <<< @/../examples/engineering/e02_environment.py [engineering/e02_environment.py]
 
@@ -24,7 +39,13 @@
 
 `sys.executable` 给出解释器位置。`version` 按分发包名查元数据，不要求你先导入它。若只有某个包缺失，先看当前项目解释器的包列表。若所有包都缺失，先核对运行配置。压缩包只包含源码和依赖清单，首次安装需要访问包源。
 
+::: details 自测 · 两个项目都显示 Python 3.12，为什么只有一个能导入 pytest？
+3.12 说明语言版本相同。不同的虚拟环境有各自的安装目录。比较两边 `sys.executable` 的完整路径和 `version("pytest")` 的结果，才能判断是否共用环境。
+:::
+
 ## 自己动手
+
+先在 PyCharm 运行一次 `e02_environment.py`，保留报告。修改下方包名后，比较前五行依赖是否受到影响。
 
 在包列表追加 `"python-multipart"` 和 `"definitely-missing-demo"`。检查程序是否能在缺包时继续。
 

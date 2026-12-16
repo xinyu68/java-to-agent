@@ -4,7 +4,20 @@ Agent 查询业务系统时，连接超时、资源不存在、返回体缺字�
 
 ## 先用本地替身看一次请求
 
-示例使用 `httpx.MockTransport`。它把真正组装好的请求交给一个本地函数，后者直接返回 HTTP 响应。示例域名不会被实际访问。打开 `simulate` 的断点，在 Variables 里检查 `request.url`、`headers` 和 `content`。
+示例使用 `httpx.MockTransport`。它把真正组装好的请求交给一个本地函数，后者直接返回 HTTP 响应。示例域名不会被实际访问。第一轮调用等价于发送下方请求，服务端会返回页码和命中的条目。
+
+```http
+POST /search?page=1 HTTP/1.1
+Content-Type: application/json
+
+{"query":"接口"}
+```
+
+```json
+{"items":["接口"],"page":"1"}
+```
+
+查询参数从 URL 读出，页码是字符串。`search` 只返回 `items`，调用方得到的列表中没有页码。
 
 <<< @/../examples/engineering/e08_httpx.py [engineering/e08_httpx.py]
 
@@ -26,10 +39,20 @@ Agent 查询业务系统时，连接超时、资源不存在、返回体缺字�
 
 “慢”会立刻结束，因为替身主动抛出异常。这里验证的是调用方如何处理超时，没有测试真实网络需要等待多久。
 
-想复用同一套请求构造逻辑，可以保留 `simulate`，在新文件导入 `httpx` 和 `json` 并复制 `simulate` 的定义，再添加以下代码，试一遍异步调用。下一节讲线程与协程的选择，随后会专门拆解 `await`。
+## 相同的请求换成异步客户端
+
+下面是只保留成功分支的独立脚本。先找异步上下文 `async with` 和等待响应的 `await`，后面的协程章节会解释事件循环。
 
 ```python
 import asyncio
+import json
+
+import httpx
+
+
+def simulate(request: httpx.Request) -> httpx.Response:
+    term = json.loads(request.content)["query"]
+    return httpx.Response(200, json={"items": [term], "page": request.url.params["page"]})
 
 
 async def main():
@@ -47,7 +70,13 @@ asyncio.run(main())
 
 结果是 `{'items': ['索引'], 'page': '2'}`。这里等待发送与接收请求，普通响应体已经被读取，`response.json()` 直接解析内存里的内容，不加 `await`。
 
+::: details 自测 · 删掉 raise_for_status()，“故障”会进入哪个分支？
+503 响应体可以解析为字典，但只有 `detail`。读取 `["items"]` 时会抛出 `KeyError`，外层两个异常分支都接不住。错误会被误判为缺字段，丢失最有用的状态语义。
+:::
+
 ## 自己动手
+
+在 PyCharm 调试 `e08_httpx.py`，给 `simulate` 打断点。展开 `request.url` 和 `request.content`，核对 URL 与请求体各自携带的参数。
 
 新增 `"空"` 输入，模拟服务器返回 `{"items": []}`。再删除 `items` 字段，观察两种结果是否应该相同。
 

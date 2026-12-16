@@ -6,7 +6,7 @@
 
 <<< @/../examples/engineering/e06_settings.py [engineering/e06_settings.py]
 
-第一次运行应看到 `4 3.0 False`。进入 PyCharm 的 Run → Edit Configurations，选本文件，在 Environment variables 编辑窗口新增 `SHELF_BATCH_SIZE`，值为 `8`，重新运行。类中字段名配合 `env_prefix` 会对应到这条环境变量。
+没有外部配置时会打印 `4 3.0 False`。三列分别是批大小、超时秒数和是否提供了令牌。`env_prefix` 与字段名组合后，`batch_size` 对应环境变量 `SHELF_BATCH_SIZE`。
 
 ## 用文件保存本地设置
 
@@ -21,7 +21,26 @@ SHELF_TIMEOUT=2.5
 
 `SecretStr` 会隐藏默认展示的密钥内容。调用 `get_secret_value()` 能取得原文，所以不要把解开的值写入日志。本实验没有真实外部调用，无需提供密钥。
 
+## 哪个值最后生效
+
+假设始终没有配置令牌。按行逐步增加来源，每次都重新创建一个设置对象。
+
+| 可用的配置 | 打印结果 |
+|---|---|
+| 只有类中的默认值 | `4 3.0 False` |
+| 加入上面两行文件配置 | `6 2.5 False` |
+| 再设置进程变量 `SHELF_BATCH_SIZE=8` | `8 2.5 False` |
+| 最后用 `Settings(batch_size=12)` 创建对象 | `12 2.5 False` |
+
+优先级逐个字段计算。最后一行即使构造参数赢得了批大小，超时仍从文件读取。
+
+::: details 自测 · 进程里的批大小是 40，文件里是合法的 6，会自动回退吗？
+不会。先按优先级选中 40，再校验它是否在 1 到 32 之间。校验失败会阻止创建对象，这能让部署时的错误尽早暴露。
+:::
+
 ## 自己动手
+
+用 PyCharm 运行 `e06_settings.py`，再按上表添加文件。进入 Run → Edit Configurations，选中这个脚本，在 Environment variables 里填入 `SHELF_BATCH_SIZE` 和值 `8`，重新运行。
 
 把 `SHELF_BATCH_SIZE` 改成 0，观察脚本还是否会进入打印逻辑。测试后移除该变量。
 

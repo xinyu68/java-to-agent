@@ -6,7 +6,22 @@
 
 <<< @/../examples/basics/b04_objects.py [basics/b04_objects.py]
 
-在 `alias.append` 处停下，看两个变量，再逐行执行。`tags` 与 `alias` 一开始指向同一列表。`append` 修改列表自身，两边都能看到 `API`。后来 `alias = ["新建"]` 让它改指另一个对象，原列表仍在。Java 中两个引用指向同一个 `ArrayList` 时也会发生类似现象。
+按行看，前两次打印比较的是同一组变量在不同时间的值。
+
+```text
+['Java', 'API'] True
+['Java', 'API'] ['新建']
+True False
+13
+```
+
+| 操作之后 | tags 指向 | alias 指向 |
+|---|---|---|
+| `alias = tags` | 列表 A | 列表 A |
+| `alias.append("API")` | A，已有两个元素 | A，也看见两个元素 |
+| `alias = ["新建"]` | 仍是 A | 新列表 B |
+
+`append` 改变已有对象，给变量重新赋值则改变这个名字指向谁。Java 中两个引用指向同一个 `ArrayList` 时也会出现这种现象。第三行又创建了列表 C，它与 A 的元素及顺序相同，所以比较值为真，比较身份为假。
 
 ## 相等、同一与缺失
 
@@ -23,7 +38,13 @@
 
 文本 `"12"` 和整数 `12` 并不相等。需要计算页数时可调用 `int("12")`，输入 `"12页"` 会引发 `ValueError`。如果它是带前导零的业务编号，就保留字符串，例如 `"0012"`。
 
+::: details 自测 · 把重新赋值换成 alias.clear()，tags 还剩什么？
+`tags` 也变成 `[]`。`clear()` 清空的是两者共享的 A，两个名字仍然指向它。换成 `alias = []` 才会让 alias 单独指向另一个空列表。
+:::
+
 ## 自己动手
+
+在 `basics/b04_objects.py` 的 `alias.append` 处打断点，使用 **Debug** 和 **Step Over** 对照上表。
 
 把 `alias = tags` 改成 `alias = tags.copy()`，预测前两行。
 

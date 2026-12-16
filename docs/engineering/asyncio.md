@@ -6,17 +6,39 @@
 
 <<< @/../examples/engineering/e10_asyncio.py [engineering/e10_asyncio.py]
 
+```text
+顺序
+开始 A
+结束 A
+开始 B
+结束 B
+并发
+开始 A
+开始 B
+结束 A
+结束 B
+['A', 'B']
+```
+
+这是一次常见的执行顺序。第一轮 A 暂停时，`main` 也在等 A，B 还没被调用。第二轮 A 暂停时，B 已经可以运行。约 20 毫秒后两者先后恢复。判断等待有没有重叠，关键看“开始 B”是否出现在“结束 A”之前。
+
 `async def` 定义协程函数。直接调用得到协程对象，函数体要等到被等待或调度后才运行。`asyncio.run` 在这个独立脚本里负责建立并关闭事件循环。
 
-顺序部分先等 A 结束，再启动 B。`gather` 会调度两个协程，等待它们都成功，然后**按传入的顺序**组装结果。看 Run 面板，第二轮应先后打印两个“开始”，再打印“结束”。用日志顺序比单看耗时更容易理解。
+顺序部分先等 A 结束，再启动 B。`gather` 会调度两个协程，等待它们都成功，然后**按传入的顺序**组装结果。即使 B 先结束，结果中 A 仍排第一个。
 
 ## 亲自区分协程对象、任务和结果
 
-在 `engineering` 新建 `practice_task.py`。沿用这一章的 `fetch`，从同一目录的文件导入它。由于原脚本用入口保护包住了 `asyncio.run`，导入时不会自动执行原来的实验。
+把并发数量降到一个，专门观察什么时候开始执行函数体。下面这段代码可以单独运行。
 
 ```python
 import asyncio
-from e10_asyncio import fetch
+
+
+async def fetch(name: str) -> str:
+    print("开始", name)
+    await asyncio.sleep(0.02)
+    print("结束", name)
+    return name
 
 
 async def observe():
@@ -47,7 +69,13 @@ asyncio.run(observe())
 Python 3.11 起，`asyncio.wait` 不能直接接收协程对象。若确实需要等待一组任务并区分完成和未完成，先用 `asyncio.create_task` 创建任务。只需并发取回结果时本例的 `gather` 更直接。
 :::
 
+::: details 自测 · 如果先创建 A 和 B 两个 Task，再依次 await 它们，等待能重叠吗？
+能。两次 `create_task` 都在第一次等待前提交，当前协程让出控制权后，两项任务都可以推进。单独写两次 `await fetch(...)` 时，第二个协程要等第一个返回才创建。
+:::
+
 ## 自己动手
+
+在 PyCharm 新建 `practice_task.py` 运行第二个脚本，先确认 1、2 和“开始”的位置。再回到 `e10_asyncio.py` 做下面的对照实验。
 
 把 A 的等待时间改成 0.05 秒，B 改成 0.01 秒。先预测第二轮的结束顺序与结果列表，再运行。
 

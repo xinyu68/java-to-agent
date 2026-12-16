@@ -6,11 +6,20 @@
 
 <<< @/../examples/web/f03_routing.py [web/f03_routing.py]
 
+前两个 `assert` 成功时没有输出，最后一行打印 `405`。把这三次请求和一个未注册的地址放在一起，就能分清匹配发生在哪一步。
+
+| 请求 | 匹配情况 | 结果 |
+|---|---|---|
+| `GET /documents/recent` | 先遇到固定路径 | 200，`{"items":[7,9]}` |
+| `GET /documents/7` | 跳过固定路径，参数转成整数 | 200，`{"id":7}` |
+| `POST /documents/7` | 路径存在，只允许 GET | 405 |
+| `GET /missing` | 无路径匹配 | 404 |
+
 执行模块时，`@app.get("/documents/recent")` 调用装饰器工厂，再把 `recent` 函数交给它。FastAPI 将路径、允许的方法和处理函数等信息保存到路由表。你可以把注册理解成 `recent = app.get("/documents/recent")(recent)`。这和[函数装饰器](../basics/decorators)里计时的用途不同，语法机制相通。
 
 ## 把 @app.get 拆成两次调用
 
-在 `web` 下新建 `manual_route.py`。下面这段可以独立运行，全程没有 `@` 符号。
+下面这段可以独立运行。把装饰器的两次调用分别写出来，就能看到路由表何时发生变化。
 
 ```python
 from fastapi import FastAPI
@@ -59,7 +68,13 @@ for route in app.routes:
 
 用 `GET` 读，`POST` 新建，`DELETE` 删除。HTTP 方法是匹配条件的一部分。对只声明 GET 的路径发送 POST，查看响应中 `allow` 头列出了什么。
 
+::: details 自测 · 如果最前面是动态路由，把 doc_id 的类型改成 str，就能访问 recent 函数了吗？
+仍然访问不到。动态路由会接受字符串 `"recent"`，直接返回 `{"id":"recent"}`。状态虽然变成 200，命中的函数却依旧不对。测试要同时断言响应内容。
+:::
+
 ## 自己动手
+
+在 PyCharm 新文件里先运行拆开的版本，再打开 `f03_routing.py`，在两个函数的 `return` 处分别打断点，观察每个 GET 选中了谁。
 
 交换两个路由定义的顺序，先把第一个断言改成打印状态码和响应体，然后观察。
 

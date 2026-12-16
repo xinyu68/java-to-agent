@@ -24,13 +24,31 @@ Java 片段只展示约束。Python 例子还定义了清理空白、处理额�
 
 ## 一次模型创建到底做了什么
 
-在第一个 `model_validate` 调用处打断点。先看输入里标题的空白和页数的引号，再按 Step Over，展开 `doc`。第一行输出应为 `检索 3 int`。在这一行后面追加以下四行，分别查看成功对象和它的两种导出形式。
+两个调用分别走成功和失败分支，整个程序依次打印以下四行。
+
+```text
+检索 3 int
+('title',) string_too_short
+('pages',) greater_than_equal
+('typo',) extra_forbidden
+```
+
+第二次输入里的空格被清理成空串，页数 0 小于下限，额外的 `typo` 违反白名单。三个问题都收进同一个 `ValidationError`，所以一次提交可以反馈三处错误。
+
+再单看第一次成功创建的 `doc`，下面四行能区分输入、对象和输出。
 
 ```python
 print(doc.title, repr(doc.source), doc.tags)
 print(doc.model_dump())
 print(doc.model_dump_json())
 print(doc.model_fields_set)
+```
+
+```text
+检索 None []
+{'title': '检索', 'pages': 3, 'source': None, 'tags': []}
+{"title":"检索","pages":3,"source":null,"tags":[]}
+{'title', 'pages'}
 ```
 
 空白已经被清理，`source` 和 `tags` 补上了默认值。最后一行集合只包含 `title`、`pages`，说明调用者并没有显式提交另外两个字段。集合的显示顺序无需固定。
@@ -58,7 +76,13 @@ assert again == doc
 
 `loc` 是从根到错误字段的路径，`type` 是可供程序判断的错误类型，`msg` 适合临时排查。把整个错误直接写进日志可能带出原始正文，本例只展示路径和类型。
 
+::: details 自测 · 删掉 source 字段定义末尾的 = None，最初的输入还能通过吗？
+不能。`str | None` 允许显式提交空值，默认值决定能否省略。删掉默认值后，第一份字典缺少 `source`，会直接在第一个调用处报 `missing`。
+:::
+
 ## 自己动手
+
+在 PyCharm 的 `e04_models.py` 中给第一个 `model_validate` 打断点，单步查看 `doc`。切换严格模式前，把第一份成功样例的 `"3"` 换为 `3`，让程序能走到后续实验。
 
 只对页数开启严格模式，比较整数 `3`、字符串 `"3"` 和布尔值 `True`。记得把测试输入放进捕获块。
 

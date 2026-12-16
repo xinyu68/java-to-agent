@@ -34,6 +34,14 @@ print(owner, number, sorted(tags))
 
 <<< @/../examples/basics/b07_collections.py [basics/b07_collections.py]
 
+```text
+索引 检索
+['AI', 'DB', 'Java']
+None
+```
+
+第一次循环时，字典只认识 7 号文档，集合里有 DB、Java。第二次加入 9 号，集合再次收到 DB，但最终只保留一个。最后调用 `by_id.get(10)` 查不到记录，所以第三行是 `None`。
+
 `by_id[doc_id] = row` 写入键值对。相同 ID 再写一次会覆盖，所以先检查重复。`tags.update(...)` 逐个加入标签，换成 `add` 会试图把整个列表当作一个元素，导致 `unhashable type: 'list'`。展示前排序可获得可重复的结果。
 
 ## 从模型返回值取数据
@@ -42,7 +50,13 @@ print(owner, number, sorted(tags))
 
 列表原地排序用 `rows.sort(key=...)`，返回值是 `None`。需要保留输入顺序就用 `sorted(rows, key=...)` 接收新列表。
 
+::: details 自测 · tags.update("DB") 和 tags.add("DB") 会得到一样的结果吗？
+从空集合开始，`update` 遍历字符串，会得到两个元素 `"D"`、`"B"`。`add` 把字符串当成一个值，得到一个 `"DB"`。同理，API 返回单个标签时，要先核实它到底是字符串还是数组。
+:::
+
 ## 自己动手
+
+用 `basics/b07_collections.py` 中的两条记录做输入，在 `tags.update` 后观察集合。再把第二条记录的 `tags` 改成空列表，确认索引中仍有它。
 
 查出所有带 `DB` 标签的标题，按输入顺序输出。再把第二条记录的编号改为 7。
 

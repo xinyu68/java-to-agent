@@ -6,18 +6,42 @@
 
 <<< @/../examples/basics/b11_errors.py [basics/b11_errors.py]
 
+```text
+第 2 行不是整数
+第 3 行必须为正数
+[5, 8]
+```
+
+`"x"` 无法执行整数转换，所以第二行异常带着来自 `int` 的原始原因。`"0"` 可以转换成 0，第三行是在正数校验时主动抛错。两者在外层都由 `except InvalidRow` 接住。只有第 1、4 行正常走到 `else`。
+
 内层函数只认识一条输入。`int("x")` 抛出 `ValueError`，我们用 `raise ... from exc` 增加行号，并把原始异常保存在 `__cause__`。外层知道这是批处理，于是收集错误并继续。正数检查属于业务规则，转换成功也要检查。
 
 ## 怎么读 traceback
 
-在 PyCharm 将 `except InvalidRow as exc:` 下面临时改为单独一行 `raise`，重新运行。先读最下方的异常类型和消息，再向上找最后一个属于自己工程的栈帧。看到 `direct cause` 时继续看上一段，这里能找到最初的 `int` 转换失败。
+如果让第二行的错误继续向外传播，堆栈中会出现这样的因果链。这里只摘录异常信息。
+
+```text
+ValueError: invalid literal for int() with base 10: 'x'
+
+The above exception was the direct cause of the following exception:
+
+InvalidRow: 第 2 行不是整数
+```
+
+先读最下方的异常类型和消息，定位到第 2 行数据。向上找 `direct cause`，可以确认原始输入是 `'x'`，失败在整数转换。再沿堆栈找自己写的 `read_id`，就知道应该在哪一层决定跳过还是拒绝整批数据。
 
 - `try` 里只放预期可能失败的步骤，减少误捕获。
 - `else` 只在该段正常执行时运行，适合追加成功数据。
 - `finally` 常用来释放资源。文件和连接优先考虑支持上下文协议的管理器。
 - 捕获不了解的错误后静默返回空列表，会把“系统故障”混同为“没有记录”。
 
+::: details 自测 · 如果把 try 放到整个 for 循环外面，最后的 8 还能被收集吗？
+不能。第二行的异常会让控制流离开整个循环。外层捕获后从异常处理块之后继续，成功列表只剩 `[5]`。
+:::
+
 ## 自己动手
+
+在 `basics/b11_errors.py` 把 `except InvalidRow as error:` 下的 `print(error)` 暂时换成 `raise`，对照上面的异常链。恢复后再完成下面的统计。
 
 给输入增加空字符串和 `" 9 "`。保留成功行，统计失败总数。
 

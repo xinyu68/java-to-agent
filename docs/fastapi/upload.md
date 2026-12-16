@@ -20,7 +20,21 @@ print(result.request.content.decode("utf-8"))
 print(result.status_code)
 ```
 
-你会看到一个随机生成的 `boundary`，以及包含 `name="file"` 和 `filename="note.md"` 的表单头。后端是根据 `name` 找到参数的。把文件名换成 `new.md` 仍能通过，把字段名换成 `document` 就会在路由函数执行之前失败。
+将随机的边界字符串缩写为 `demo`，保留和字段绑定有关的部分，三处打印可以这样读。
+
+```text
+multipart/form-data; boundary=demo
+--demo
+Content-Disposition: form-data; name="file"; filename="note.md"
+Content-Type: text/markdown
+
+# 接口
+--demo--
+
+200
+```
+
+请求头中的 `boundary` 告诉解析器如何切分各个表单项。文件类型由客户端推断，可能因平台而异。后端根据 `name` 找到参数。把文件名换成 `new.md` 仍能通过，把字段名换成 `document` 就会在路由函数执行之前失败。
 
 ## 逐项检查边界
 
@@ -31,7 +45,15 @@ print(result.status_code)
 
 本节下载的是固定示例，练习响应头。要验证“刚上传的内容能按 ID 下载”，用最后的成品项目。
 
+假设三个文件的表单字段名都正确。`image.png` 即使仅有 1 字节，也会先被扩展名检查拒绝，得到 415。`note.md` 有 1025 字节时会在解码前得到 413。若它只有一个字节 `0xff`，长度检查通过，到解码时才得到 422。
+
+::: details 自测 · 若在样本最前面加 UTF-8 BOM，bytes 和 chars 分别变成多少？
+结果是 `{"bytes":11,"chars":4}`。BOM 占三个原始字节，`len(data)` 会计入它们。`utf-8-sig` 在解码时去除开头的 BOM，文本仍然只有四个字符。
+:::
+
 ## 自己动手
+
+在 PyCharm 运行 `f12_upload.py`，先观察一次请求体。然后用 `b"a" * 1024` 等字节串替换 `data`，将原来针对 8 字节的断言改为核对状态码。
 
 分别上传 1024 字节、1025 字节和含非法 UTF-8 字节的文件，再把参数名改成 `document`。验证每种错误。
 
