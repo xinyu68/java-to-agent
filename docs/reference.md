@@ -88,10 +88,26 @@ outline: [2, 2]
 | 缓存一直返回旧数据 | 检查写入提交和清缓存的先后顺序、键中是否含身份和版本。[缓存失效](./fastapi/cache) |
 | SSE 一次性收到所有文字 | 使用真实流式连接，检查事件间隔、空行和中间层缓冲。[流式响应](./fastapi/sse) |
 
+## 大模型问答与工具调用 {#llm}
+
+| 遇到的现象 | 优先检查 |
+|---|---|
+| 没有模型账号，想在 PyCharm 跟着做 | 运行 `labs/l05_first.py` 或 `verify_llm.py`，默认不联网。[首次调用](./llm/first) |
+| HTTP 200 但没有文字 | 检查输出类型、拒答、工具请求和完成状态。[请求与响应](./llm/protocol) |
+| 追问丢失上下文 | 核对最近完整轮次、当前身份和历史预算。[多轮对话](./llm/context) |
+| JSON 格式正确，内容却对不上文档 | 分开检查 Schema、字段关系与原句。[业务校验](./llm/validation) |
+| 提示工具结果缺失 | 检查 `call_id`、首轮输出项和回填类型。[执行与回填](./llm/loop) |
+| 已显示文字，末尾却断了 | 区分文本结束与响应完成，查失败事件。[流式事件](./llm/stream) |
+| 请求越来越慢或反复 429 | 检查排队、总时限、重试层数和限流原因。[并发控制](./llm/concurrency) · [重试](./llm/retry) |
+| 更换模型后怎样验证效果 | 在同一批题上分别比较任务成功率、权限、费用和耗时。[评测](./llm/evaluation) |
+| 在 /docs 找不到问答接口 | 停止旧入口，改用 `main_llm.py`。仅使用合成材料。[综合实战](./llm/workshop) |
+
 ## 示例版本与自检 {#versions}
 
-本版于 2026 年 12 月 16 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2 和 SQLAlchemy 2.0.59 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
+本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 23 项测试。只想确认文档服务可用时，直接右键 `verify_service.py` 运行，测试数据自动放进临时目录。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
+
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 40 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。两者都使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

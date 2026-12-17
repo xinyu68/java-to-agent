@@ -106,14 +106,17 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .section-title h2 { font-size:22px; }
 .section-title a, .open-track, .empty a { gap:6px; font-size:14px; font-weight:550; color:var(--accent); }
 .section-title a:hover, .open-track:hover, .empty a:hover { text-decoration:underline; text-underline-offset:4px; }
-.paths, .catalog { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:20px; }
+.paths, .catalog { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:20px; }
 .track, .shortcuts, .library-list { background:var(--tile); border:1px solid var(--vp-c-divider); border-radius:16px; box-shadow:var(--card-shadow); }
 .track { --tone:#6856d8; --soft:#edeaff; padding:25px; display:flex; flex-direction:column; }
 .track.engineering { --tone:#2876c6; --soft:#e4f2ff; }
 .track.fastapi { --tone:#108675; --soft:#def7ee; }
+.track.llm { --tone:#b85720; --soft:#fff0df; }
+.lesson-list h3 { color:var(--tone); font-size:14px; margin:14px 0 5px; }
 .dark .track { --tone:#b6acff; --soft:#37325a; }
 .dark .track.engineering { --tone:#84bdff; --soft:#213856; }
 .dark .track.fastapi { --tone:#65d9c0; --soft:#153f40; }
+.dark .track.llm { --tone:#ffc699; --soft:#4b3126; }
 .track-head { gap:13px; }
 .track-icon { display:grid; place-items:center; flex-shrink:0; width:43px; height:43px; border-radius:12px; color:var(--tone); background:var(--soft); }
 .track-head :is(h2,h3) { font-size:20px; }
