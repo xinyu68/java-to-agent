@@ -1,0 +1,5 @@
+# Optional model and pgvector experiments, after installing the main requirements.
+onnxruntime==1.32.0
+tokenizers==0.22.2
+psycopg[binary]==3.3.10
+pgserver==0.1.4 ; sys_platform == "win32" and platform_machine == "AMD64"

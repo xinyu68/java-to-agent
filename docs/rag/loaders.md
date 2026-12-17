@@ -1,0 +1,63 @@
+# 解析文本、网页、PDF 与 Word
+
+同一条退款规则可能放在 Markdown、网页、PDF 或 Word 表格里。检索之前先做一次人工可读的对照。页面上有“仅限工作日”，提取后还有没有这几个字？如果解析就丢了条件，后续模型无法凭空补回来。
+
+## 按格式选择读取方法
+
+| 格式 | 首次尝试 | 保留的定位信息 |
+|---|---|---|
+| TXT、Markdown | `Path.read_text(encoding="utf-8-sig")`，保留标题标记 | 相对文件名、行号、标题 |
+| HTML | 定位正文容器，去掉导航、脚本和页脚 | 来源地址、标题层级 |
+| Word 的 DOCX | 分别读取段落与表格，按出现顺序处理 | 标题、段落号、行列 |
+| 文本 PDF | 逐页提取，人工检查多列顺序和页眉 | PDF 页序号、原文片段 |
+| 扫描 PDF | 检查是否仅有图像，必要时独立 OCR | 页码、识别置信度与图片区域 |
+
+## 同一句话的三种载体
+
+以下脚本直接在内存中构造样本。HTML 只收集 p 标签内的文字，适合观察开始标签、结束标签和文字回调。真实站点需要按结构确定正文选择器。
+
+<<< @/../examples/rag_labs/r05_loaders.py [rag_labs/r05_loaders.py]
+
+```text
+审核通过后三个工作日内退回。
+审核通过后三个工作日内退回。
+审核通过后三个工作日内退回。
+```
+
+如果只遍历 `doc.paragraphs`，第三份资料就会漏掉。一般的 DOCX 可用 `iter_inner_content()` 按正文顺序处理段落与表格，嵌套表格还需额外遍历。
+
+## 有 PDF 文件时这样试
+
+把一份自编的文本 PDF 放在练习脚本旁，命名为 `guide.pdf`。这段选做代码逐页保留位置。`enumerate` 从 1 开始，纸面印刷页码可能与文件页序号不同。
+
+```python
+from pathlib import Path
+from pypdf import PdfReader
+
+path = Path(__file__).with_name("guide.pdf")
+for page_no, page in enumerate(PdfReader(path).pages, 1):
+    text = (page.extract_text() or "").strip()
+    print(page_no, len(text), text[:40] or "待检查图像或排版")
+```
+
+空文本要单独登记，不能当成成功入库。pypdf 不会替你识别图片里的文字。本章的格式实验独立于最终上传接口，后者只接受 TXT 与 Markdown。外部文件还需限制大小、类型和解析时间。
+
+::: details 自测 · Word 里能看到规则，为什么读取到的段落是空的？
+本例文字全部在表格单元格中。先检查 tables，再检查页眉、文本框或扫描图片等其他载体。
+:::
+
+::: details 面试追问 · 怎么防止解析库升级悄悄丢掉条款？
+保留包含表格、扫描页、脚注和多列排版的合成样本。测试关键句是否出现、定位信息是否还对、空页是否正确告警。
+:::
+
+## 自己动手
+
+在 PyCharm 中运行 `rag_labs/r05_loaders.py`。给 Word 加一个“退款”段落，再放入两行表格。比较只遍历 paragraphs 和读取表格的结果。
+
+::: details 展开参考解法与验收结果
+先调用 `doc.add_paragraph("退款")`，再用 `doc.add_table(2,1)`。只看段落会得到标题，逐行读单元格才能取得两条规则。
+:::
+
+**文档解析与数据处理** · [本篇目录](../catalog#rag) · [实验环境与复现](../reference#rag)
+
+延伸阅读 · [pypdf 文本提取](https://pypdf.readthedocs.io/en/stable/user/extract-text.html) · [python-docx 文档对象](https://python-docx.readthedocs.io/en/latest/api/document.html) · [Python HTML 解析器](https://docs.python.org/3.12/library/html.parser.html)

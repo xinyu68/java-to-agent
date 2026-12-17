@@ -102,12 +102,35 @@ outline: [2, 2]
 | 更换模型后怎样验证效果 | 在同一批题上分别比较任务成功率、权限、费用和耗时。[评测](./llm/evaluation) |
 | 在 /docs 找不到问答接口 | 停止旧入口，改用 `main_llm.py`。仅使用合成材料。[综合实战](./llm/workshop) |
 
+## 第五篇 RAG 实验环境与复现 {#rag}
+
+### 先选一条运行路径
+
+1. **只看网页**　打开[向量夹角](./rag/distance)、[切块窗口](./rag/chunks)、[四路检索](./rag/hybrid)或[证据回放](./rag/context)。前两个在浏览器内计算，后两个重放固定题集的本地实测结果。无需模型账号。
+2. **基础实验**　解压[配套工程](/workshop.zip)，在 PyCharm 打开 document-workshop 根目录。选择 Python 3.12 的项目虚拟环境，在根目录 `requirements.txt` 安装依赖。可运行 `rag_labs` 的 30 个脚本、`verify_chain.py`、`verify_rag.py` 和 `main_rag.py`。旧下载包没有本篇文件，重新解压到独立目录以保留自己的改动。
+3. **真实检索**　打开子目录 `retrieval/requirements.txt`，用同一解释器安装选修依赖。若无安装提示，在 Settings → Python Interpreter 中逐个安装文件列出的包及版本。Windows x64 还包含独立数据库实验所需的 pgserver。先 Run `fetch_models.py`，再 Run `run_retrieval.py` 或 `chain_vectors.py`。首次需联网下载约 321 MB 公开权重和分词器，后续复用本地校验过的缓存。只想使用 BM25 时不用下载。
+4. **数据库对照**　Windows x64 上运行 `verify_pg.py` 会在临时目录启动一个本机 PostgreSQL 进程，退出时停止并清理。只用于隔离的合成数据实验。其他平台需自行确认 pgserver 是否支持对应解释器和系统，或在独立实验库中使用 `rag/postgres.py` 的参数化 SQL。不要指向生产环境。
+5. **可选生成**　`try_rag.py` 默认使用临时数据和摘录。只有按[综合实战](./rag/workshop)为该脚本单独开启真实调用，才会将自编样本交给外部生成模型，可能计费。
+
+### 碰到问题从哪里查
+
+| 现象 | 建议先看 |
+|---|---|
+| 长文把例外条款切开 | [重叠窗口](./rag/chunks) · [父子分块](./rag/structure) |
+| 编号正常、口语问法查不到 | [中文分词](./rag/inverted) · [混合检索](./rag/hybrid) |
+| 余弦排序与数据库相反 | [度量方向](./rag/distance) · [pgvector SQL](./rag/pgvector) |
+| 相似度高却答错 | [上下文](./rag/context) · [检查引用](./rag/citations) |
+| 换模型后旧向量仍在 | [发布与增量更新](./rag/updates) |
+| 看不出重排有没有帮助 | [真实指标](./rag/metrics) · [错题对照](./rag/diagnose) |
+
+实测配置为 Windows x64、Python 3.12.13、NumPy 2.5.5、ONNX Runtime 1.32.0、tokenizers 0.22.2、PostgreSQL 16.2、pgvector 0.6.2、langchain-core 1.9.5。使用 Xenova 的 BGE 中文小模型与 BGE 重排模型量化版，修订号和校验值见 `rag/neural.py`。资料与问题见 `rag/cases.py`。实验验证了检索排序、程序分支与引用校验，没有实测在线生成质量。
+
 ## 示例版本与自检 {#versions}
 
 本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
 第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 40 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。两者都使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 51 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`。三者都使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

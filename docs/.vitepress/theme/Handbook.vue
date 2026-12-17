@@ -3,13 +3,13 @@ import { computed, ref } from 'vue'
 import { withBase } from 'vitepress'
 import {
   ArrowRight, ArrowUpRight, Bookmark, BookOpen, Check, CheckCircle2, ChevronRight,
-  Circle, CodeXml, Download, Files, Layers, Search, Sparkles, Terminal, Zap,
+  Circle, CodeXml, Database, Download, Files, Layers, Search, Sparkles, Terminal, Zap,
 } from '@lucide/vue'
 import { sections, chapters } from '../catalog.mjs'
 import { reading } from './reading'
 
 defineProps({ view: { type: String, required: true } })
-const icons = [CodeXml, Layers, Zap, Sparkles]
+const icons = [CodeXml, Layers, Zap, Sparkles, Database]
 const resume = computed(() => {
   const last = chapters.findIndex(item => item.link === reading.last)
   if (last < 0) return chapters[0]
@@ -27,7 +27,7 @@ const shortcuts = [
   ['环境配置', '在 PyCharm 里选择解释器', '/basics/pycharm'],
   ['请求校验', '怎么定位 422 参数错误？', '/fastapi/constraints'],
   ['并发调用', '多个请求怎样同时等待？', '/engineering/asyncio'],
-  ['综合项目', '运行文档问答助手', '/llm/workshop']
+  ['检索实验', '比较四种检索结果', '/rag/hybrid']
 ]
 </script>
 
@@ -38,7 +38,7 @@ const shortcuts = [
         <div class="intro">
           <div class="meta"><BookOpen :size="17"/> Python 3.12 <i/> PyCharm <i/> FastAPI</div>
           <h1>从 Java 后端到 <em>Agent 应用</em></h1>
-          <p>沿着熟悉的 Java 开发思路学 Python，<wbr>用 FastAPI 搭建文档服务，再接入大模型，让它查阅原文回答问题。</p>
+          <p>沿着熟悉的 Java 开发思路学 Python，<wbr>用 FastAPI 搭建文档服务，再通过 RAG 让大模型找到依据并回答问题。</p>
           <div class="actions">
             <a class="primary" :href="linkTo(resume.link)">{{ reading.last ? '继续学习' : '开始学习' }}<ArrowRight :size="18" /></a>
             <a class="secondary" :href="withBase('/workshop.zip')" download><Download :size="17"/>下载示例工程</a>

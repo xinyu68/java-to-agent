@@ -4,7 +4,7 @@ VitePress 教程，面向熟悉 Java、希望独立编写 Python 服务的后端
 
 [在线阅读](https://xinyu68.github.io/java-to-agent/) · [全部教程](https://xinyu68.github.io/java-to-agent/catalog.html) · [下载示例工程](https://xinyu68.github.io/java-to-agent/workshop.zip)
 
-教程包括 Python 基础 18 章、Python 工程化 15 章、FastAPI 实战 20 章和[大模型应用开发基础](https://xinyu68.github.io/java-to-agent/llm/architecture.html) 21 章。配有中文搜索、Java 对照、PyCharm 操作步骤、练习与答案。示例从带权限隔离的文档管理服务延伸到工具调用与流式问答。
+教程包括 Python 基础 18 章、Python 工程化 15 章、FastAPI 实战 20 章、[大模型应用开发基础](https://xinyu68.github.io/java-to-agent/llm/architecture.html) 21 章和 [RAG 与企业知识库开发](https://xinyu68.github.io/java-to-agent/rag/intro.html) 32 章。共 106 章，配有中文搜索、Java 对照、PyCharm 操作步骤、练习与答案。
 
 推送到 main 后，GitHub Actions 会验证示例、构建并更新 Pages。线上使用 /java-to-agent/ 基础路径，本地构建仍使用根路径。学习进度和收藏保存在当前设备的浏览器里。
 
@@ -16,8 +16,10 @@ VitePress 教程，面向熟悉 Java、希望独立编写 Python 服务的后端
 
 ## 维护教程
 
-- 正文放在 `docs/basics`、`docs/engineering`、`docs/fastapi`、`docs/llm`。新增或改名时同步修改 `docs/.vitepress/catalog.mjs`，首页、侧栏和进度记录都读取这份目录。尽量保留已有文章的地址。
+- 正文放在 `docs/basics`、`docs/engineering`、`docs/fastapi`、`docs/llm`、`docs/rag`。新增或改名时同步修改 `docs/.vitepress/catalog.mjs`，首页、侧栏和进度记录都读取这份目录。尽量保留已有文章的地址。
 - 教程通过 `<<< @/../examples/…` 引用示例源文件。更新示例后，先用 PyCharm 在 `examples` 项目根目录运行 pytest，再重新构建。个人练习及私有资料请放在配套工程之外，构建时会从这个目录收集源码和 Markdown 样本。
 - 需要更新网页时，在项目根目录运行 `package.json` 中的 `build` 脚本。它会重新生成下载包和 `docs/.vitepress/dist`。首次在新机器上维护源码，可用 Node.js 24 和 `npm ci` 按锁文件安装依赖，之后运行 `npm run build`。已经构建好的版本直接双击启动器即可。
 - 教程站使用 4177 端口，FastAPI 示例使用 8000 端口。`web/f02_launch.py`、`main.py` 和 `main_llm.py` 一次只启动一个。`verify_service.py` 和 `verify_llm.py` 不占端口，使用临时数据库。
 - 第四篇的 `labs/` 脚本和 `main_llm.py` 使用本地样本。`try_model.py` 默认离线，只有手动为该脚本配置 `TUTORIAL_LIVE=1`、`OPENAI_MODEL` 和 `OPENAI_API_KEY` 才会向官方接口发送固定教学题，可能计费。不要提交密钥或真实资料。
+- 第五篇运行 `verify_rag.py` 验证临时库，或单独运行 `main_rag.py` 启动 8000 端口的服务。向量、重排和 PostgreSQL 选修实验见[复现说明](https://xinyu68.github.io/java-to-agent/reference.html#rag)。`try_rag.py` 的真实生成也需要单独显式开启。
+- [四路检索对照](https://xinyu68.github.io/java-to-agent/rag/hybrid.html)使用 `run_retrieval.py` 输出的 JSON，存放在 `docs/.vitepress/theme/retrieval.json`。若变更语料、模型或排序逻辑，请重新运行并核对分数、题目顺序、参考答案和指标，再更新快照。
