@@ -17,7 +17,7 @@
 
 `partition("\n")` 把输入从第一个换行处分成三段。下面用 `repr` 的表示法把不可见字符标出来。
 
-```text
+```text [变量值]
 heading   = '# 接口规范\r'
 separator = '\n'
 body      = '支持分页查询与排序'

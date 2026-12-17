@@ -1,3 +1,5 @@
+@import '@fontsource-variable/jetbrains-mono/index.css';
+
 /* PyDesk palette, with the article surface kept quiet for long reading. */
 :root {
   --vp-font-family-base: Inter, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
@@ -14,7 +16,6 @@
   --vp-nav-height: 68px;
   --vp-sidebar-width: 278px;
   --vp-layout-max-width: 1440px;
-  --vp-code-block-bg: #f6f7fc;
   --paper: #f8f9fd;
   --tile: #fff;
   --accent: #5649c9;
@@ -36,7 +37,6 @@
   --vp-c-text-2: #bec3db;
   --vp-c-text-3: #a0a9c2;
   --vp-c-divider: #35384e;
-  --vp-code-block-bg: #202332;
   --paper: #151722;
   --tile: #1e2030;
   --hero: linear-gradient(112deg, #25233e, #323055 60%, #3b3461);
@@ -177,12 +177,138 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .vp-doc :is(p,li) { color:var(--vp-c-text-1); }
 .vp-doc h1+p { margin-top:20px; color:var(--vp-c-text-2); font-size:17px; }
 .vp-doc code { font-variant-ligatures:none; }
-.vp-doc div[class*="language-"] pre { padding:33px 0 18px; }
-.vp-doc .source-file { position:absolute; left:20px; top:10px; font:13px/24px var(--vp-font-family-mono); color:var(--vp-c-text-2); max-width:calc(100% - 84px); overflow:auto; white-space:nowrap; }
-.vp-doc .source-file ~ pre { padding-top:44px; }
-.vp-doc .vp-code-group .source-file { display:none; }
-.vp-doc .vp-code-group div[class*="language-"] pre { padding-top:22px; }
-.vp-doc div[class*="language-"]>span.lang { max-width:87%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* 标题栏固定在代码区外，只有正文和过长的标签行可以横向滚动。 */
+.vp-doc :is(div[class*="language-"], .vp-code-group) {
+  --vp-font-family-mono: "JetBrains Mono Variable", Consolas, monospace;
+  --vp-code-block-color: #e6e9ef;
+  --vp-code-copy-code-border-color: transparent;
+  --vp-code-copy-code-bg: transparent;
+  --vp-code-copy-code-hover-border-color: #ffffff24;
+  --vp-code-copy-code-hover-bg: #454549;
+  --vp-code-copy-code-active-text: #e2fff1;
+  --bar-height: 44px;
+  position:relative;
+  overflow:hidden;
+  border:1px solid #ffffff18;
+  border-radius:12px;
+  background:linear-gradient(#363638,#2e2e30) top / 100% var(--bar-height) no-repeat #1e1e1e;
+  box-shadow:0 2px 5px #1414230c, 0 8px 20px -9px #10112442;
+}
+.vp-doc div[class*="language-"] { padding-top:var(--bar-height); }
+.vp-doc :is(div[class*="language-"], .vp-code-group)::before {
+  content:"";
+  position:absolute;
+  top:calc(var(--bar-height) / 2);
+  left:16px;
+  transform:translateY(-50%);
+  width:11px;
+  height:11px;
+  border-radius:50%;
+  background:#ff5f57;
+  box-shadow:18px 0 #febc2e, 36px 0 #28c840;
+}
+.vp-doc div[class*="language-"] pre { padding:18px 0; }
+.vp-doc div[class*="language-"] pre code {
+  font-family:var(--vp-font-family-mono);
+  font-size:14px;
+  line-height:1.75;
+  color:var(--vp-code-block-color);
+  background:transparent;
+}
+.vp-doc div[class*="language-"] > :is(.source-file, .lang) {
+  position:absolute;
+  inset:0 74px auto;
+  text-align:center;
+  color:#dedee3;
+  font:500 12px/var(--bar-height) var(--vp-font-family-mono);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.vp-doc div[class*="language-"]:is(:hover,:focus-within) > button.copy + span.lang { opacity:1; }
+.vp-doc div[class*="language-"] > .source-file { inset-inline:84px 103px; }
+.vp-doc div[class*="language-"] > .source-file ~ span.lang {
+  left:auto;
+  right:52px;
+  color:#b9bbc5;
+  font-size:11px;
+}
+.vp-doc div[class*="language-"] > button.copy {
+  top:calc((var(--bar-height) - 36px) / 2);
+  right:6px;
+  width:36px;
+  height:36px;
+  border-radius:7px;
+  opacity:1;
+  background-image:none;
+}
+.vp-doc button.copy::after {
+  content:"";
+  display:block;
+  margin:auto;
+  width:18px;
+  height:18px;
+  background:#d0d0d8;
+  mask:var(--vp-icon-copy) center/contain no-repeat;
+}
+.vp-doc div[class*="language-"] > button.copy.copied,
+.vp-doc div[class*="language-"] > button.copy.copied:hover { background-image:none; }
+.vp-doc button.copy.copied::after { mask-image:var(--vp-icon-copied); background:#86efb9; }
+.vp-doc div[class*="language-"] > button.copy.copied::before,
+.vp-doc div[class*="language-"] > button.copy.copied:hover::before {
+  position:absolute;
+  inset:-1px auto auto 0;
+  height:36px;
+}
+
+/* 同组示例共用一条标题栏，复制按钮跟随当前选中的代码。 */
+.vp-doc .vp-code-group .tabs {
+  --vp-code-tab-text-color:#bfc0ca;
+  --vp-code-tab-active-text-color:#fff;
+  --vp-code-tab-hover-text-color:#fff;
+  --vp-code-tab-active-bar-color:#b8acff;
+  margin:0 48px 0 76px;
+  background:none;
+  padding:0;
+  box-shadow:none;
+  scrollbar-width:none;
+}
+.vp-doc .vp-code-group .tabs label {
+  line-height:calc(var(--bar-height) - 1px);
+  font-size:13px;
+  font-family:var(--vp-font-family-mono);
+}
+.vp-doc .vp-code-group .tabs input:focus-visible + label { outline:2px solid #c1b8ff; outline-offset:-3px; }
+.vp-doc .vp-code-group div[class*="language-"] {
+  position:static;
+  padding-top:0;
+  margin:0;
+  border:0;
+  background:none;
+  box-shadow:none;
+}
+.vp-doc .vp-code-group div[class*="language-"]::before,
+.vp-doc .vp-code-group :is(.source-file, span.lang) { display:none; }
+
+/* 控制台沿用复制功能，用提示符与源码窗口区分。 */
+.vp-doc div.language-text {
+  --bar-height:38px;
+  --vp-code-block-color:#d2ece0;
+  background:#15191c;
+  box-shadow:none;
+}
+.vp-doc div.language-text::before {
+  content:">_";
+  width:auto;
+  height:auto;
+  color:#79dfad;
+  font:600 15px/1 var(--vp-font-family-mono);
+  background:none;
+  box-shadow:none;
+}
+.vp-doc div.language-text > span.lang { left:44px; text-align:left; color:#a7c9bc; }
+.vp-doc div.language-text pre { padding:12px 0 14px; border-top:1px solid #ffffff14; }
 .vp-doc .custom-block.details { margin-top:18px; border:1px solid var(--vp-c-divider); background:var(--vp-c-bg-alt); }
 .vp-doc details summary { cursor:pointer; color:var(--accent); }
 .vp-doc .custom-block p { font-size:15px; }
@@ -237,11 +363,41 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
   .vp-doc h2 { font-size:21px; }
   .vp-doc :is(p,li) { font-size:15px; line-height:1.9; }
   .vp-doc h1+p { font-size:16px; }
-  .vp-doc div[class*="language-"] { margin-inline:0; border-radius:10px; }
-  .vp-doc .vp-code-group .tabs { margin-inline:0; border-radius:10px 10px 0 0; }
+  .vp-doc div[class*="language-"] { margin-inline:0; }
+  .vp-doc div[class*="language-"] pre code { font-size:13px; padding-inline:14px; }
+  .vp-doc div[class*="language-"] > .source-file { inset-inline:74px 48px; overflow-x:auto; text-overflow:clip; scrollbar-width:none; }
+  .vp-doc div[class*="language-"] > .source-file ~ span.lang { display:none; }
+  .vp-doc .vp-code-group .tabs { margin-left:68px; }
+  .vp-doc .vp-code-group .tabs label { padding:0 9px; font-size:12px; }
   .vp-doc th, .vp-doc td { min-width:5.5em; padding:8px; line-height:1.6; overflow-wrap:anywhere; }
   .vp-doc table :not(pre) > code { white-space:pre-wrap; overflow-wrap:anywhere; }
   .complete-bar, .chapter-bar { flex-wrap:wrap; }
+}
+@media(max-width:560px) {
+  .vp-doc button.copy { --vp-code-copy-copied-text-content:none; }
+  /* 对照示例在窄屏保留两个语言入口，文件路径显示在代码上方。 */
+  .vp-doc .vp-code-group:has(.language-java) .tabs { justify-content:center; }
+  .vp-doc .vp-code-group:has(.language-java) .tabs label {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    height:var(--bar-height);
+    flex:1;
+    max-width:82px;
+  }
+  .vp-doc .vp-code-group:has(.language-java) .tabs label:is([data-title$=".py"],[data-title^="Java "]) { font-size:0; }
+  .vp-doc .vp-code-group:has(.language-java) .tabs label[data-title$=".py"]::before { content:"Python"; font-size:13px; }
+  .vp-doc .vp-code-group:has(.language-java) .tabs label[data-title^="Java "]::before { content:"Java"; font-size:13px; }
+  .vp-doc .vp-code-group:has(.language-java) .source-file {
+    display:block;
+    position:static;
+    padding:10px 14px 0;
+    font-size:11px;
+    line-height:1.5;
+    color:#b9bbc5;
+    text-align:left;
+  }
+  .vp-doc .vp-code-group .source-file ~ pre { padding-top:8px; }
 }
 @media (prefers-reduced-motion:reduce) {
   *, *::before, *::after { transition-duration:0s !important; }

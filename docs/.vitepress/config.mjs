@@ -2,6 +2,7 @@ import { defineConfig } from 'vitepress'
 import { sections } from './catalog.mjs'
 
 const base = process.env.VITEPRESS_BASE || '/'
+const languageNames = { py: 'Python', python: 'Python', java: 'Java', markdown: 'Markdown', dotenv: '.env' }
 
 const sidebar = sections.map(section => ({
   text: section.title,
@@ -35,7 +36,7 @@ export default defineConfig({
     ['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'guide.svg' }]
   ],
   markdown: {
-    theme: { light: 'github-light', dark: 'github-dark' },
+    theme: 'github-dark-default',
     lineNumbers: false,
     codeCopyButtonTitle: '复制代码',
     config(md) {
@@ -44,7 +45,12 @@ export default defineConfig({
       md.renderer.rules.fence = (...args) => {
         const token = args[0][args[1]]
         const path = token.src?.[0]?.replaceAll('\\', '/').match(/\/examples\/(.+)$/)?.[1]
-        const html = fence(...args)
+        // 先读取文本块的可选标题。VitePress 渲染时会移除方括号里的内容。
+        const title = token.info.match(/^text\s+\[([^\]]+)\]/)?.[1]
+        const html = fence(...args).replace(/<span class="lang">([^<]*)<\/span>/, (_, lang) => {
+          const label = lang === 'text' ? title || '运行结果' : languageNames[lang] || lang.toUpperCase()
+          return '<span class="lang">' + md.utils.escapeHtml(label) + '</span>'
+        })
         if (!path) return html
         const caption = '<span class="source-file">' + md.utils.escapeHtml(path) + '</span>'
         // VitePress 从复制按钮后的第二个元素读取代码，文件名应放在按钮前。

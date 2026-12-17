@@ -36,7 +36,7 @@ print(b03_modules.display_name("notes.md"))
 
 ## 读懂配套工程
 
-```text
+```text [工程结构]
 basics/       基础练习
 engineering/  配置、HTTP、测试与批处理
 web/          可单独运行的接口实验

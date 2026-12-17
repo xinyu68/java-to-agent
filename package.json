@@ -8,8 +8,9 @@
     "preview": "node scripts/serve.mjs"
   },
   "devDependencies": {
-    "fflate": "0.8.2",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@lucide/vue": "1.93.0",
+    "fflate": "0.8.2",
     "vitepress": "1.6.4",
     "vue": "3.5.47"
   }
