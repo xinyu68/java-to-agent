@@ -36,7 +36,13 @@ export default defineConfig({
     ['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'guide.svg' }]
   ],
   markdown: {
-    theme: 'github-dark-default',
+    theme: 'catppuccin-mocha',
+    codeTransformers: [{
+      preprocess(_, options) {
+        // 提亮 Mocha 的注释色，方便阅读示例中的中文说明。
+        options.colorReplacements = { '#6c7086': '#9098b5' }
+      }
+    }],
     lineNumbers: false,
     codeCopyButtonTitle: '复制代码',
     config(md) {

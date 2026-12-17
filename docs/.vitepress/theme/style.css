@@ -181,18 +181,18 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 /* 标题栏固定在代码区外，只有正文和过长的标签行可以横向滚动。 */
 .vp-doc :is(div[class*="language-"], .vp-code-group) {
   --vp-font-family-mono: "JetBrains Mono Variable", Consolas, monospace;
-  --vp-code-block-color: #e6e9ef;
+  --vp-code-block-color: #cdd6f4;
   --vp-code-copy-code-border-color: transparent;
   --vp-code-copy-code-bg: transparent;
   --vp-code-copy-code-hover-border-color: #ffffff24;
-  --vp-code-copy-code-hover-bg: #454549;
-  --vp-code-copy-code-active-text: #e2fff1;
+  --vp-code-copy-code-hover-bg: #41445c;
+  --vp-code-copy-code-active-text: #a6e3a1;
   --bar-height: 44px;
   position:relative;
   overflow:hidden;
   border:1px solid #ffffff18;
   border-radius:12px;
-  background:linear-gradient(#363638,#2e2e30) top / 100% var(--bar-height) no-repeat #1e1e1e;
+  background:linear-gradient(#2d2e43,#292a3e) top / 100% var(--bar-height) no-repeat #1e1e2e;
   box-shadow:0 2px 5px #1414230c, 0 8px 20px -9px #10112442;
 }
 .vp-doc div[class*="language-"] { padding-top:var(--bar-height); }
@@ -220,7 +220,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
   position:absolute;
   inset:0 74px auto;
   text-align:center;
-  color:#dedee3;
+  color:#d3d8f0;
   font:500 12px/var(--bar-height) var(--vp-font-family-mono);
   white-space:nowrap;
   overflow:hidden;
@@ -231,7 +231,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .vp-doc div[class*="language-"] > .source-file ~ span.lang {
   left:auto;
   right:52px;
-  color:#b9bbc5;
+  color:#b0b6d1;
   font-size:11px;
 }
 .vp-doc div[class*="language-"] > button.copy {
@@ -249,12 +249,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
   margin:auto;
   width:18px;
   height:18px;
-  background:#d0d0d8;
+  background:#c1c7e2;
   mask:var(--vp-icon-copy) center/contain no-repeat;
 }
 .vp-doc div[class*="language-"] > button.copy.copied,
 .vp-doc div[class*="language-"] > button.copy.copied:hover { background-image:none; }
-.vp-doc button.copy.copied::after { mask-image:var(--vp-icon-copied); background:#86efb9; }
+.vp-doc button.copy.copied::after { mask-image:var(--vp-icon-copied); background:#a6e3a1; }
 .vp-doc div[class*="language-"] > button.copy.copied::before,
 .vp-doc div[class*="language-"] > button.copy.copied:hover::before {
   position:absolute;
@@ -264,10 +264,10 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 
 /* 同组示例共用一条标题栏，复制按钮跟随当前选中的代码。 */
 .vp-doc .vp-code-group .tabs {
-  --vp-code-tab-text-color:#bfc0ca;
-  --vp-code-tab-active-text-color:#fff;
-  --vp-code-tab-hover-text-color:#fff;
-  --vp-code-tab-active-bar-color:#b8acff;
+  --vp-code-tab-text-color:#b0b6d1;
+  --vp-code-tab-active-text-color:#f1efff;
+  --vp-code-tab-hover-text-color:#f1efff;
+  --vp-code-tab-active-bar-color:#cba6f7;
   margin:0 48px 0 76px;
   background:none;
   padding:0;
@@ -294,20 +294,20 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 /* 控制台沿用复制功能，用提示符与源码窗口区分。 */
 .vp-doc div.language-text {
   --bar-height:38px;
-  --vp-code-block-color:#d2ece0;
-  background:#15191c;
+  --vp-code-block-color:#cbd2e9;
+  background:#171824;
   box-shadow:none;
 }
 .vp-doc div.language-text::before {
   content:">_";
   width:auto;
   height:auto;
-  color:#79dfad;
+  color:#94e2d5;
   font:600 15px/1 var(--vp-font-family-mono);
   background:none;
   box-shadow:none;
 }
-.vp-doc div.language-text > span.lang { left:44px; text-align:left; color:#a7c9bc; }
+.vp-doc div.language-text > span.lang { left:44px; text-align:left; color:#a6d8d2; }
 .vp-doc div.language-text pre { padding:12px 0 14px; border-top:1px solid #ffffff14; }
 .vp-doc .custom-block.details { margin-top:18px; border:1px solid var(--vp-c-divider); background:var(--vp-c-bg-alt); }
 .vp-doc details summary { cursor:pointer; color:var(--accent); }
@@ -394,7 +394,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
     padding:10px 14px 0;
     font-size:11px;
     line-height:1.5;
-    color:#b9bbc5;
+    color:#b0b6d1;
     text-align:left;
   }
   .vp-doc .vp-code-group .source-file ~ pre { padding-top:8px; }
