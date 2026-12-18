@@ -1,0 +1,473 @@
+[
+  {
+    "user": "alice",
+    "order": "A17",
+    "minute": 5,
+    "status": "wait",
+    "answer": "仍在宽限期内，建议 10:15 后复查。",
+    "facts": {
+      "query_order": "普通",
+      "query_payment": "paid",
+      "query_delivery": "empty",
+      "search_rules": {
+        "id": "A1",
+        "text": "普通商品自扣款成功起允许延迟 15 分钟。超过宽限期仍未到账才登记异常。"
+      }
+    },
+    "paths": [
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ]
+    ],
+    "trace": [
+      {
+        "kind": "plan",
+        "name": "query_order"
+      },
+      {
+        "kind": "tool",
+        "name": "query_order"
+      },
+      {
+        "kind": "plan",
+        "name": "query_payment"
+      },
+      {
+        "kind": "tool",
+        "name": "query_payment"
+      },
+      {
+        "kind": "plan",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "tool",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "plan",
+        "name": "search_rules"
+      },
+      {
+        "kind": "tool",
+        "name": "search_rules"
+      },
+      {
+        "kind": "decision",
+        "status": "wait"
+      }
+    ]
+  },
+  {
+    "user": "alice",
+    "order": "A17",
+    "minute": 20,
+    "status": "review",
+    "answer": "已超过宽限期，未查到发放记录，等待人工确认。",
+    "facts": {
+      "query_order": "普通",
+      "query_payment": "paid",
+      "query_delivery": "empty",
+      "search_rules": {
+        "id": "A1",
+        "text": "普通商品自扣款成功起允许延迟 15 分钟。超过宽限期仍未到账才登记异常。"
+      }
+    },
+    "paths": [
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ]
+    ],
+    "trace": [
+      {
+        "kind": "plan",
+        "name": "query_order"
+      },
+      {
+        "kind": "tool",
+        "name": "query_order"
+      },
+      {
+        "kind": "plan",
+        "name": "query_payment"
+      },
+      {
+        "kind": "tool",
+        "name": "query_payment"
+      },
+      {
+        "kind": "plan",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "tool",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "plan",
+        "name": "search_rules"
+      },
+      {
+        "kind": "tool",
+        "name": "search_rules"
+      },
+      {
+        "kind": "decision",
+        "status": "review"
+      }
+    ],
+    "approvals": [
+      [
+        200,
+        "ticketed"
+      ],
+      [
+        409,
+        "conflict"
+      ]
+    ]
+  },
+  {
+    "user": "alice",
+    "order": "D20",
+    "minute": 5,
+    "status": "delivered",
+    "answer": "已查到发放记录。",
+    "facts": {
+      "query_order": "普通",
+      "query_payment": "paid",
+      "query_delivery": "sent"
+    },
+    "paths": [
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery"
+      ]
+    ],
+    "trace": [
+      {
+        "kind": "plan",
+        "name": "query_order"
+      },
+      {
+        "kind": "tool",
+        "name": "query_order"
+      },
+      {
+        "kind": "plan",
+        "name": "query_payment"
+      },
+      {
+        "kind": "tool",
+        "name": "query_payment"
+      },
+      {
+        "kind": "plan",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "tool",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "decision",
+        "status": "delivered"
+      }
+    ]
+  },
+  {
+    "user": "alice",
+    "order": "T30",
+    "minute": 20,
+    "status": "unknown",
+    "answer": "发放查询超时，状态未知，保留请求编号稍后重查。",
+    "facts": {
+      "query_order": "普通",
+      "query_payment": "paid",
+      "query_delivery": "timeout"
+    },
+    "paths": [
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery"
+      ]
+    ],
+    "trace": [
+      {
+        "kind": "plan",
+        "name": "query_order"
+      },
+      {
+        "kind": "tool",
+        "name": "query_order"
+      },
+      {
+        "kind": "plan",
+        "name": "query_payment"
+      },
+      {
+        "kind": "tool",
+        "name": "query_payment"
+      },
+      {
+        "kind": "plan",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "tool",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "decision",
+        "status": "unknown"
+      }
+    ]
+  },
+  {
+    "user": "alice",
+    "order": "P40",
+    "minute": 20,
+    "status": "presale",
+    "answer": "预售商品，请核对约定发货日。",
+    "facts": {
+      "query_order": "预售",
+      "query_payment": "paid",
+      "query_delivery": "empty",
+      "search_rules": {
+        "id": "A2",
+        "text": "预售商品不适用普通商品的宽限期。请按商品页约定的发货日核对。"
+      }
+    },
+    "paths": [
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ]
+    ],
+    "trace": [
+      {
+        "kind": "plan",
+        "name": "query_order"
+      },
+      {
+        "kind": "tool",
+        "name": "query_order"
+      },
+      {
+        "kind": "plan",
+        "name": "query_payment"
+      },
+      {
+        "kind": "tool",
+        "name": "query_payment"
+      },
+      {
+        "kind": "plan",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "tool",
+        "name": "query_delivery"
+      },
+      {
+        "kind": "plan",
+        "name": "search_rules"
+      },
+      {
+        "kind": "tool",
+        "name": "search_rules"
+      },
+      {
+        "kind": "decision",
+        "status": "presale"
+      }
+    ]
+  },
+  {
+    "user": "alice",
+    "order": "U50",
+    "minute": 20,
+    "status": "unpaid",
+    "answer": "尚未支付成功。",
+    "facts": {
+      "query_order": "普通",
+      "query_payment": "unpaid"
+    },
+    "paths": [
+      [
+        "query_order",
+        "query_payment",
+        "query_delivery",
+        "search_rules"
+      ],
+      [
+        "query_order",
+        "query_payment"
+      ],
+      [
+        "query_order",
+        "query_payment"
+      ]
+    ],
+    "trace": [
+      {
+        "kind": "plan",
+        "name": "query_order"
+      },
+      {
+        "kind": "tool",
+        "name": "query_order"
+      },
+      {
+        "kind": "plan",
+        "name": "query_payment"
+      },
+      {
+        "kind": "tool",
+        "name": "query_payment"
+      },
+      {
+        "kind": "decision",
+        "status": "unpaid"
+      }
+    ]
+  },
+  {
+    "user": "alice",
+    "order": "N00",
+    "minute": 5,
+    "status": "not_found",
+    "answer": "没有可见订单。",
+    "facts": {
+      "query_order": "not_found"
+    },
+    "paths": [
+      [
+        "query_order"
+      ],
+      [
+        "query_order"
+      ],
+      [
+        "query_order"
+      ]
+    ],
+    "trace": [
+      {
+        "kind": "plan",
+        "name": "query_order"
+      },
+      {
+        "kind": "tool",
+        "name": "query_order"
+      },
+      {
+        "kind": "decision",
+        "status": "not_found"
+      }
+    ]
+  },
+  {
+    "user": "bob",
+    "order": "A17",
+    "minute": 5,
+    "status": "not_found",
+    "answer": "没有可见订单。",
+    "facts": {
+      "query_order": "not_found"
+    },
+    "paths": [
+      [
+        "query_order"
+      ],
+      [
+        "query_order"
+      ],
+      [
+        "query_order"
+      ]
+    ],
+    "trace": [
+      {
+        "kind": "plan",
+        "name": "query_order"
+      },
+      {
+        "kind": "tool",
+        "name": "query_order"
+      },
+      {
+        "kind": "decision",
+        "status": "not_found"
+      }
+    ]
+  }
+]

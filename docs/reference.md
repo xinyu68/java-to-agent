@@ -125,12 +125,31 @@ outline: [2, 2]
 
 实测配置为 Windows x64、Python 3.12.13、NumPy 2.5.5、ONNX Runtime 1.32.0、tokenizers 0.22.2、PostgreSQL 16.2、pgvector 0.6.2、langchain-core 1.9.5。使用 Xenova 的 BGE 中文小模型与 BGE 重排模型量化版，修订号和校验值见 `rag/neural.py`。资料与问题见 `rag/cases.py`。实验验证了检索排序、程序分支与引用校验，没有实测在线生成质量。
 
+## 第六篇 Agent 实验环境与复现 {#agent}
+
+1. **只阅读**　从[什么是 Agent](./agent/intro)开始。五个实验使用页面内的数据。可以直接操作[工具循环](./agent/loop)、[状态更新](./agent/state)、[条件路由](./agent/routing)、[重启恢复](./agent/recovery)和[三种路径对比](./agent/evaluation)，无需登录或启动本机服务。
+2. **在 PyCharm 运行**　将[新版配套工程](/workshop.zip)解压到新文件夹。用 File → Open 打开含 `pyproject.toml` 的 document-workshop 目录，选择 Python 3.12 虚拟环境。打开根目录 `requirements.txt`，通过缺失依赖提示安装。可对照[解释器设置](./basics/pycharm)和[依赖管理](./engineering/dependencies)。不要把裸脚本单独拖进一个没有依赖的工程。
+3. **开始练习**　右键运行 `agent_labs/a01_intro.py`。在默认配置中保留将项目内容根目录加入 PYTHONPATH，供 `from agent` 和 `from rag` 使用。先单独运行 `verify_agent.py` 验收，预期最后显示“工单数 1”。跨进程练习 `a19_recovery.py` 会创建两个临时子进程，首次加载依赖需要等几秒。
+4. **本机接口**　运行 `main_agent.py` 后访问[本机 API](http://127.0.0.1:8000/docs)。与前几篇的服务分开启动。[综合实战](./agent/workshop)给出了创建、审批、重复提交和可选真实工具选择的步骤。课堂身份仅供本机模拟。默认不需要密钥，不启用付费模型。
+5. **可选 PostgreSQL**　在 Windows x64 另安装 `retrieval/requirements.txt`，运行 `verify_agent_pg.py`。它创建独立的临时 PostgreSQL 实例，先输出 review，再输出 rejected，退出时清理。不需要下载向量模型，也不要连接业务库。其他环境可直接做 SQLite 实验。
+
+| 症状 | 优先核对 |
+|---|---|
+| 旧教程的 create_react_agent 提示弃用 | [LangChain v1 入口](./agent/langchain) |
+| 工具不断重复执行 | [状态合并](./agent/state) · [步数上限](./agent/limits) |
+| 进程重启后无法继续审批 | [检查点](./agent/checkpoint) · [故障恢复](./agent/recovery) |
+| 同一任务出现两张单 | [幂等键](./agent/idempotency) |
+| 收不到工具进度 | [SSE 帧与事件回放](./agent/stream) |
+| 需要给模型选择工具打分 | [评测标准](./agent/evaluation) · [失败复盘](./agent/debug) |
+
+验证环境为 Python 3.12.13、LangChain 1.7.0、LangGraph 1.3.4、langgraph-checkpoint-sqlite 3.2.0。可选 PostgreSQL 保存器版本为 3.3.0。综合服务使用脚本策略，五个网页实验均在浏览器内运行，网页不会连接读者的业务系统。第 26 章的调用次数来自合成任务，不能当作在线模型评测结果。
+
 ## 示例版本与自检 {#versions}
 
 本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
 第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 51 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`。三者都使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 66 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`。四个脚本都使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

@@ -112,15 +112,17 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .track.engineering { --tone:#2876c6; --soft:#e4f2ff; }
 .track.fastapi { --tone:#108675; --soft:#def7ee; }
 .track.llm { --tone:#b85720; --soft:#fff0df; }
-.track.rag { --tone:#a33d79; --soft:#fbe7f2; grid-column:1/-1; }
+.track.rag { --tone:#a33d79; --soft:#fbe7f2; }
 .dark .track.rag { --tone:#f4a8cc; --soft:#492a42; }
+.track.agent { --tone:#176c8e; --soft:#def4fc; }
+.dark .track.agent { --tone:#81d5ee; --soft:#1c3f52; }
 @media(min-width:901px) {
-  .paths .rag .mini-list { display:grid; gap:22px; grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .catalog .rag .lesson-list { columns:2; column-gap:48px; }
-  .catalog .rag .lesson-list h3 { break-after:avoid; }
-  .catalog .rag .lesson-list h3:first-child { margin-top:0; }
-  .catalog .rag .lesson-list h3:nth-of-type(4) { break-before:column; margin-top:0; }
-  .catalog .rag .lesson-list a { break-inside:avoid; }
+  .catalog :is(.rag,.agent) { grid-column:1/-1; }
+  .catalog :is(.rag,.agent) .lesson-list { columns:2; column-gap:48px; }
+  .catalog :is(.rag,.agent) .lesson-list h3 { break-after:avoid; }
+  .catalog :is(.rag,.agent) .lesson-list h3:first-child { margin-top:0; }
+  .catalog :is(.rag,.agent) .lesson-list h3:nth-of-type(4) { break-before:column; margin-top:0; }
+  .catalog :is(.rag,.agent) .lesson-list a { break-inside:avoid; }
 }
 .lesson-list h3 { color:var(--tone); font-size:14px; margin:14px 0 5px; }
 .dark .track { --tone:#b6acff; --soft:#37325a; }
