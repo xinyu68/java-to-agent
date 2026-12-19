@@ -121,15 +121,17 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .track.multi { --tone:#246849; --soft:#dcf4e2; }
 .dark .track.multi { --tone:#9be2bd; --soft:#173b30; }
 .track.production { --tone:#4859ac; --soft:#e9edff; grid-column:1/-1; }
+.track.hybrid { --tone:#036b73; --soft:#d9f5f4; grid-column:1/-1; }
+.dark .track.hybrid { --tone:#84e2dc; --soft:#103b42; }
 .dark .track.production { --tone:#b4c3ff; --soft:#283355; }
 @media(min-width:901px) {
-  .paths .production .mini-list { display:grid; gap:22px; grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production) { grid-column:1/-1; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production) .lesson-list { columns:2; column-gap:48px; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production) .lesson-list h3 { break-after:avoid; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production) .lesson-list h3:first-child { margin-top:0; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production) .lesson-list h3:nth-of-type(4) { break-before:column; margin-top:0; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production) .lesson-list a { break-inside:avoid; }
+  .paths :is(.production,.hybrid) .mini-list { display:grid; gap:22px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid) { grid-column:1/-1; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid) .lesson-list { columns:2; column-gap:48px; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid) .lesson-list h3 { break-after:avoid; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid) .lesson-list h3:first-child { margin-top:0; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid) .lesson-list h3:nth-of-type(4) { break-before:column; margin-top:0; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid) .lesson-list a { break-inside:avoid; }
 }
 .lesson-list h3 { color:var(--tone); font-size:14px; margin:14px 0 5px; }
 .dark .track { --tone:#b6acff; --soft:#37325a; }

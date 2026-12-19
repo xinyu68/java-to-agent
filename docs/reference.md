@@ -207,12 +207,28 @@ outline: [2, 2]
 
 默认入口使用临时 SQLite、fakeredis、内存追踪和模拟供应商。需要单独验证真实 PostgreSQL 时，可在 Windows x64 的 Python 3.12 环境安装 `production/requirements.txt`，运行 `verify_production_pg.py`。该脚本通过 pgserver 创建临时数据库，Redis 仍用替身。其他平台可用 Compose。两种网络实验共用本机 8019 端口，请一次只启动一套。所有身份和审批回执仅供教学。
 
+## 第十篇 Java 与 Python 混合 AI 应用架构 {#hybrid}
+
+**先从一个问题入手。** 手机可以直接做[架构选型](./hybrid/choices)、[跟踪 ChatClient](./hybrid/chat)、[校验跨语言请求](./hybrid/contract)、[模拟 SSE 断开](./hybrid/stream-relay)、[重试预算](./hybrid/resilience)和[分布式追踪](./hybrid/tracing)。实验用浏览器本地数据，不会访问你的业务服务。
+
+**准备配套工程。** 解压[下载包](/workshop.zip)，用 PyCharm 打开含 `requirements.txt` 的 `document-workshop` 根目录。按[解释器配置](./basics/pycharm)选择 Python 3.12 并安装依赖。两个 Java 项目在 IDEA 分开打开各自的 `pom.xml`，选择作为项目打开，等待 Maven 同步。检查 Project SDK、Maven Runner 和运行配置的 JDK。首次解析依赖需要联网，课堂模型在本机回放，不需要密钥。
+
+| 我想验证 | 先启动什么 | 运行与验收 |
+|---|---|---|
+| [单个 HTTP 查询](./hybrid/first-call) | IDEA 中 `hybrid/business`，JDK 8、Spring Boot 2.7.18，运行 `lab.business.BusinessApplication` | 8021 监听后用章内 Python 片段读取 A17 |
+| [Spring AI 与 LangChain4j](./hybrid/spring) | IDEA 中 `hybrid/ai`，JDK 21、Spring Boot 3.5.10、Spring AI 1.1.2、LangChain4j 1.8.0 | 运行 `src/test/java` 中的测试。课堂使用离线模型替身 |
+| [异步调查与工单](./hybrid/workshop) | 保留 8021，再用 PyCharm 运行 `main_hybrid.py`，监听 8020 | PyCharm 运行 `verify_hybrid.py`，检查重放、取消、20 道开发题和 10 道预留题 |
+| [MCP 互通](./hybrid/mcp-client) | 保留 8021，另开 JDK 21 的 `lab.ai.AiApplication`，监听 8022 | PyCharm 运行 `verify_hybrid_mcp.py`，四次查询后检查 `review unknown` |
+| [容器部署选修](./hybrid/deploy) | 先停本机 8021，选择 `hybrid/compose.yaml` 启动两个容器 | 宿主 PyCharm 仍可运行 `verify_hybrid.py`，无需启动本机 8020 |
+
+**数据范围。** 直接运行时，Python 使用系统临时目录的 `hybrid-classroom.sqlite3`，Java 业务项目在运行工作目录的 `data` 下保存 H2 教学工单。两者重启后都可能保留。每次验收使用新请求键，避免碰到上次的状态。Compose 另用两个独立数据卷。所有接口和课堂凭据仅供本机合成数据实验。JDK 8 工程模拟存量业务，不能直接作为新生产系统的依赖方案。
+
 ## 示例版本与自检 {#versions}
 
 本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
 第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 109 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`，第九篇运行 `verify_production.py`。这些脚本均使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 118 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`，第九篇运行 `verify_production.py`。上述脚本均使用临时库。第十篇的联调方式与数据范围见[本篇说明](#hybrid)。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

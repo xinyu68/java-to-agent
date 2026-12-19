@@ -1,0 +1,32 @@
+name: hybrid-classroom
+services:
+  agent:
+    build:
+      context: ..
+      dockerfile: hybrid/Dockerfile
+    environment:
+      HYBRID_HOST: 0.0.0.0
+      HYBRID_DB: sqlite:////app/data/tasks.sqlite3
+      HYBRID_JAVA_URL: http://business:8021
+    volumes:
+      - tasks:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8020/openapi.json', timeout=2)"]
+      interval: 4s
+      timeout: 4s
+      retries: 25
+  business:
+    build: ./business
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      HYBRID_PYTHON_URL: http://agent:8020
+    ports:
+      - "127.0.0.1:8021:8021"
+    volumes:
+      - tickets:/app/data
+    depends_on:
+      agent:
+        condition: service_healthy
+volumes:
+  tasks:
+  tickets:

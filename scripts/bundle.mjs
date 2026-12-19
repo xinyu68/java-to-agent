@@ -12,11 +12,13 @@ function collect(dir) {
   for (const item of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, item.name)
     if (item.isDirectory() && !item.name.startsWith('.') && item.name !== '__pycache__') {
-      if (dir === root && item.name === 'data') continue
+      if (item.name === 'data' || item.name === 'target') continue
       collect(path)
     } else if (item.isFile()) {
       const key = relative(root, path).split(sep).join('/')
-      if (!include.test(item.name) && !['compose.yaml', 'production/Dockerfile.dockerignore'].includes(key)) continue
+      const java = /^hybrid\/(?:business|ai)\/(?:pom\.xml|src\/(?:main|test)\/(?:java\/.+\.java|resources\/application\.properties))$/
+      const extra = ['compose.yaml', 'production/Dockerfile.dockerignore', 'hybrid/compose.yaml', 'hybrid/Dockerfile.dockerignore']
+      if (!include.test(item.name) && !java.test(key) && !extra.includes(key)) continue
       files['document-workshop/' + key] = new Uint8Array(readFileSync(path))
     }
   }

@@ -48,6 +48,18 @@ jobs:
         if: failure()
         working-directory: examples
         run: docker compose logs --tail 60 api worker
+      - name: Verify Java business service and Python agent
+        working-directory: examples/hybrid
+        timeout-minutes: 12
+        run: |
+          docker compose up -d --build --wait --wait-timeout 120
+          curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-all-errors --connect-timeout 2 --max-time 5 \
+            -H 'X-Demo-Key: demo-a' http://127.0.0.1:8021/delivery/A17
+          docker compose exec -T agent python -X utf8 verify_hybrid.py
+      - name: Show hybrid logs on failure
+        if: failure()
+        working-directory: examples/hybrid
+        run: docker compose logs --tail 60 agent business
       - name: Install website dependencies
         run: npm ci
       - name: Build tutorial

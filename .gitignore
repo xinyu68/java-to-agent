@@ -11,3 +11,6 @@ __pycache__/
 *.sqlite*
 .env
 *.log
+examples/hybrid/*/target/
+*.mv.db
+*.trace.db
