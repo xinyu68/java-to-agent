@@ -1,0 +1,17 @@
+*
+!requirements.txt
+!agent/
+!rag/
+!multi_case/
+!mcp_workshop/
+!production/
+!main_production.py
+!verify_stack.py
+*/*
+!agent/*.py
+!rag/*.py
+!multi_case/*.py
+!mcp_workshop/*.py
+!production/*.py
+!production/requirements.txt
+**/__pycache__

@@ -14,8 +14,9 @@ function collect(dir) {
     if (item.isDirectory() && !item.name.startsWith('.') && item.name !== '__pycache__') {
       if (dir === root && item.name === 'data') continue
       collect(path)
-    } else if (item.isFile() && include.test(item.name)) {
+    } else if (item.isFile()) {
       const key = relative(root, path).split(sep).join('/')
+      if (!include.test(item.name) && !['compose.yaml', 'production/Dockerfile.dockerignore'].includes(key)) continue
       files['document-workshop/' + key] = new Uint8Array(readFileSync(path))
     }
   }

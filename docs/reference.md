@@ -190,12 +190,29 @@ outline: [2, 2]
 
 第八篇使用第七篇的依赖版本。第 8 章还会读取随包提供的四份 `SKILL.md`，请保留它们与脚本的相对位置。综合项目的默认入口复用 FastAPI、LangGraph、进程内 MCP 和合成规则。选修脚本也默认离线，只有为它单独设置 `TUTORIAL_LIVE=1` 并配置模型及密钥后才会发起付费请求。教程已用模拟 HTTP 回包验证 SDK 的调用和用量读取，未用付费模型测量效果、费用或延迟。
 
+## 第九篇 AI 应用生产级工程化 {#production}
+
+**先挑一个故障推演。** 可以直接打开[任务状态机](./production/state)、[网关降级](./production/routing)、[费用结算](./production/budget)、[队列积压](./production/capacity)、[调用树](./production/tracing)和[灰度回滚](./production/rollout)。这些交互都在浏览器里运行，使用教学数据，不会修改本机服务。
+
+**默认复现。** 下载[配套工程](/workshop.zip)，将它解压到独立目录。用 PyCharm 打开包含 `verify_production.py` 和 `compose.yaml` 的 document-workshop 目录。选用 [Python 3.12](./basics/pycharm)，安装根目录的 `requirements.txt`。本篇新增 OpenTelemetry SDK，已有环境也要补齐新依赖。安装完成后必修脚本可离线运行，无需付费模型。
+
+| 想验证什么 | 在 PyCharm 运行 | 对照章节 |
+|---|---|---|
+| 旧 Worker 迟到时，谁能更新任务 | `production_labs/p08_recovery.py` | [租约与接管](./production/recovery) |
+| 如何检查传播的请求头和追踪编号 | `production_labs/p18_tracing.py` | [OpenTelemetry](./production/tracing) |
+| 防止升级后放行错误结论 | `production_labs/p20_evaluation.py` | [自动化评测](./production/evaluation) |
+| 一次跑完故障注入和重复审批 | `verify_production.py` | [综合实战](./production/workshop) |
+| 通过 HTTP 提交和查询独立进程的任务 | 先启动两个 `main_production.py` 配置，再运行 `verify_stack.py` | [API 与 Worker 的设置](./production/workshop) |
+| 本机 PostgreSQL、Redis、API 和 Worker 联调 | 先启动 Compose，再运行 `verify_stack.py` | [部署与健康检查](./production/compose) |
+
+默认入口使用临时 SQLite、fakeredis、内存追踪和模拟供应商。需要单独验证真实 PostgreSQL 时，可在 Windows x64 的 Python 3.12 环境安装 `production/requirements.txt`，运行 `verify_production_pg.py`。该脚本通过 pgserver 创建临时数据库，Redis 仍用替身。其他平台可用 Compose。两种网络实验共用本机 8019 端口，请一次只启动一套。所有身份和审批回执仅供教学。
+
 ## 示例版本与自检 {#versions}
 
 本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
 第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 96 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`。这些脚本均使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 109 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`，第九篇运行 `verify_production.py`。这些脚本均使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

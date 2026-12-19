@@ -35,6 +35,19 @@ jobs:
       - name: Test example project
         working-directory: examples
         run: python -m pytest -q
+      - name: Verify the investigation service with PostgreSQL and Redis
+        working-directory: examples
+        timeout-minutes: 8
+        run: |
+          docker compose config --quiet
+          docker compose build api
+          docker compose up -d --no-build --wait --wait-timeout 120
+          docker compose exec -T api python -X utf8 verify_stack.py
+          docker compose exec -T cache redis-cli --scan --pattern 'lab:attempts:*' | grep -q '^lab:attempts:'
+      - name: Show service logs on failure
+        if: failure()
+        working-directory: examples
+        run: docker compose logs --tail 60 api worker
       - name: Install website dependencies
         run: npm ci
       - name: Build tutorial

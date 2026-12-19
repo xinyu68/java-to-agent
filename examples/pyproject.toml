@@ -25,6 +25,7 @@ dependencies = [
   "langchain>=1,<2",
   "langgraph-checkpoint-sqlite>=3,<5",
   "mcp>=2,<3",
+  "opentelemetry-sdk>=1.46.2,<1.47",
 ]
 
 [project.optional-dependencies]

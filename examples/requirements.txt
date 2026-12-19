@@ -133,7 +133,14 @@ numpy==2.5.5
 openai==3.72.0
     # via document-workshop
 opentelemetry-api==1.46.2
-    # via mcp
+    # via
+    #   mcp
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
+opentelemetry-sdk==1.46.2
+    # via document-workshop
+opentelemetry-semantic-conventions==0.67b2
+    # via opentelemetry-sdk
 ormsgpack==1.13.1
     # via langgraph-checkpoint
 packaging==26.4
@@ -236,6 +243,8 @@ typing-extensions==4.16.0
     #   mcp-types
     #   openai
     #   opentelemetry-api
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
     #   pydantic
     #   pydantic-core
     #   pydantic-settings

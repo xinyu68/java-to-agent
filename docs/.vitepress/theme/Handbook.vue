@@ -3,13 +3,13 @@ import { computed, ref } from 'vue'
 import { withBase } from 'vitepress'
 import {
   ArrowRight, ArrowUpRight, Bookmark, BookOpen, Check, CheckCircle2, ChevronRight,
-  Circle, CodeXml, Database, Download, Files, Layers, Search, Sparkles, Terminal, Workflow, Zap, Cable, Network,
+  Circle, CodeXml, Database, Download, Files, Layers, Search, Sparkles, Terminal, Workflow, Zap, Cable, Network, Server,
 } from '@lucide/vue'
 import { sections, chapters } from '../catalog.mjs'
 import { reading } from './reading'
 
 defineProps({ view: { type: String, required: true } })
-const icons = [CodeXml, Layers, Zap, Sparkles, Database, Workflow, Cable, Network]
+const icons = [CodeXml, Layers, Zap, Sparkles, Database, Workflow, Cable, Network, Server]
 const resume = computed(() => {
   const last = chapters.findIndex(item => item.link === reading.last)
   if (last < 0) return chapters[0]

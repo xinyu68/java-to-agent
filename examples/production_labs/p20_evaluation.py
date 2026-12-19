@@ -1,0 +1,19 @@
+"""发布门槛。先检查关键错判，再检查其他题目的总体表现。"""
+EXPECTED = {"A17": "review", "T30": "unknown", "P40": "presale", "B01": "not_found"}
+
+
+def gate(candidate):
+    if set(candidate) != set(EXPECTED):
+        return False, "评测样本不完整"
+    for key in ("T30", "B01"):
+        if candidate[key] != EXPECTED[key]:
+            return False, f"关键题失败 {key}"
+    correct = sum(candidate[k] == target for k, target in EXPECTED.items())
+    if correct < len(EXPECTED):
+        return False, f"通过 {correct}/{len(EXPECTED)}"
+    return True, "全部通过"
+
+
+if __name__ == "__main__":
+    for answers in [EXPECTED, {**EXPECTED, "T30": "review"}, {"A17": "review"}]:
+        print(gate(answers))
