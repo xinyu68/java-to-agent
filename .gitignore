@@ -15,3 +15,4 @@ examples/hybrid/*/target/
 examples/coding/*/java/target/
 *.mv.db
 *.trace.db
+examples/data/

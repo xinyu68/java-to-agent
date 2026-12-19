@@ -244,12 +244,31 @@ outline: [2, 2]
 
 **模型与费用。** 五项课堂验收默认使用本地样本。Mini Coding Agent 只在专用运行配置设置 `CODING_LAB_LIVE=1` 并提供必要的模型配置时才请求外部模型，可能计费。该实验演示受限的编辑选择和反馈循环，真实编码产品的内部实现及模型效果不在验证范围内。
 
+## 第十二篇 企业级 AI 综合项目实战 {#capstone}
+
+**快速开始** · [进入第 1 章](./capstone/intro) · [下载配套工程](/workshop.zip) · [对照八个模块](./catalog#capstone) · [毕业设计](./capstone/defense)
+
+解压后用 PyCharm 打开 `document-workshop`，选择 [Python 3.12 与项目依赖](./basics/pycharm)。不用预先运行前十一篇的服务。工作台仅处理合成数据，默认不调用付费模型。
+
+| 想做什么 | 运行入口 | 看到什么才算通过 |
+|---|---|---|
+| 逐步复现 | `checkpoints_reconcile.py` 里的 `STOP_AFTER` 可选 1–8 | 默认到第 8 步，REC-018 仍有 1000 分差额且已复核 |
+| 核对结果和评测 | `verify_reconcile.py` | 临时库内 10:05 等待、10:12 对齐，三组各 20 道开发题，MCP 回环可查三项工具 |
+| 操作完整产品 | `main_reconcile.py` → [本机工作台](http://127.0.0.1:8022/) | 八个页面，导入 `reconcile/sample.csv` 两次，第二次识别四条重复。工作记录保存在本地 data 目录 |
+| 联调 Java 8 | IDEA 打开 `reconcile/java/pom.xml`，运行 `lab.LedgerService`，按[第 22 章](./capstone/integration)配置 Python 并启动 | 右键 `verify_reconcile_stack.py` 检查真实跨进程调用，也可配置 `RECON_MCP=1` |
+| 比较模型和检索 | [模型开关](./capstone/gateway) · [本地模型与检索](./capstone/search) · [评测对照](./capstone/compare) | 真实模型需要显式配置，注意费用和输入范围。评测面板用独立临时数据和离线策略 |
+| 容器联调 | [Compose 操作说明](./capstone/deploy) | 容器中检查 Java 8、MCP、历史证据和 pgvector 四题对照 |
+
+**手机练习** · [时间回放](./capstone/intro) · [双流水匹配](./capstone/match) · [规则版本](./capstone/rules) · [证据校验](./capstone/verify) · [调查图](./capstone/graph) · [复核恢复](./capstone/resume) · [三种方案](./capstone/compare) · [故障注入](./capstone/failure)
+
+工作台与静态教程相互独立。浏览器收藏和阅读进度不会重置本地数据库。想独立练习时，复制 `reconcile/assignments.md` 与 `reconcile/delivery.md`，先写验收再查看解法。
+
 ## 示例版本与自检 {#versions}
 
 本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
 第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 154 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`，第九篇运行 `verify_production.py`。上述脚本均使用临时库。第十篇见[混合架构联调](#hybrid)，第十一篇见[AI Coding 练习](#coding)。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。使用完整开发环境运行时应无失败项。缺少 JDK 时请检查报告中的跳过原因。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`，第九篇运行 `verify_production.py`。上述脚本均使用临时库。第十篇见[混合架构联调](#hybrid)，第十一篇见[AI Coding 练习](#coding)，第十二篇见[智能对账工作台](#capstone)。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

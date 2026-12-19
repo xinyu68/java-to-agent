@@ -1,0 +1,49 @@
+name: reconcile-classroom
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: classroom
+      POSTGRES_PASSWORD: local-demo-only
+      POSTGRES_DB: teaching
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U classroom -d teaching"]
+      interval: 4s
+      timeout: 4s
+      retries: 25
+  workbench:
+    build:
+      context: ..
+      dockerfile: reconcile/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8022:8022"
+    volumes:
+      - classroom:/app/data
+    environment:
+      RECON_HOST: 0.0.0.0
+      RECON_MCP: "1"
+      RECON_JAVA_URL: http://ledger:8023
+      RECONCILE_PG_DSN: postgresql://classroom:local-demo-only@db:5432/teaching
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8022/api/health',timeout=2)"]
+      interval: 4s
+      timeout: 4s
+      retries: 25
+  ledger:
+    build: ./java
+    depends_on:
+      workbench:
+        condition: service_healthy
+    environment:
+      RECON_HOST: 0.0.0.0
+      RECON_SNAPSHOT: /app/data/reconcile.csv
+    volumes:
+      - classroom:/app/data:ro
+volumes:
+  classroom:
+  pgdata:

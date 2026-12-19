@@ -1,0 +1,109 @@
+# 实现人工复核与任务恢复
+
+调查 REC-018 时，账户侧记录 10 000 分，业务侧记录 9 000 分。程序标记 `amount`，需要人工核实 1 000 分差额。值班同事输入“已核对，保留异常”，点了提交，页面还没收到确认就断开了。再次点击时，怎样证明第一次提交有没有生效？
+
+本章把三个时刻分开观察。先让图在人工节点停下，再从新的进程恢复，最后重放一次相同的提交。全过程只写本机教学记录，不执行资金操作。
+
+## 等待意味着释放执行资源
+
+调查图中的人工节点很短。
+
+<<< @/../examples/reconcile/agent.py#pause
+
+第一次走到 `interrupt`，LangGraph 保存足以恢复的状态，并把中断信息交给调用者。此时 `note` 还没有值。调用结束后，连接可以关闭，程序可以退出，完全无需让一个 Python 线程守着审批页面。
+
+恢复时，使用相同的 `thread_id` 和 `Command(resume=...)`。节点会从头重新执行，原先的 `interrupt` 这次返回人工意见。因此不要在中断点之前发送一次性通知或创建外部工单。若确实存在此类副作用，应把它隔离到单独步骤，按业务唯一键做幂等。
+
+## 任务表和检查点各解决什么问题
+
+| 本地文件 | 保存的内容 | 谁依赖它 |
+|---|---|---|
+| `exercise.db` 中的 `rec_tasks` | 任务号、租户和页面可读的调查结果 | 列表、详情、重复提交检查 |
+| `exercise.db.graph.sqlite3` | 图的线程与节点状态 | 恢复等待中的流程 |
+
+两个文件放在同一个可写目录。仅拷走任务表仍然能看到“待复核”，但无法找到正确的等待位置。部署时要将整个数据目录持久化，并在停止写入后做一致性备份。这里没有跨两个 SQLite 文件的分布式事务。
+
+可以直接运行 `tests/test_reconcile_agent.py` 里的 `test_missing_checkpoint_must_not_complete`。测试只在自己的临时目录把检查点移到备用文件，确认恢复请求被拒绝，原任务仍在等待。排查这类问题时，先检查目录挂载与文件是否配套，再考虑重放意见。
+
+调查任务以随机 `task_id` 标识，每次新排查获得新的编号。恢复请求使用原编号。网页端把“重新调查”和“提交复核”做成两个动作，正是因为它们的业务语义不同。
+
+<ReconcileLab kind="resume" />
+
+## 在 PyCharm 做一次真正的重启
+
+在[配套工程](/workshop.zip)项目根目录新建下面两个脚本。两个脚本都从自己的文件位置找到同一个新建练习目录。只使用合成数据，练习目录不要加入版本库。
+
+```python [pause_case.py]
+from pathlib import Path
+
+from reconcile import agent, ledger
+
+folder = Path(__file__).resolve().parent / "data" / "review-exercise"
+folder.mkdir(parents=True, exist_ok=True)
+db = folder / "exercise.db"
+ledger.seed(db)
+case = agent.investigate(db, "REC-018")
+(folder / "task.txt").write_text(case["task_id"], encoding="utf-8")
+print(case["status"], case["state"], case["facts"]["diff_cents"])
+```
+
+右键运行，看到 `amount WAITING_REVIEW 1000` 后让程序正常退出。接下来只运行第二个脚本。重跑第一个脚本会新建一份调查，并把 `task.txt` 指向新任务。
+
+```python [resume_case.py]
+from pathlib import Path
+
+from reconcile import agent
+
+folder = Path(__file__).resolve().parent / "data" / "review-exercise"
+db = folder / "exercise.db"
+task_id = (folder / "task.txt").read_text(encoding="utf-8")
+case = agent.resume(db, task_id, "已核对，保留异常")
+print(case["status"], case["state"], case["note"])
+print(case["trace"].count("REVIEWED"))
+```
+
+```text [连续运行第二个脚本两次，每次都看到]
+amount REVIEWED 已核对，保留异常
+1
+```
+
+`amount` 仍在，因为原始差额没有改变。`REVIEWED` 只说明已经留下意见。把意见换成另一个值再提交，程序会拒绝覆盖。重新打开 `agent.detail(db, task_id)` 检查原意见仍在。
+
+## 两个请求同时进来怎么办
+
+先读真实恢复函数，注意数据库的写入事务包住了哪些操作。
+
+<<< @/../examples/reconcile/agent.py#resume
+
+1. 去掉首尾空白，限制意见长度。空内容不能通过。
+2. [SQLite 的 `BEGIN IMMEDIATE`](https://www.sqlite.org/lang_transaction.html) 先申请本机任务库的写入权，再按租户和任务号读取任务。第二个并发恢复要等锁释放，也可能等到超时。这样可以防止两个请求同时读到旧状态后各自覆盖。
+3. 已完成且内容相同，返回原结果。状态不同或意见冲突，拒绝覆盖。
+4. 打开另一个检查点文件，确认图在 `review` 等待后才注入意见。如果图已走完但任务表仍停在旧状态，读取图中已保存的意见，与本次内容匹配后再修复任务表。
+5. 用同一个任务号更新原记录，追加一次 `REVIEWED` 事件，离开事务块后提交。
+
+这个办法适合单机课堂服务。恢复节点只处理本地意见，锁内没有模型推理和远程 HTTP 调用。若引入远程工单，长时间占用 SQLite 写锁会影响其他任务。应缩短事务，持久化待执行意图，通过外部幂等键和可查询回执对账。
+
+## 故障发生在哪两个提交之间
+
+```text [模拟断开]
+任务表  WAITING_REVIEW ────────── 未更新 ───────→ 重试时补齐
+图线程  停在 review ── 收到意见并走到 END ─────→ 读取原意见
+```
+
+`tests/test_reconcile_agent.py` 的 `test_recover_after_checkpoint_before_projection` 专门模拟这个窗口。它直接推进图，故意不更新页面读取的任务表，然后重放同一意见。若两个持久化文件都损坏，或者任务调查尚未生成可见记录，本例没有承诺自动修复。恢复逻辑只覆盖已存在的待复核任务。
+
+::: details 自测 · 只用订单号作为幂等键会有什么问题？
+同一订单在 10:05 与 10:20 可以有两次合理的独立调查。按订单号去重会把第二次调查当成重复请求。这里把一次调查的 `task_id` 作为一次意见写入的边界，同一任务的重放才应该返回已有结果。
+:::
+
+::: details 动手题与参考解法 · 在不同 Python 进程之间验证结果
+在 PyCharm 找到 `tests/test_reconcile_agent.py`，运行下面的测试。它不依赖前面的手工练习目录，使用 pytest 创建的独立临时库。第二个进程用同一解释器重新导入模块并恢复任务，父进程再提交相同意见并断言没有第二条记录。
+
+<<< @/../examples/tests/test_reconcile_agent.py#recovery
+
+继续运行 `test_concurrent_review`，验证两个线程同时提交相同意见时只留下一个结果。把租户换为 `demo-b` 应得到 `LookupError`，即使知道任务编号也不能读取或代替其他租户复核。
+:::
+
+延伸阅读 · [LangGraph 的中断与恢复语义](https://docs.langchain.com/oss/python/langgraph/interrupts) · [下一章将业务读取切换到 Java](./java)
+
+**构建能够自主调查的 Agent · 20 / 32** · [本篇目录](../catalog#capstone) · [运行与复现](../reference#capstone) · [下载示例工程](/workshop.zip)

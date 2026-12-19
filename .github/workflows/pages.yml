@@ -66,6 +66,17 @@ jobs:
         run: npm run build
         env:
           VITEPRESS_BASE: /java-to-agent/
+      - name: Verify ReconcileAI with Java 8 and pgvector
+        working-directory: examples/reconcile
+        timeout-minutes: 10
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 150
+          docker compose exec -T workbench python -X utf8 verify_reconcile_stack.py
+      - name: Show ReconcileAI logs on failure
+        if: failure()
+        working-directory: examples/reconcile
+        run: docker compose logs --tail 60 workbench ledger db
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

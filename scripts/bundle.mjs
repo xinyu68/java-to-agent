@@ -17,14 +17,21 @@ function collect(dir) {
     } else if (item.isFile()) {
       const key = relative(root, path).split(sep).join('/')
       const java = /^(?:hybrid\/(?:business|ai)|coding\/(?:history|receipts)\/java)\/(?:pom\.xml|src\/(?:main|test)\/(?:java\/.+\.java|resources\/application\.properties))$/
+      const capstone = /^reconcile\/(?:java\/(?:pom\.xml|src\/main\/java\/lab\/LedgerService\.java)|ui\/(?:index\.html|app\.js|desk\.css)|compose\.yaml|sample\.csv|Dockerfile\.dockerignore)$/
       const extra = ['compose.yaml', 'production/Dockerfile.dockerignore', 'hybrid/compose.yaml', 'hybrid/Dockerfile.dockerignore']
-      if (!include.test(item.name) && !java.test(key) && !extra.includes(key)) continue
+      if (!include.test(item.name) && !java.test(key) && !extra.includes(key) && !capstone.test(key)) continue
       files['document-workshop/' + key] = new Uint8Array(readFileSync(path))
     }
   }
 }
 
 collect(root)
+// 打包固定版本的本地 Vue 运行时，读者无需安装 Node 或联网拉取脚本。
+for (const [source, name] of [['dist/vue.global.prod.js', 'vue.global.prod.js'], ['LICENSE', 'vue.LICENSE']]) {
+  const contents = readFileSync(new URL('../node_modules/vue/' + source, import.meta.url))
+  files['document-workshop/reconcile/ui/' + name] = new Uint8Array(contents)
+  writeFileSync(join(root, 'reconcile/ui', name), contents)
+}
 mkdirSync(target, { recursive: true })
 writeFileSync(join(target, 'workshop.zip'), zipSync(files))
 console.log('打包教学工程，共', Object.keys(files).length, '个文件')

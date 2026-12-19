@@ -1,0 +1,5 @@
+order_id,side,tx_id,cents,occurred,visible
+REC-101,account,TX-101,2400,10:00,10:00
+REC-101,business,BZ-101,2400,10:01,10:19
+REC-102,account,TX-102,5000,10:03,10:03
+REC-102,business,BZ-102,4500,10:04,10:04

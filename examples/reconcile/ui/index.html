@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171d35">
+  <title>ReconcileAI · 智能对账工作台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/desk.css">
+  <script defer src="/static/vue.global.prod.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+<noscript>本地工作台需要浏览器启用 JavaScript。</noscript>
+<div id="app" v-cloak @keydown.esc="navOpen = false">
+  <button v-if="navOpen" class="shade" @click="navOpen = false" aria-label="收起导航"></button>
+  <aside :class="{open: navOpen}">
+    <a class="brand" href="#home" @click="navOpen = false">
+      <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+        <rect width="36" height="36" fill="#7465f9" rx="10"></rect>
+        <path d="M7 10h17l5 5H12z" fill="white"></path>
+        <path d="M7 21h17l5 5H12z" fill="#aaa5ff"></path>
+        <path d="M15 22l4-5h9l-5 5z" fill="#62e3d4"></path>
+      </svg>
+      Reconcile<span>AI</span>
+    </a>
+    <nav aria-label="主菜单">
+      <template v-for="([id, label], index) in pages" :key="id">
+        <small v-if="index === 0">对账工作台</small>
+        <small v-if="index === 4">知识与复核</small>
+        <small v-if="index === 6">质量与运营</small>
+        <button @click="go(id)" :disabled="!!busy" :aria-current="page === id ? 'page' : null">
+          <icon :name="id"></icon>{{ label }}
+          <span class="counter" v-if="id === 'review' && waiting.length">{{ waiting.length }}</span>
+        </button>
+      </template>
+    </nav>
+    <footer>
+      <div class="avatar">A</div>
+      <div><strong>demo-a</strong><small>本机教学环境</small></div>
+    </footer>
+  </aside>
+
+  <div class="surface">
+    <header>
+      <button class="mobile" aria-label="打开导航" @click="navOpen = true"><icon name="menu"></icon></button>
+      <div class="crumb"><span>智能对账工作台</span><i>/</i>{{ title }}</div>
+      <div class="env" v-if="ready" :class="{ live: health.live }">
+        {{ health.business === 'java' ? 'Java' : 'SQLite' }}{{ health.mcp ? ' + MCP' : '' }} · {{ health.live ? '在线模型' : '离线模式' }}
+      </div>
+      <button class="quiet" @click="refresh" :disabled="!!busy" aria-label="刷新数据"><icon name="refresh"></icon><span>刷新</span></button>
+    </header>
+    <main>
+      <div class="page-heading">
+        <div>
+          <h1>{{ title }}</h1>
+          <p v-if="['home','ledger','orders'].includes(page)">2026-03-01 · 截至 {{ asOf }} 可见的合成流水，金额单位为分</p>
+          <p v-else-if="page === 'agent'">选择排查时刻和策略，从可用证据生成报告。</p>
+          <p v-else-if="page === 'rules'">按身份和有效日期过滤，再对可见文本进行检索。</p>
+          <p v-else-if="page === 'review'">在原任务上记录意见。此操作不会改变流水或发起资金划转。</p>
+          <p v-else-if="page === 'eval'">同一批合成题分别执行三种方案，比较通过率和开销。</p>
+          <p v-else>查看本地任务记录、工具查询与排查耗时。最新任务排在前面。</p>
+        </div>
+        <form v-if="['home','ledger','orders'].includes(page)" class="inline" @submit.prevent="refresh">
+          <label class="time"><icon name="clock"></icon><input type="time" v-model="at" aria-label="截至时刻" required></label>
+          <button class="btn" :disabled="!!busy">按时刻回放</button>
+        </form>
+      </div>
+      <div v-if="error" class="notice danger" role="alert">{{ error }}<button class="icon" @click="error = ''" aria-label="关闭提示"><icon name="close"></icon></button></div>
+      <div v-if="success" class="notice" role="status">{{ success }}<button class="icon" @click="success = ''" aria-label="关闭提示"><icon name="close"></icon></button></div>
+      <div v-if="busy" class="loading" role="status"><span></span>{{ busy }}</div>
+
+      <template v-if="ready">
+        <template v-if="page === 'home'">
+          <div class="stats">
+            <button v-for="([ic, label, value, target, preset]) in stats" :key="ic" :disabled="!!busy" @click="go(target,preset)">
+              <span class="square" :class="ic"><icon :name="ic"></icon></span>
+              <span>{{ label }}<strong>{{ fmt(value) }}</strong></span>
+              <icon name="arrow"></icon>
+            </button>
+          </div>
+          <div class="dashboard">
+            <section class="card">
+              <div class="card-head">
+                <h2>双边金额对比</h2>
+                <div class="legend"><span><i></i>账户侧</span><span><i></i>业务侧</span></div>
+              </div>
+              <div class="plot" v-if="bars.length">
+                <div class="scale"><span>{{ fmt(maxCents) }}</span><span>{{ fmt(Math.round(maxCents / 2)) }}</span><span>0</span></div>
+                <div class="columns">
+                  <button v-for="item in bars" :key="item.order_id" @click="prepare(item.order_id)"
+                          :aria-label="item.order_id+' 账户 '+item.account_cents+' 业务 '+item.business_cents+'，去排查'">
+                    <span class="tip">{{ fmt(item.account_cents) }} / {{ fmt(item.business_cents) }}</span>
+                    <i :style="{height: 100 * item.account_cents / maxCents + '%'}"></i>
+                    <i :style="{height: 100 * item.business_cents / maxCents + '%'}"></i>
+                    <span class="axis-label">{{ item.order_id }}</span>
+                  </button>
+                </div>
+              </div>
+              <p v-else class="empty">此时还没有流水，请调整回放时刻。</p>
+              <small>按订单号展示前 7 笔，点击柱形可排查该单。</small>
+            </section>
+            <section class="card">
+              <div class="card-head">
+                <h2>对账结果分布</h2>
+                <button class="link" @click="go('orders','')">全部订单<icon name="arrow"></icon></button>
+              </div>
+              <div class="ring-zone">
+                <div class="ring" :style="{background:donut}"><div><strong>{{ fmt(batch.length) }}</strong><small>订单总数</small></div></div>
+                <div class="key">
+                  <button v-for="status in breakdown" :key="status" @click="go('orders',status)">
+                    <i :style="{background:colors[status]}"></i>{{ statusLabels[status] }} <b>{{ counts[status] }}</b>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </template>
+
+        <section class="card" v-if="page === 'ledger'">
+          <div class="card-head">
+            <h2>导入两侧流水</h2>
+            <button class="link" @click="downloadCsv"><icon name="download"></icon>下载样例 CSV</button>
+          </div>
+          <p>只用合成数据。每批上限 1 MiB、5000 条。相同流水重放将跳过，编号冲突会回滚整批。</p>
+          <form class="toolbar import" @submit.prevent="importCsv">
+            <input type="file" accept=".csv" aria-label="选择教学 CSV" ref="file" required>
+            <button class="btn primary" :disabled="!!busy"><icon name="upload"></icon>导入 CSV</button>
+          </form>
+          <details>
+            <summary>查看字段和校验要求</summary>
+            <code>order_id,side,tx_id,cents,occurred,visible</code>
+            <p>首行按上方顺序写。订单号与流水号使用大写字母、数字、下划线或短横线，首位是字母或数字。side 为 account 或 business。金额为正整数分，时间均用同一天的 HH:MM，首次可见时刻不得早于发生时刻。使用 UTF-8 保存。</p>
+          </details>
+        </section>
+
+        <section class="card records" v-if="['home','ledger','orders'].includes(page)">
+          <div class="card-head">
+            <h2>{{ page === 'ledger' ? '流水明细' : page === 'home' ? '需要关注的订单' : '订单核对结果' }}</h2>
+            <button v-if="page === 'home'" class="link" @click="go('orders')">查看异常<icon name="arrow"></icon></button>
+            <small v-else>共 {{ filtered.length }} 条</small>
+          </div>
+          <div v-if="page !== 'home'" class="toolbar">
+            <input type="search" v-model="search" :placeholder="page === 'ledger' ? '搜索订单号或流水号' : '搜索订单号'" aria-label="搜索编号">
+            <select v-if="page === 'ledger'" v-model="side" aria-label="来源">
+              <option value="">全部来源</option><option value="account">账户侧</option><option value="business">业务侧</option>
+            </select>
+            <select v-else v-model="filter" aria-label="核对状态">
+              <option value="">全部订单</option><option value="review">仅异常订单</option>
+              <option v-for="(label, key) in statusLabels" :value="key" :key="key">{{ label }}</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table v-if="page === 'ledger'">
+              <thead><tr><th>订单号</th><th>来源</th><th>流水号</th><th class="num">金额</th><th>发生</th><th>首次可见</th><th></th></tr></thead>
+              <tbody>
+                <tr v-for="row in items" :key="row.tx_id">
+                  <td class="mono">{{ row.order_id }}</td><td>{{ row.side === 'account' ? '账户侧' : '业务侧' }}</td>
+                  <td class="mono">{{ row.tx_id }}</td><td class="num">{{ fmt(row.cents) }}</td><td>{{ row.occurred }}</td><td>{{ row.visible }}</td>
+                  <td><button class="link" @click="prepare(row.order_id)">去排查</button></td>
+                </tr>
+              </tbody>
+            </table>
+            <table v-else>
+              <thead><tr><th>订单号</th><th>核对状态</th><th class="num">账户侧</th><th class="num">业务侧</th><th class="num">差额</th><th>复查时间</th><th></th></tr></thead>
+              <tbody>
+                <tr v-for="row in page === 'home' ? incidents.slice(0,5) : items" :key="row.order_id">
+                  <td class="mono">{{ row.order_id }}</td>
+                  <td><span class="tag" :class="row.status">{{ statusLabels[row.status] }}</span></td>
+                  <td class="num">{{ fmt(row.account_cents) }}</td><td class="num">{{ fmt(row.business_cents) }}</td>
+                  <td class="num" :class="{delta: row.diff_cents}">{{ signed(row.diff_cents) }}</td><td>{{ row.retry_at || '—' }}</td>
+                  <td><button class="link" @click="prepare(row.order_id)">智能排查<icon name="arrow"></icon></button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-if="!(page === 'home' ? incidents.length : items.length)" class="empty">当前时刻和筛选条件下没有记录。</p>
+        </section>
+        <div v-if="page === 'home'" class="callout">
+          <icon name="clock"></icon><span>为什么同一笔订单在 10:05 和 10:20 的结论不同？</span>
+          <button class="link" @click="prepare('REC-017','10:05')">回放 REC-017<icon name="arrow"></icon></button>
+        </div>
+
+        <template v-if="page === 'agent'">
+          <div class="split">
+            <form class="card form" @submit.prevent="investigate">
+              <h2>新建排查</h2>
+              <fieldset :disabled="!!busy" class="form">
+                <div class="pair">
+                  <label>订单号<input v-model.trim="ask.order" required maxlength="40" placeholder="REC-017" autocomplete="off"></label>
+                  <label>排查时刻<input type="time" v-model="ask.at" required></label>
+                </div>
+                <label>问题描述<textarea v-model="ask.question" maxlength="240" rows="3" placeholder="请描述希望核对的内容"></textarea></label>
+                <label>执行策略<select v-model="ask.mode"><option v-for="(label,m) in modes" :key="m" :value="m">{{ label }}</option></select></label>
+                <label>故障模拟<select v-model="ask.fault">
+                  <option value="">正常运行</option><option value="timeout">业务查询超时</option>
+                  <option value="model">模型服务不可用</option><option value="invalid">模型生成错误证据</option>
+                </select></label>
+                <small v-if="ask.mode === 'rules'">纯规则不检索条款，也不调用模型。模型类故障不会生效。</small>
+                <small v-else-if="health.live" class="delta">已开启在线模型。排查可能发送问题与教学证据并产生费用，请仅输入合成内容。</small>
+                <small v-else>使用离线模拟。输入“到账”或“证据”可观察查证顺序或报告顺序。</small>
+                <button class="btn primary"><icon name="run"></icon>{{ busy === '排查中' ? '正在排查' : '开始排查' }}</button>
+              </fieldset>
+            </form>
+            <div class="stack">
+              <section class="card">
+                <div class="card-head"><h2>执行轨迹</h2><small>本次任务 · {{ steps.length }} 个事件</small></div>
+                <ol class="steps" v-if="steps.length" aria-live="polite">
+                  <li v-for="(step,i) in steps" :key="i"><span>{{ i+1 }}</span>{{ describe(step) }}<code>{{ step }}</code></li>
+                </ol>
+                <div v-else class="empty">开始排查后，这里会逐步显示工具读取和核对结果。</div>
+              </section>
+              <section class="card" v-if="result">
+                <div class="card-head">
+                  <h2>{{ result.order }} · {{ result.at }} 报告</h2>
+                  <span class="tag" :class="result.status">{{ statusLabels[result.status] }}</span>
+                </div>
+                <p class="summary">{{ result.summary }}</p>
+                <dl>
+                  <dt>下一步</dt><dd>{{ result.action }}</dd>
+                  <dt>流水证据</dt><dd>{{ result.evidence.join(' · ') || '无' }}</dd>
+                  <dt>规则依据</dt><dd>{{ result.rule || '未引用' }}</dd>
+                  <dt>账户 / 业务</dt><dd>{{ fmt(result.facts.account_cents) }} / {{ fmt(result.facts.business_cents) }} 分</dd>
+                  <dt>生成方式</dt><dd>{{ modes[result.mode] }} · {{ models[result.model] }} · {{ timeText(result.elapsed_ms) }}</dd>
+                  <dt v-if="result.trace_id">Trace ID</dt><dd v-if="result.trace_id" class="mono">{{ result.trace_id }}</dd>
+                </dl>
+                <div class="inline">
+                  <button class="btn primary" v-if="result.state === 'WAITING_REVIEW'" @click="review(result.task_id)">去复核</button>
+                  <a class="btn" :href="pathFor(result)+'/export'" download><icon name="download"></icon>导出报告</a>
+                  <button class="link" @click="inspect(result.task_id)">查看记录</button>
+                </div>
+              </section>
+              <section class="card" v-else>
+                <h2>换一个例子</h2>
+                <div class="sample" v-for="[id,time,hint] in [['REC-017','10:05','迟到的业务流水'],['REC-019','10:20','金额相等，流水重复'],['REC-020','10:20','超过宽限期']]">
+                  <span>{{ hint }}</span><button class="link" :disabled="!!busy" @click="prepare(id,time)">{{ id }}<icon name="arrow"></icon></button>
+                </div>
+              </section>
+            </div>
+          </div>
+        </template>
+
+        <template v-if="page === 'rules'">
+          <section class="card">
+            <div class="card-head"><h2>检索测试</h2><button class="link" @click="editing = !editing"><icon :name="editing ? 'close' : 'plus'"></icon>{{ editing ? '收起表单' : '新增规则' }}</button></div>
+            <form class="toolbar" @submit.prevent="perform('检索中', searchRules)">
+              <input type="search" v-model.trim="options.q" maxlength="500" placeholder="规则号或问题，如“没到账”" aria-label="规则号或问题">
+              <input type="date" v-model="options.day" required aria-label="规则生效日期">
+              <select v-model="options.mode" aria-label="检索方式">
+                <option value="rerank">融合后重排</option><option value="hybrid">混合检索</option>
+                <option value="vector">向量检索</option><option value="bm25">BM25</option>
+              </select>
+              <button class="btn primary" :disabled="!!busy"><icon name="agent"></icon>检索</button>
+            </form>
+            <small>有查询词时返回前 3 条，留空查看当天有效的规则（最多 100 条）。分别查询 3 月 1 日和 3 月 2 日的 R02，比较两个版本。</small>
+          </section>
+          <form v-if="editing" class="card form" @submit.prevent="addRule">
+            <h2>新增教学条款</h2>
+            <div class="pair">
+              <label>版本编号<input v-model.trim="draft.id" required maxlength="30" placeholder="R20-v1"></label>
+              <label>规则标题<input v-model.trim="draft.title" maxlength="80" required placeholder="人工复核补充说明"></label>
+              <label>生效日期<input v-model="draft.start" type="date" required></label>
+              <label>截止日期（不含，可留空）<input v-model="draft.end" type="date"></label>
+            </div>
+            <label>正文<textarea v-model.trim="draft.text" maxlength="2000" rows="4" required></textarea></label>
+            <small>使用 R09 至 R99，同一规则各版本有效期不可重叠。新增条款可检索，不会自动改写对账逻辑。</small>
+            <div><button class="btn primary" :disabled="!!busy">保存规则</button></div>
+          </form>
+          <section class="card">
+            <div class="card-head"><h2>最近一次检索</h2><small>{{ clauses.length }} 条</small></div>
+            <article v-for="rule in clauses" :key="rule.id">
+              <div class="inline"><span class="tag">{{ rule.id }}</span><h3>{{ rule.title }}</h3>
+                <small v-if="rule.score != null">得分 {{ Number(rule.score).toFixed(4) }}</small>
+              </div>
+              <p>{{ rule.text }}</p>
+              <small>{{ rule.tenant }} · 从 {{ rule.start }} 起{{ rule.end ? '，至 ' + rule.end + ' 前' : '，未设截止日' }}</small>
+            </article>
+            <p class="empty" v-if="!clauses.length">没有可显示的规则。</p>
+          </section>
+        </template>
+
+        <template v-if="page === 'review'">
+          <div v-if="ticket" class="split">
+            <section class="card">
+              <div class="card-head"><h2>待复核任务</h2><small>{{ waiting.length }} 项</small></div>
+              <div class="queue">
+                <button v-for="row in waiting" :key="row.task_id" :aria-pressed="ticket.task_id === row.task_id"
+                        @click="ticketId = row.task_id" :disabled="!!busy">
+                  <span class="mono">{{ row.order }}</span><span class="tag" :class="row.status">{{ statusLabels[row.status] }}</span>
+                  <small>{{ row.at }} · {{ modes[row.mode] }} · {{ row.task_id.slice(0,8) }}</small>
+                </button>
+              </div>
+            </section>
+            <form class="card form" @submit.prevent="resume">
+              <div class="card-head"><h2>{{ ticket.order }} · {{ statusLabels[ticket.status] }}</h2>
+                <button type="button" class="link" @click="inspect(ticket.task_id)">查看轨迹<icon name="arrow"></icon></button>
+              </div>
+              <p class="summary">{{ ticket.summary }}</p>
+              <dl>
+                <dt>任务编号</dt><dd class="mono">{{ ticket.task_id }}</dd>
+                <dt>排查时刻</dt><dd>{{ ticket.day }} {{ ticket.at }}</dd>
+                <dt>流水证据</dt><dd>{{ ticket.evidence.join(' · ') || '无' }}</dd>
+                <dt>规则版本</dt><dd>{{ ticket.rule || '未引用' }}</dd>
+              <dt>金额差异</dt><dd>{{ ticket.facts.diff_cents == null ? '未知' : signed(ticket.facts.diff_cents) + ' 分' }}</dd>
+              </dl>
+              <label>复核意见<textarea v-model="reviewNote" maxlength="300" rows="4" required placeholder="记录已确认的事实、仍缺少的证据与下一步建议"></textarea></label>
+              <small>提交后恢复原任务并保存意见。已提交的意见不能覆盖。</small>
+              <button class="btn primary" :disabled="!!busy || !reviewNote.trim()"><icon name="check"></icon>提交意见并恢复任务</button>
+            </form>
+          </div>
+          <section v-else class="card empty">
+            <h2>所有复核都已处理</h2>
+            <p>试着排查一笔金额不符的订单，观察任务何时暂停。</p>
+            <button class="btn" @click="prepare('REC-018','10:20')">排查 REC-018<icon name="arrow"></icon></button>
+          </section>
+        </template>
+
+        <template v-if="page === 'eval'">
+          <section class="card">
+            <form class="inline" @submit.prevent="evaluate">
+              <select v-model="split" @change="scores = []" aria-label="评测集" :disabled="!!busy">
+                <option value="dev">开发集 · 20 题</option><option value="holdout">封存集 · 10 题</option>
+              </select>
+              <button class="btn primary" :disabled="!!busy"><icon name="run"></icon>运行对比评测</button>
+            </form>
+            <p>这项实验使用独立的临时库和离线策略，不改变工作台数据。每种方案使用同批题目，耗时随运行环境变化。</p>
+            <p v-if="split === 'holdout'" class="delta">仅在完成调优后运行封存集。已经用来调参的题目不可继续充当封存题。</p>
+          </section>
+          <div v-if="scores.length" class="comparisons">
+            <button v-for="(score,i) in scores" :key="score.mode" class="card" :aria-pressed="chosen === i" @click="chosen = i">
+              <span>{{ modes[score.mode] }}</span>
+              <strong>{{ score.passed }} <small>/ {{ score.total }} 通过</small></strong>
+              <progress :value="score.passed" :max="score.total"></progress>
+              <span>耗时中位数 <b>{{ timeText(score.median_ms) }}</b></span>
+              <span>最慢一题 <b>{{ timeText(score.max_ms) }}</b></span>
+              <span>平均工具调用 <b>{{ score.avg_tools }} 次</b></span>
+              <span>总用量 <b>{{ fmt(score.tokens) }} tokens</b></span>
+            </button>
+          </div>
+          <section v-if="analysis" class="card">
+            <div class="card-head"><h2>{{ modes[analysis.mode] }} · 逐题记录</h2><small>点击上方方案切换</small></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>题号</th><th>预期</th><th>实际</th><th>工具顺序</th><th>规则</th><th>耗时</th><th>判定</th></tr></thead>
+                <tbody><tr v-for="row in analysis.cases" :key="row.id">
+                  <td class="mono">{{ row.id }}</td>
+                  <td>{{ statusLabels[row.expected] || row.expected }}</td><td>{{ statusLabels[row.actual] || row.actual }}</td>
+                  <td>{{ row.tools.join(' → ') || '—' }}</td><td>{{ row.rule || '—' }}</td>
+                  <td>{{ timeText(row.elapsed_ms) }}</td><td><span class="tag" :class="row.ok ? 'matched' : 'missing'">{{ row.ok ? '通过' : row.reason || '未通过' }}</span></td>
+                </tr></tbody>
+              </table>
+            </div>
+          </section>
+        </template>
+
+        <template v-if="page === 'monitor'">
+          <section class="card">
+            <div class="card-head">
+              <h2>任务记录</h2>
+              <input type="search" v-model="search" @input="selected = null" placeholder="搜索订单号或任务编号" aria-label="搜索任务">
+            </div>
+            <div class="inline metrics">
+              <span>总任务 <b>{{ tasks.length }}</b></span>
+              <span>最慢排查 <b>{{ timeText(slowest) }}</b></span>
+              <span>已知用量 <b>{{ fmt(tokenCount) }} tokens</b></span>
+              <span>降级任务 <b>{{ tasks.filter(t => t.model === 'fallback').length }}</b></span>
+            </div>
+            <div class="table-wrap" v-if="items.length">
+              <table>
+                <thead><tr><th>任务编号</th><th>订单号</th><th>排查时刻</th><th>策略</th><th>状态</th><th>模型</th><th>耗时</th><th></th></tr></thead>
+                <tbody><tr v-for="row in items" :key="row.task_id" :class="{active: trace?.task_id === row.task_id}">
+                  <td class="mono">{{ row.task_id.slice(0,8) }}</td><td>{{ row.order }}</td><td>{{ row.at }}</td><td>{{ modes[row.mode] }}</td>
+                  <td>{{ states[row.state] }}</td><td>{{ models[row.model] }}</td><td>{{ timeText(row.elapsed_ms) }}</td>
+                  <td><button class="link" @click="selected = row.task_id">查看详情</button></td>
+                </tr></tbody>
+              </table>
+            </div>
+            <p v-else class="empty">没有匹配的任务。可在智能排查页发起一次排查。</p>
+          </section>
+        </template>
+
+        <div class="pager" v-if="['ledger','orders','monitor'].includes(page) && pageCount > 1">
+          <button class="btn" @click="n--; selected = null" :disabled="n === 1">上一页</button>
+          <span>{{ n }} / {{ pageCount }}</span>
+          <button class="btn" @click="n++; selected = null" :disabled="n === pageCount">下一页</button>
+        </div>
+        <section class="card" v-if="page === 'monitor' && trace">
+          <div class="card-head"><h2>任务详情 · {{ trace.order }}</h2><a class="link" :href="pathFor(trace)+'/export'" download><icon name="download"></icon>导出报告</a></div>
+          <div class="split">
+            <ol class="steps"><li v-for="(step,i) in trace.trace" :key="i"><span>{{ i+1 }}</span>{{ describe(step) }}<code>{{ step }}</code></li></ol>
+            <div>
+              <p class="summary">{{ trace.summary }}</p>
+              <dl>
+                <dt>任务编号</dt><dd class="mono">{{ trace.task_id }}</dd>
+                <dt>读取工具</dt><dd>{{ trace.tools.join(' → ') || '无' }}</dd>
+                <dt>模型请求</dt><dd>{{ trace.attempts }} 次 · {{ fmt(trace.tokens) }} tokens</dd>
+                <dt>流水证据</dt><dd>{{ trace.evidence.join(' · ') || '无' }}</dd>
+                <dt>复核意见</dt><dd>{{ trace.note || '—' }}</dd>
+              </dl>
+              <button class="btn" v-if="trace.state === 'WAITING_REVIEW'" @click="review(trace.task_id)">去复核<icon name="arrow"></icon></button>
+            </div>
+          </div>
+        </section>
+        <small class="disclaimer">ReconcileAI · 本机教学工作台，限用合成数据</small>
+      </template>
+    </main>
+  </div>
+</div>
+</body>
+</html>
