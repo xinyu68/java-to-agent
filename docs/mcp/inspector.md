@@ -1,0 +1,85 @@
+# MCP Inspector 调试实战
+
+你让 Agent 查 A17，它却说自己没有查询能力。是服务器没有注册工具，还是客户端没有加载工具，或模型拿到列表后选择了其他动作？先用独立客户端验证一次发现与调用，把模型选择这个变量拿掉。
+
+## 先在 PyCharm 建立对照
+
+MCP Inspector 是官方提供的调试客户端。可以像调试 Java HTTP 接口时先用接口工具构造请求一样，手动指定方法和参数，再核对原始结果。本节先用 Python SDK 复现相同的查询，无需安装 Inspector 或配置模型。
+
+脚本借用[本地服务](./stdio)和[临时 HTTP 入口](./http)。`list_tools()` 返回工具列表。选出 `query_delivery` 后读出必填字段，再逐个调用。工具契约规定订单号由一个大写英文字母和两位数字组成。
+
+<<< @/../examples/mcp_labs/m15_inspector.py [mcp_labs/m15_inspector.py]
+
+```text
+query_delivery ['order_id']
+A17 empty
+D20 sent
+T30 timeout
+bad invalid
+```
+
+A17、D20 和 T30 的查询都得到可解析的业务对象。T30 把“发放系统超时”作为状态返回，MCP 通信本身成功。最后一行的 `invalid` 是这个脚本收到 `is_error` 后打印的本地标签。调试其他工具时还需要看具体错误，不能将所有工具失败都归为参数非法。
+
+## 可选实验，在 Inspector 里手动重放
+
+下面按官方 Web 客户端文档给出操作。它与上面的 Python 自检是两个独立入口。图形界面需要本机有符合官方要求的 Node.js 和 npx，首次获取工具需要联网。当前 Inspector 文档列出的 Node.js 起点是 22.23.4、24.22.1 或 26.12.1，按所选版本线核对。只学协议可以先跳过安装。
+
+1. 在 PyCharm 右键运行工程根目录的 `main_mcp.py`，让窗口保持开启。它提供四个只读工具，包含本章练习的 `query_delivery`。HTTP 地址是 `http://127.0.0.1:8765/mcp`。上面自检用的是临时端口，脚本结束后会关闭，不能拿它当这里的固定服务。
+2. 已有 Inspector 的读者在 Servers 中添加 Streamable HTTP 服务，填入该地址。也可在 PyCharm 的 Settings → Tools → External Tools 新增一个本地工具，Program 选择本机的 `npx`，Windows 可选择 `npx.cmd`。Arguments 使用下面单独一行，运行该外部工具即可打开指向本机课堂服务的 Inspector。
+
+```text [Arguments]
+@modelcontextprotocol/inspector --server-url http://127.0.0.1:8765/mcp
+```
+
+3. 使用 Inspector 启动时打开的本机页面。不要把带有本次访问令牌的调试链接分享给别人。保持默认安全校验，连接自己刚启动的服务。
+4. 在 Tools 里找到 `query_delivery`，先检查字段名和类型。在表单中填写 A17 并发起调用。若使用原始参数视图，填的是下面的参数对象，不包含外层 JSON-RPC 消息。
+
+```json
+{"order_id":"A17"}
+```
+
+5. 核对结构化结果中的 `order_id` 和 `status`，预期是 A17、empty。再试 D20 和 T30，比较 History 中各次结果。输入 bad 时界面可能在发送前就拦截，请区分本地校验和服务器返回的错误。
+6. 在 Protocol 查看 `tools/list`、`tools/call` 对应的参数和结果，在 Network 观察 HTTP 状态与头部。调试结束断开连接，停止自己启动的测试服务。
+
+## 复核结果
+
+配套工程的固定 HTTP 服务已用 Node.js 24.22.1 与 Inspector CLI 2.20.0 进行工具联调。对 A17 的调用成功，关键字段如下。这里列出响应中的相关字段，图形界面的操作步骤按官方说明整理。
+
+```json
+{
+  "structuredContent": {"order_id": "A17", "status": "empty"},
+  "isError": false
+}
+```
+
+## 从第一处偏差定位故障
+
+| 观察 | 下一步 |
+|---|---|
+| 找不到 Tools 页 | 核实连接和服务端公布的能力 |
+| Tools 页存在，目标工具不在其中 | 核实服务实例、当前身份与列表刷新 |
+| 点击执行后没有 tools/call | 检查表单验证与客户端操作限制 |
+| 收到工具错误 | 查实际参数、输入约束和工具内部失败 |
+| 工具结果正确，Agent 仍答错 | 查宿主的工具筛选、结果回填及最终判定 |
+
+若 Python 自检成功而固定服务连不上，优先确认连的是哪个进程。两个入口在本章的目的不同，共用的是发放查询契约。
+
+::: details 自测 · 明明工具描述正确，为什么还需要发一条真实请求？
+列表描述只证明服务能公布契约。实际执行还涉及参数校验、资源可见性、下游状态和序列化。至少用一个已知输入核对一次返回值。
+:::
+
+::: details 面试追问 · 怎么把手动调试转为回归测试？
+记录脱敏的输入、关键结构和可接受的业务状态。用独立 Client 重放同样的请求，分别断言字段约束、工具错误和业务结果。保留原始请求编号便于排查同一运行，不要跨运行比较随机编号。
+:::
+
+## 自己动手
+
+在 PyCharm 中运行 `mcp_labs/m15_inspector.py`。将最后一个输入 bad 改成 A1，保留 T30。想一想为什么只有一行显示 invalid。
+
+::: details 展开参考解法与验收结果
+A1 缺一位数字，参数校验没有通过。T30 格式合法，工具正常返回 timeout。可以临时打印 `result.is_error` 验证两者分别为 True 和 False。
+:::
+
+**传输协议、调试与客户端接入** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
+
+延伸阅读 · [MCP Inspector 官方说明](https://modelcontextprotocol.io/docs/tools/inspector) · [Inspector 图形界面](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector/web) · [PyCharm 外部工具配置](https://www.jetbrains.com/help/pycharm/configuring-third-party-tools.html) · [工具契约与错误](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)

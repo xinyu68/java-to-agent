@@ -1,0 +1,79 @@
+# MCP 自动化测试与故障排查
+
+“本地测试通过，接入宿主却找不到工具。”如果测试把客户端和服务放在同一进程，它可能根本没启动过子进程，也没向 HTTP 端点发送请求。本章把**同一组断言**放到三条路径上运行，从差异判断故障位置。
+
+## 先写一份小而有用的契约
+
+测试对象是综合项目的只读工具 `query_delivery`。课堂身份是 Alice，A17 可见，B01 属于 Bob。对一个工具至少准备以下四组输入。
+
+| 参数 | 预期 | 可发现的问题 |
+|---|---|---|
+| `{"order_id":"A17"}` | 成功，业务状态 empty | 工具发现、返回结构或业务映射错误 |
+| `{"order_id":"bad"}` | 调用失败 | 输入约束缺失 |
+| `{"order_id":"A17","owner":"bob"}` | 调用失败 | 额外字段被悄悄接收或忽略 |
+| `{"order_id":"B01"}` | 调用失败且不返回订单内容 | 数据权限遗漏 |
+
+这里对后三种情况都检查 `is_error` 和结构化数据是否为空，这是本项目服务端的具体约定。并非任何非法请求都能获得完整的工具结果。畸形的 JSON-RPC 或传输中断应在不同层处理。
+
+## 同一段测试跑三遍
+
+`check` 接收一个客户端可识别的目标。进程内传入服务对象，stdio 传入当前解释器和脚本，HTTP 传入临时地址。无需在 PyCharm 中提前运行其他入口。
+
+<<< @/../examples/mcp_labs/m23_testing.py [mcp_labs/m23_testing.py]
+
+```text
+进程内 2026-07-28 通过
+stdio 2026-07-28 通过
+HTTP 2026-07-28 通过
+```
+
+SDK v2 的 `Client(server)` 默认可以直接分发调用，跳过 JSON-RPC 封装。第二行真正启动 Python 子进程，第三行让 Uvicorn 在本机分配临时端口。三条路径得到相同结果，才说明这套契约在三种环境下都成立。
+
+::: details 展开启动子进程和临时服务的实现
+<<< @/../examples/mcp_workshop/local.py [mcp_workshop/local.py]
+:::
+
+## 对照原始报文排错
+
+打开[协议回放](./protocol)先看工具列表的响应。找到 query_delivery，确认参数名是 order_id，再看最后一帧的 structuredContent。若手上的报文不同，按照下表向前追。
+
+| 表象 | 先检查 | 下一步 |
+|---|---|---|
+| 直接调用通过，stdio 一直等 | 解释器、脚本入口、子进程退出码 | 看 stderr，确认 stdout 每行都是协议消息 |
+| HTTP 服务已启动却 404 | URL 是否含 /mcp | 核对端口和挂载路径 |
+| HTTP 返回 401 或 403 | 身份、授权范围、Origin | 区分认证与具体资源归属 |
+| 能发现工具，调用失败 | 工具输入 Schema、错误标志 | 比对缺失字段、类型和额外字段 |
+| 只在旧客户端失败 | 实际协商版本 | 查[兼容性对照](./hosts)，不要把两版请求流程混用 |
+| 回复串到另一订单 | 调用编号和业务编号 | 拒绝不匹配的回应，停止推进图 |
+
+## 构造真正的故障
+
+在 PyCharm 里打开 `tests/test_mcp.py`，运行以下三项。带着“业务状态到底写进图了吗”去看断言。
+
+- `test_real_deadline` 让真实 HTTP 请求等待 0.6 秒，客户端只等 0.1 秒。预期抛出 deadline，区别于 T30 正常回复的业务超时。
+- `test_disconnect` 先成功查一次 A17，关闭 HTTP 服务，再用原客户端重查。它必须报告失败。
+- `test_rejected_observation` 注入错单响应和陌生状态。即使业务时钟已是 10:20，图也不能补出一条 empty 或创建工单。
+
+::: details 展开测试代码，查看断言位置
+<<< @/../examples/tests/test_mcp.py [tests/test_mcp.py]
+:::
+
+::: details 自测 · 只检查返回体不为空，能发现 A17 的结果串成 T30 吗？
+不能。两者都是合法订单号。除了校验结构，还要将返回编号与当前请求比较，再校验状态枚举。
+:::
+
+::: details 面试追问 · 怎样避免依赖一个碰巧空闲的端口？
+测试先绑定回环地址与端口 0，让操作系统分配端口。把同一个已绑定的 socket 交给服务，等启动完成才发请求，结束时关闭它。这样避免“先查空闲端口、关闭后再抢占”的竞争窗口。
+:::
+
+## 自己动手
+
+在 PyCharm 运行 `mcp_labs/m23_testing.py`。为 `check` 再增加一条断言，要求 D20 在三种模式下都返回 sent。接着用错误的期望值运行一次，查看报错位置。
+
+::: details 展开参考解法与验收结果
+在 A17 断言后增加 `assert await read(client, "query_delivery", "D20") == "sent"`。正确版本应打印三行通过。故意写成 empty 时，第一条路径就会断言失败，说明优先检查业务契约，无需先排查 HTTP。
+:::
+
+**Agent 集成与综合实战** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
+
+延伸阅读 · [SDK 的进程内与兼容模式](https://py.sdk.modelcontextprotocol.io/migration/) · [stdio 消息边界](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) · [Streamable HTTP 规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)

@@ -4,7 +4,7 @@ VitePress 教程，面向熟悉 Java、希望独立编写 Python 服务的后端
 
 [在线阅读](https://xinyu68.github.io/java-to-agent/) · [全部教程](https://xinyu68.github.io/java-to-agent/catalog.html) · [下载示例工程](https://xinyu68.github.io/java-to-agent/workshop.zip)
 
-教程包括 Python 基础 18 章、Python 工程化 15 章、FastAPI 实战 20 章、[大模型应用开发基础](https://xinyu68.github.io/java-to-agent/llm/architecture.html) 21 章、 [RAG 与企业知识库开发](https://xinyu68.github.io/java-to-agent/rag/intro.html) 32 章和 [Agent 与智能体应用开发](https://xinyu68.github.io/java-to-agent/agent/intro.html) 28 章。共 134 章，配有中文搜索、Java 对照、PyCharm 操作步骤、练习与答案。
+教程包括 Python 基础 18 章、Python 工程化 15 章、FastAPI 实战 20 章、[大模型应用开发基础](https://xinyu68.github.io/java-to-agent/llm/architecture.html) 21 章、[RAG 与企业知识库开发](https://xinyu68.github.io/java-to-agent/rag/intro.html) 32 章、 [Agent 与智能体应用开发](https://xinyu68.github.io/java-to-agent/agent/intro.html) 28 章和 [MCP 与工具服务开发](https://xinyu68.github.io/java-to-agent/mcp/intro.html) 24 章。共 158 章，配有中文搜索、Java 对照、PyCharm 操作步骤、练习与答案。
 
 推送到 main 后，GitHub Actions 会验证示例、构建并更新 Pages。线上使用 /java-to-agent/ 基础路径，本地构建仍使用根路径。学习进度和收藏保存在当前设备的浏览器里。
 
@@ -16,7 +16,7 @@ VitePress 教程，面向熟悉 Java、希望独立编写 Python 服务的后端
 
 ## 维护教程
 
-- 正文放在 `docs/basics`、`docs/engineering`、`docs/fastapi`、`docs/llm`、`docs/rag`、`docs/agent`。新增或改名时同步修改 `docs/.vitepress/catalog.mjs`，首页、侧栏和进度记录都读取这份目录。尽量保留已有文章的地址。
+- 正文放在 `docs/basics`、`docs/engineering`、`docs/fastapi`、`docs/llm`、`docs/rag`、`docs/agent`、`docs/mcp`。新增或改名时同步修改 `docs/.vitepress/catalog.mjs`，首页、侧栏和进度记录都读取这份目录。尽量保留已有文章的地址。
 - 教程通过 `<<< @/../examples/…` 引用示例源文件。更新示例后，先用 PyCharm 在 `examples` 项目根目录运行 pytest，再重新构建。个人练习及私有资料请放在配套工程之外，构建时会从这个目录收集源码和 Markdown 样本。
 - 需要更新网页时，在项目根目录运行 `package.json` 中的 `build` 脚本。它会重新生成下载包和 `docs/.vitepress/dist`。首次在新机器上维护源码，可用 Node.js 24 和 `npm ci` 按锁文件安装依赖，之后运行 `npm run build`。已经构建好的版本直接双击启动器即可。
 - 教程站使用 4177 端口，FastAPI 示例使用 8000 端口。`web/f02_launch.py`、`main.py` 和 `main_llm.py` 一次只启动一个。`verify_service.py` 和 `verify_llm.py` 不占端口，使用临时数据库。
@@ -25,3 +25,5 @@ VitePress 教程，面向熟悉 Java、希望独立编写 Python 服务的后端
 - [四路检索对照](https://xinyu68.github.io/java-to-agent/rag/hybrid.html)使用 `run_retrieval.py` 输出的 JSON，存放在 `docs/.vitepress/theme/retrieval.json`。若变更语料、模型或排序逻辑，请重新运行并核对分数、题目顺序、参考答案和指标，再更新快照。
 - 第六篇先在 PyCharm 运行 `verify_agent.py`，也可单独运行 `main_agent.py` 访问本机接口。默认使用合成样本和脚本选路，`agent_native.py` 与 `try_agent.py` 只有在单独配置真实调用时才会联系模型端。环境与演示见[实验说明](https://xinyu68.github.io/java-to-agent/reference.html#agent)。
 - `agent_snapshot.py` 打印交互实验使用的八组记录。修改业务逻辑或样本时重新运行，对照 `docs/.vitepress/theme/agent-runs.json` 与第 26 章的读取次数，检查三种策略的证据、终态和路径。
+- 第七篇在 PyCharm 运行 `verify_mcp.py`，对照八道合成题。只在需要 Inspector 或 Codex 接入时启动 `main_mcp.py`，其默认地址为 `http://127.0.0.1:8765/mcp`，本机课堂身份仅适用于合成数据。详见[第七篇实验说明](https://xinyu68.github.io/java-to-agent/reference.html#mcp)。
+- `mcp_snapshot.py` 从新的 stdio 子进程逐条采集发现、列表和查询报文。修改输入或输出契约后，核对 `docs/.vitepress/theme/mcp-wire.json`、第 4 章协议回放和第 7 章参数校验。默认练习只需根目录的 requirements.txt，LangChain 的 MCPAdapter 选修还要安装 adapter/requirements.txt。

@@ -32,7 +32,7 @@ def event(kind, **fields):
     return {"events": [{"kind": kind, **fields}]}
 
 
-def build(saver, path, choose=None, writer=write_once):
+def build(saver, path, choose=None, writer=write_once, *, observer=None):
     def plan(s):
         allowed = choices(s["facts"])
         if not allowed:
@@ -66,7 +66,8 @@ def build(saver, path, choose=None, writer=write_once):
         return {"status": "ticketed", **event("ticket", status="ticketed")}
 
     graph = StateGraph(Case)
-    for node in (plan, observe, assess, approval, ticket):
+    graph.add_node("observe", observe if observer is None else observer)
+    for node in (plan, assess, approval, ticket):
         graph.add_node(node)
     graph.add_edge(START, "plan")
     graph.add_conditional_edges("plan", lambda s:

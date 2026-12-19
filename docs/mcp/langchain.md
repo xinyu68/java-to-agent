@@ -1,0 +1,75 @@
+# LangChain 集成 MCP
+
+[第十二章](./calling)里，Python 客户端已经能查到 A17 的发放状态。现在希望[第六篇的 LangChain Agent](../agent/langchain)也能使用它。先从一个问题入手：服务端提供了四个工具，当前 Agent 只负责查询发放，应该把几个工具交给模型？
+
+只选 `query_delivery`。服务发现给出了候选能力，应用还要根据任务缩小范围。本章先用 LangChain 的标准工具接口做一次转换，再看官方适配器能省掉哪些步骤。
+
+## 从两个接口中找出对应关系
+
+| MCP 侧 | LangChain 侧 | 适配时做什么 |
+|---|---|---|
+| `tools/list` | 可用的工具对象 | 核对工具名并应用白名单 |
+| `inputSchema` | `args_schema` | 用本地审核过的 Order 约束输入 |
+| `tools/call` | `tool.ainvoke` | 等待远端执行，限制单次耗时 |
+| `structuredContent` | 工具返回值 | 核对返回订单号、状态，再交给模型 |
+| `isError` | 调用失败 | 保留错误类型，禁止转换成查空 |
+
+在 Java 里，调用方通常依赖一个接口，底层可以换成 RPC 代理。这里也保留一个单一职责的入口。不同点在于工具名、描述和参数定义还会影响模型的选择，因此不能把任意新发现的描述原样并入高权限上下文。
+
+## 路线一：自己做一个只读适配器
+
+打开工程后运行下方脚本。`endpoint` 在本机选取空闲端口，`Client(url)` 负责真实的 Streamable HTTP 通信。`discover` 遍历分页，只保留本项目允许的名称。`Order` 只接收一位大写英文字母加两位数字组成的订单号，其他字段直接拒绝。
+
+<<< @/../examples/mcp_labs/m21_langchain.py [mcp_labs/m21_langchain.py]
+
+```text
+query_delivery A17 empty
+query_delivery T30 timeout
+```
+
+沿着第一行倒推。`ainvoke` 收到 `{"order_id":"A17"}`，先做参数校验，再等待 `lookup`，最后由 `read` 发送请求。服务端返回同一个订单的 `empty`，含义是查询成功但没有记录。第二行也成功完成了 MCP 通信，发放系统返回的业务状态却是 `timeout`。
+
+`lookup` 捕获了已连接的 client。把这个工具保存到全局、等客户端关闭后再调用，会用到失效的连接。接入 `create_agent` 时把工具放入列表，完整的异步调用也要安排在客户端的有效期内。
+
+::: details 展开适配层，逐行核对如何识别错误
+<<< @/../examples/mcp_workshop/reader.py [mcp_workshop/reader.py]
+:::
+
+## 路线二：使用 LangChain 的 MCPAdapter
+
+本项目的 LangChain 1.7.0 提供 `langchain.mcp`，导入时会提示 Beta。它使用独立的 FastMCP 库处理客户端连接。官方 Python SDK 和这个适配器分开安装，方便判断问题发生在哪层。
+
+先在 PyCharm 为同一个解释器安装 `adapter/requirements.txt`。用下面的例子列出工具，只调用其中一个。默认练习和整套单元测试均不依赖这个选修包。
+
+<<< @/../examples/try_mcp_adapter.py [try_mcp_adapter.py]
+
+```text
+['query_delivery', 'query_order', 'query_payment', 'search_rules']
+text {"order_id":"A17","status":"empty"}
+```
+
+这里展示当前锁定版本第一块内容的类型和文本，省略了随机生成的块编号和 Beta 提示。第一条路线输出一个经过业务校验的状态值。第二条路线输出内容块。不能假定所有工具都有文本首块，图片、资源或错误结果需要按实际类型处理。
+
+## 什么时候值得保留手写适配器
+
+如果只需快速发现和接入一组内部工具，适配器能减少重复代码。如果下游判定依赖严格的状态枚举、调用方还需要比对返回订单，建议把这些约束保留在自己的适配层。更换依赖后，用相同的 A17、T30、B01 重跑契约测试。
+
+::: details 自测 · MCP 工具名相同，就能无条件替换吗？
+不能。两端还要约定参数范围、返回结构和状态语义。尤其要确认“查空”和“无法判断”不会被映射成同一个值。
+:::
+
+::: details 面试追问 · 为什么明明有动态发现，还要保留本地模型？
+动态发现解决“服务现在提供什么”。本地模型约束“这版应用能安全处理什么”。当服务更新引入新字段或状态，应该先暴露契约变化，再决定升级还是兼容。
+:::
+
+## 自己动手
+
+在 PyCharm 运行 `mcp_labs/m21_langchain.py`，把服务端改成 `make_server(only=("query_order",))`。观察失败发生在发现阶段还是业务查询阶段。再恢复服务，给请求添加 `owner`。
+
+::: details 展开参考解法与验收结果
+第一轮在构建工具时抛出 `LookupError`，不应执行任何订单查询。第二轮传入 `{"order_id":"A17","owner":"bob"}`，应在 LangChain 的输入校验阶段失败。分别给这两个边界加断点，就能区分发现失败和入参失败。
+:::
+
+**Agent 集成与综合实战** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
+
+延伸阅读 · [LangChain MCP 集成](https://docs.langchain.com/oss/python/langchain/mcp) · [LangChain 工具](https://docs.langchain.com/oss/python/langchain/tools) · [MCP 工具契约](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)

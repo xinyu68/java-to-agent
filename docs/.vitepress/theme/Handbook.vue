@@ -3,13 +3,13 @@ import { computed, ref } from 'vue'
 import { withBase } from 'vitepress'
 import {
   ArrowRight, ArrowUpRight, Bookmark, BookOpen, Check, CheckCircle2, ChevronRight,
-  Circle, CodeXml, Database, Download, Files, Layers, Search, Sparkles, Terminal, Workflow, Zap,
+  Circle, CodeXml, Database, Download, Files, Layers, Search, Sparkles, Terminal, Workflow, Zap, Cable,
 } from '@lucide/vue'
 import { sections, chapters } from '../catalog.mjs'
 import { reading } from './reading'
 
 defineProps({ view: { type: String, required: true } })
-const icons = [CodeXml, Layers, Zap, Sparkles, Database, Workflow]
+const icons = [CodeXml, Layers, Zap, Sparkles, Database, Workflow, Cable]
 const resume = computed(() => {
   const last = chapters.findIndex(item => item.link === reading.last)
   if (last < 0) return chapters[0]
@@ -38,7 +38,7 @@ const shortcuts = [
         <div class="intro">
           <div class="meta"><BookOpen :size="17"/> Python 3.12 <i/> PyCharm <i/> FastAPI</div>
           <h1>从 Java 后端到 <em>Agent 应用</em></h1>
-          <p>从熟悉的 Java 后端出发，学 Python 和 FastAPI，<wbr>搭建 RAG 知识库，再用 LangGraph 开发能暂停和恢复的业务 Agent。</p>
+          <p>从熟悉的 Java 后端出发，学 Python 和 FastAPI，<wbr>搭建 RAG 知识库，让 Agent 通过 MCP 调用业务工具。</p>
           <div class="actions">
             <a class="primary" :href="linkTo(resume.link)">{{ reading.last ? '继续学习' : '开始学习' }}<ArrowRight :size="18" /></a>
             <a class="secondary" :href="withBase('/workshop.zip')" download><Download :size="17"/>下载示例工程</a>

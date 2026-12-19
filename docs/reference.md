@@ -144,12 +144,41 @@ outline: [2, 2]
 
 验证环境为 Python 3.12.13、LangChain 1.7.0、LangGraph 1.3.4、langgraph-checkpoint-sqlite 3.2.0。可选 PostgreSQL 保存器版本为 3.3.0。综合服务使用脚本策略，五个网页实验均在浏览器内运行，网页不会连接读者的业务系统。第 26 章的调用次数来自合成任务，不能当作在线模型评测结果。
 
+## 第七篇 MCP 实验环境与复现 {#mcp}
+
+**只想看懂一次工具调用**　从[什么是 MCP](./mcp/intro)读起，打开[架构](./mcp/architecture)、[报文回放](./mcp/protocol)、[参数校验](./mcp/schema)、[传输对照](./mcp/http)和[故障模拟](./mcp/reliability)五个互动实验。页面使用合成样本和已采集的报文，浏览器不需要连接你的本机工具。
+
+**先跑通项目**　从[下载包](/workshop.zip)解压出新的 document-workshop 文件夹，在 PyCharm 用 File → Open 打开包含 pyproject.toml 的根目录，选择 Python 3.12 虚拟环境。打开根目录 `requirements.txt`，通过依赖提示安装。遇到解释器或包问题可查看[环境配置](./basics/pycharm)和[依赖管理](./engineering/dependencies)。保持 PyCharm 将项目内容根目录加入 PYTHONPATH，以便复用 agent、rag、mcp_workshop。避免将自己的文件命名为 mcp.py。
+
+| 想完成什么 | 在 PyCharm 中右键 Run | 验收 |
+|---|---|---|
+| 第一个进程内服务 | `mcp_labs/m05_first.py` | 不用模型就可以发现并调用工具 |
+| 查看原始 stdio 消息 | `mcp_snapshot.py` | 三次请求分别收到同编号的响应 |
+| 对照三种测试路径 | `mcp_labs/m23_testing.py` | 进程内、stdio、HTTP 三行通过 |
+| 完整项目 | `verify_mcp.py` | 八题业务状态、证据与读取顺序一致 |
+| 对照多个服务 | `split_mcp.py` | 三个本机服务组合四个工具，得到 wait 和 A1 |
+| 供其他客户端使用 | `main_mcp.py` | 保持运行，连接 `http://127.0.0.1:8765/mcp`，完成后停止服务 |
+
+前五项使用临时进程或临时端口，无需先启动最后一项。默认练习不要求密钥、真实订单或 Codex 账户。固定服务只监听回环地址，默认模拟 Alice。其他本机进程也可能访问它，切勿放入私有数据。
+
+**可选适配器**　[第 21 章](./mcp/langchain)的 `try_mcp_adapter.py` 还需要 `adapter/requirements.txt`。它使用 Beta 版 LangChain 集成。普通练习不需要这组额外依赖。
+
+| 症状 | 对应章节 |
+|---|---|
+| 旧教程的 FastMCP、initialize 与代码对不上 | [版本迁移](./mcp/hosts) · [协议消息](./mcp/protocol) |
+| 工具能列出却不能调用 | [参数和结构化返回](./mcp/schema) · [错误分类](./mcp/errors) |
+| 终端卡住或有一行非 JSON 消息 | [stdio](./mcp/stdio) · [Inspector](./mcp/inspector) |
+| 令牌有效却看不到订单 | [授权和资源归属](./mcp/auth) · [安全边界](./mcp/safety) |
+| 请求超时后 Agent 误报缺单 | [超时对照](./mcp/reliability) · [自动化测试](./mcp/testing) |
+
+第七篇按 [MCP 2026-07-28 规范](https://modelcontextprotocol.io/specification/2026-07-28)和[官方 Python SDK v2](https://py.sdk.modelcontextprotocol.io/)编写。验证环境为 Python 3.12.13、mcp 2.4.0、LangGraph 1.3.4 和 LangChain 1.7.0。另用 Inspector CLI 2.20.0 与隔离的 Codex CLI 0.153.4 验证了本机 HTTP 工具调用。授权实验使用课堂令牌，未连接生产认证系统或付费模型。
+
 ## 示例版本与自检 {#versions}
 
 本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
 第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 66 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`。四个脚本都使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 78 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`。这些脚本均使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

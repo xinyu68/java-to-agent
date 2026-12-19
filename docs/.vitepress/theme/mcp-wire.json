@@ -1,0 +1,294 @@
+[
+  {
+    "method": "server/discover",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "lab-reader",
+            "version": "1.0"
+          }
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "cacheScope": "private",
+        "capabilities": {
+          "prompts": {
+            "listChanged": true
+          },
+          "resources": {
+            "listChanged": true,
+            "subscribe": true
+          },
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "resultType": "complete",
+        "supportedVersions": [
+          "2026-07-28"
+        ],
+        "ttlMs": 0,
+        "_meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "order-lab",
+            "version": "1.0"
+          }
+        }
+      }
+    }
+  },
+  {
+    "method": "tools/list",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/list",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "lab-reader",
+            "version": "1.0"
+          }
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "cacheScope": "private",
+        "resultType": "complete",
+        "tools": [
+          {
+            "annotations": {
+              "readOnlyHint": true
+            },
+            "description": "核实可见性，返回普通、预售或 not_found。",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "pattern": "^[A-Z][0-9]{2}$",
+                  "title": "Order Id",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id"
+              ],
+              "title": "Order"
+            },
+            "name": "query_order",
+            "outputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "pattern": "^[A-Z][0-9]{2}$",
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id",
+                "status"
+              ],
+              "title": "Result",
+              "type": "object"
+            }
+          },
+          {
+            "annotations": {
+              "readOnlyHint": true
+            },
+            "description": "读取扣款结果，paid 为成功，unpaid 为未支付。",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "pattern": "^[A-Z][0-9]{2}$",
+                  "title": "Order Id",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id"
+              ],
+              "title": "Order"
+            },
+            "name": "query_payment",
+            "outputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "pattern": "^[A-Z][0-9]{2}$",
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id",
+                "status"
+              ],
+              "title": "Result",
+              "type": "object"
+            }
+          },
+          {
+            "annotations": {
+              "readOnlyHint": true
+            },
+            "description": "查询发放。empty 是成功但查空，timeout 是业务未知，sent 是已发放。",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "pattern": "^[A-Z][0-9]{2}$",
+                  "title": "Order Id",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id"
+              ],
+              "title": "Order"
+            },
+            "name": "query_delivery",
+            "outputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "pattern": "^[A-Z][0-9]{2}$",
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id",
+                "status"
+              ],
+              "title": "Result",
+              "type": "object"
+            }
+          },
+          {
+            "annotations": {
+              "readOnlyHint": true
+            },
+            "description": "按服务端核实的商品类型和可见范围检索到账规则。",
+            "inputSchema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "pattern": "^[A-Z][0-9]{2}$",
+                  "title": "Order Id",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "order_id"
+              ],
+              "title": "Order"
+            },
+            "name": "search_rules",
+            "outputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "order_id": {
+                  "pattern": "^[A-Z][0-9]{2}$",
+                  "type": "string"
+                },
+                "evidence": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "order_id",
+                "evidence"
+              ],
+              "title": "Rule",
+              "type": "object"
+            }
+          }
+        ],
+        "ttlMs": 0,
+        "_meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "order-lab",
+            "version": "1.0"
+          }
+        }
+      }
+    }
+  },
+  {
+    "method": "tools/call",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/call",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": {
+            "name": "lab-reader",
+            "version": "1.0"
+          }
+        },
+        "name": "query_delivery",
+        "arguments": {
+          "order_id": "A17"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "content": [
+          {
+            "text": "{\"order_id\":\"A17\",\"status\":\"empty\"}",
+            "type": "text"
+          }
+        ],
+        "isError": false,
+        "resultType": "complete",
+        "structuredContent": {
+          "order_id": "A17",
+          "status": "empty"
+        },
+        "_meta": {
+          "io.modelcontextprotocol/serverInfo": {
+            "name": "order-lab",
+            "version": "1.0"
+          }
+        }
+      }
+    }
+  }
+]
