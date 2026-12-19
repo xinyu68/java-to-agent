@@ -223,12 +223,33 @@ outline: [2, 2]
 
 **数据范围。** 直接运行时，Python 使用系统临时目录的 `hybrid-classroom.sqlite3`，Java 业务项目在运行工作目录的 `data` 下保存 H2 教学工单。两者重启后都可能保留。每次验收使用新请求键，避免碰到上次的状态。Compose 另用两个独立数据卷。所有接口和课堂凭据仅供本机合成数据实验。JDK 8 工程模拟存量业务，不能直接作为新生产系统的依赖方案。
 
+## 第十一篇 AI Coding 与 Agent 辅助软件工程 {#coding}
+
+**没有电脑时**，先做[编程循环](./coding/loop)、[上下文取舍](./coding/context)、[项目指令](./coding/rules)、[需求澄清](./coding/requirements)、[补丁审查](./coding/review)、[测试反例](./coding/tests)、[故障定位](./coding/logs)与[多 Agent 排程](./coding/parallel)。八个交互实验直接在浏览器中使用合成数据。先独立判断，再让编程助手协助，最后关掉助手做一次变更或验收。
+
+**准备练习。** 解压[示例工程](/workshop.zip)，在 PyCharm 打开含 `verify_coding.py` 的 `document-workshop`，使用[项目 Python 3.12 解释器](./basics/pycharm)。Java 两个 Maven 项目在 IDEA 中分别打开，采用 JDK 8 模拟存量服务。首次导入需要获取依赖。第十一篇使用独立练习副本，不需要启动第十篇服务。
+
+| 路线 | 运行入口 | 看什么结果 |
+|---|---|---|
+| [实战一 · 我的调查记录](./coding/integration) | 运行 `main_history.py`，再用 IDEA 打开 `coding/history/java/pom.xml`，运行 `lab.history.HistoryApplication`。最后在 PyCharm 运行 `verify_history.py` | 本机 8030 和 8031 的列表一致，Alice 为 03、02 再到 01，Bob 为 04。只练 Python 可单独运行 `tests/test_coding_history.py` |
+| [实战二 · 回执错配](./coding/postmortem) | 运行 `verify_receipts.py`。Java 端打开 `coding/receipts/java/pom.xml`，运行 `lab.receipts.ReceiptWriter` | 合成任务 J1 的两单按编号核对，重放后仅有一条确认记录。这是序列化契约实验，无需常驻服务 |
+| [研发 MCP](./coding/mcp) | 运行 `verify_coding_mcp.py` | 进程内读取四类教学证据，J3 请求被拒绝 |
+| [自动化验收](./coding/automation) | 运行 `coding/gate.py` | 缺少同版本的证明时暂停，满足检查后进入人工审查 |
+| [Mini Coding Agent](./coding/workshop) | 运行 `verify_coding.py` | 两轮候选、反例、最终 Diff 和 REVIEW_REQUIRED。默认只操作新建的临时副本 |
+
+**五个 Skill** 放在 `coding/skills/`。打开下载包不会自动安装。可在[第 25 章](./coding/skills)查看全文与试用方法。**十份模板**放在 `coding/templates/`，也可按用途直接到以下页面复制。
+
+- [项目、Java 和 Python 三份指令](./coding/rules) · [跨会话交接](./coding/handoff) · [开发任务单](./coding/task)
+- [需求澄清](./coding/requirements) · [技术方案](./coding/design) · [审查清单](./coding/review) · [测试验收](./coding/tests) · [故障复盘](./coding/postmortem)
+
+**模型与费用。** 五项课堂验收默认使用本地样本。Mini Coding Agent 只在专用运行配置设置 `CODING_LAB_LIVE=1` 并提供必要的模型配置时才请求外部模型，可能计费。该实验演示受限的编辑选择和反馈循环，真实编码产品的内部实现及模型效果不在验证范围内。
+
 ## 示例版本与自检 {#versions}
 
 本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
 第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 118 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`，第九篇运行 `verify_production.py`。上述脚本均使用临时库。第十篇的联调方式与数据范围见[本篇说明](#hybrid)。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 154 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`，第九篇运行 `verify_production.py`。上述脚本均使用临时库。第十篇见[混合架构联调](#hybrid)，第十一篇见[AI Coding 练习](#coding)。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

@@ -12,5 +12,6 @@ __pycache__/
 .env
 *.log
 examples/hybrid/*/target/
+examples/coding/*/java/target/
 *.mv.db
 *.trace.db

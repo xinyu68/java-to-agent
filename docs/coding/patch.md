@@ -1,0 +1,108 @@
+# 实现代码修改与自动验证
+
+假设助手说“我已经实现状态筛选，核心测试通过”。你最想看到哪三样东西？本章的答案是**改动前的失败、相对同一基线的补丁、能区分两种实现的复测结果**。
+
+## 先审两份补丁
+
+两份方案都保留原有请求的用户范围，新增 `status=None`。请先独立判断下面的代码分别会返回哪些任务。
+
+```diff [候选 A]
+-def list_tasks(rows, owner, limit):
++def list_tasks(rows, owner, limit, status=None):
+     visible = [r for r in rows if r["owner"] == owner]
+-    return visible[:limit]
++    return [r for r in visible[:limit] if status is None or r["status"] == status]
+```
+
+```diff [候选 B]
+-def list_tasks(rows, owner, limit):
++def list_tasks(rows, owner, limit, status=None):
+     visible = [r for r in rows if r["owner"] == owner]
+-    return visible[:limit]
++    matched = [r for r in visible if status is None or r["status"] == status]
++    return matched[:limit]
+```
+
+两份补丁对不传状态的旧调用都正确。用 04 属于 Bob 且为 DONE，03 属于 Alice 且为 OPEN，02 与 01 属于 Alice 且为 DONE 的有序样本重算。
+
+| 验收项 | 输入 | 期望 | A | B |
+|---|---|---|---|---|
+| old_call | Alice，2，省略状态 | 03、02 | 03、02 | 03、02 |
+| fill_page | Alice，2，DONE | 02、01 | 02 | 02、01 |
+| limit_one | Alice，1，DONE | 02 | 空 | 02 |
+| owner | Bob，2，DONE | 04 | 04 | 04 |
+| empty | Bob，2，OPEN | 空 | 空 | 空 |
+
+第一行通过时，仍然可能漏掉中间两项。这也是为什么测试预期要在查看实现前准备。
+
+## 从结构化动作到最小 Diff
+
+执行器拿到 `{"placement":"before_limit"}` 后，按以下顺序工作。
+
+1. 用 `Edit` 检查枚举和额外字段。路径、任意命令与源码都不在动作协议里。
+2. 确认目标是临时副本里的固定 `history.py`，内容仍然等于教学基线。如果已经变化，停止并重新核对。
+3. 取事先编写的模板，插入可选参数和筛选逻辑。每轮从新副本生成，第二轮不叠加第一轮的错误补丁。
+4. 用 `difflib.unified_diff` 展示差异，交给固定的测试程序。这里生成的补丁只用于审查，程序不会把它应用到你的真实工程。
+
+<<< @/../examples/coding/mini/runner.py
+
+## 把候选和测试放在不同的位置
+
+`CHECK` 保存的是作者编写的固定验证程序。它通过 `runpy.run_path` 加载临时目录中的教学函数。先检查内容是否为原始版本或两种受控候选，再启动子进程。不能把这个执行器直接拿来运行自由生成的 Python 文件。
+
+| 设置 | 解决的问题 | 仍存在的边界 |
+|---|---|---|
+| `sys.executable` 和固定参数列表 | 复用项目解释器，模型不拼命令 | 依然需要可信的本地解释器 |
+| `-I -S -B` | 减少外部 Python 配置影响，不写字节码缓存 | 不限制操作系统文件和网络访问 |
+| 临时目录与精简环境 | 无需把主工程和 API 凭据传给测试 | 临时目录不能替代安全沙箱 |
+| 5 秒测试超时 | 避免一次验证无限等待 | 不代表整次模型请求时限 |
+| `check=True` | 解释器异常或非零退出可被识别 | 业务失败作为结构化列表另行处理 |
+
+本例中进程退出码为 0，仍可能返回两条失败记录。反过来，解释器无法启动也不能说明某个业务条件写错了。判断器要先确认测试正常执行，再检查业务断言。
+
+## 在 PyCharm 中只运行第一轮
+
+在示例工程根目录新建文件，使用项目解释器运行。
+
+```python [first_candidate.py]
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from coding.mini.repo import checkout
+from coding.mini.runner import Edit, check, patch
+
+with TemporaryDirectory() as folder:
+    path = Path(folder)
+    checkout(path)
+    print("原始失败数", len(check(path)))
+    print(patch(path, Edit(placement="after_limit")))
+    for case in check(path):
+        print(case["test"], case["expected"], case["actual"])
+```
+
+```text [省略中间的候选 A Diff]
+原始失败数 4
+fill_page ['02', '01'] ['02']
+limit_one ['02'] []
+```
+
+基线有四个新调用传入第四个参数，原函数不支持，故失败。候选 A 解决了签名兼容，却没有正确完成筛选。现在给修复者的反馈应该是两条具体反例，无需发整套项目日志。
+
+::: details 自测 · 第一次运行就显示 0 个失败，是否直接结束？
+先确认需求确实已被覆盖。若连旧版都能通过新增状态测试，很可能没有真正传递状态、没有断言，或测试只用了全部为 DONE 的数据。验证器的可信度要靠错误实现提供反证。
+:::
+
+::: details 面试追问 · 怎么扩展到允许更自由的代码修改？
+需要独立隔离的运行环境、受限文件和网络权限、资源配额、可信基线和不可随候选修改的验收。先审查差异，再决定能否执行。简单地把模型返回的文本写到临时目录再运行，并不满足这些条件。
+:::
+
+## 自己动手
+
+把示例中的 `after_limit` 改为 `before_limit`。再试着在同一个临时目录连续调用两次 `patch`，第二次不重新创建副本。
+
+::: details 参考解法与验收
+改成候选 B 后没有失败明细。第二次 `patch` 会因为当前文本已偏离基线而停止。可在临时目录另建一个新的空子目录，并为它调用 `checkout` 后重试。不要为了继续运行而删掉基线检查。
+:::
+
+**从零开发一个 Coding Agent** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)
+
+延伸阅读 · [Python 差异比较](https://docs.python.org/zh-cn/3.12/library/difflib.html) · [子进程与超时](https://docs.python.org/zh-cn/3.12/library/subprocess.html) · [回归用例设计](./tests)

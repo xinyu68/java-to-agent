@@ -16,7 +16,7 @@ function collect(dir) {
       collect(path)
     } else if (item.isFile()) {
       const key = relative(root, path).split(sep).join('/')
-      const java = /^hybrid\/(?:business|ai)\/(?:pom\.xml|src\/(?:main|test)\/(?:java\/.+\.java|resources\/application\.properties))$/
+      const java = /^(?:hybrid\/(?:business|ai)|coding\/(?:history|receipts)\/java)\/(?:pom\.xml|src\/(?:main|test)\/(?:java\/.+\.java|resources\/application\.properties))$/
       const extra = ['compose.yaml', 'production/Dockerfile.dockerignore', 'hybrid/compose.yaml', 'hybrid/Dockerfile.dockerignore']
       if (!include.test(item.name) && !java.test(key) && !extra.includes(key)) continue
       files['document-workshop/' + key] = new Uint8Array(readFileSync(path))
