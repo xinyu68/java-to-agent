@@ -50,6 +50,29 @@ for page_no, page in enumerate(PdfReader(path).pages, 1):
 保留包含表格、扫描页、脚注和多列排版的合成样本。测试关键句是否出现、定位信息是否还对、空页是否正确告警。
 :::
 
+## PDF 有文字，为什么仍然漏了一整张表
+
+一份三页附件的提取结果依次为 860 个字符、1 个字符、0 个字符。第 2 页抽出的唯一内容是页码，第 3 页可能是空白封底。用整份文件的总字符数当通过标准，扫描表就悄悄消失了。
+
+把路由决策写成可检查的小函数。输入的 `has_image` 来自页面对象检查，`expected` 是该版式要求出现的列名。输出只决定下一步，不能凭命中列名确认所有数据行正确。
+
+```python
+def route(text, has_image, expected):
+    text = (text or "").strip()
+    if text and all(word in text for word in expected):
+        return "抽查行列"
+    return "检查图像区域" if has_image else "人工确认空白或异常"
+
+
+print(route("CODE MINUTES", False, ["CODE", "MINUTES"]))
+print(route("2", True, ["CODE", "MINUTES"]))
+print(route("", False, []))
+```
+
+三页分别进入抽查、图像检查和人工确认。图片也可能只是商标，矢量绘制的文字还可能既提取不到、又没有图片对象。记录每页的决策及原因，让异常页进入复核队列。处理上传的 PDF 时还要限制页数、解压后资源和处理时长，在隔离的工作进程内执行。
+
+下一节[扫描 PDF 与 Word 对照实验](./ocr)实际识别一份没有文字层的扫描附件。原始输入、识别框和失败样本都可在正文核对。
+
 ## 自己动手
 
 在 PyCharm 中运行 `rag_labs/r05_loaders.py`。给 Word 加一个“退款”段落，再放入两行表格。比较只遍历 paragraphs 和读取表格的结果。

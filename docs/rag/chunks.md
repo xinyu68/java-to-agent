@@ -42,6 +42,32 @@ import RagLab from '../.vitepress/theme/RagLab.vue'
 检查片段的原文偏移、重复比例和父文档分布。可以按区间合并相邻命中，或限制同一父文档的片段数，同时检查是否误伤必须联合阅读的条款。
 :::
 
+## 用一条反例选重叠值
+
+把「预售除外」看作一段不可拆的证据。输入共 12 个码点，必要证据区间为 `[4, 8)`。固定窗口为 6，以下代码比较三种配置。每次只改变重叠值。
+
+```python
+text = "订单到账预售除外核对日期"
+for overlap in (0, 2, 4):
+    parts = []
+    for start in range(0, len(text), 6 - overlap):
+        parts.append(text[start:start + 6])
+        if start + 6 >= len(text):
+            break
+    print(overlap, len(parts), sum(map(len, parts)),
+          any("预售除外" in part for part in parts))
+```
+
+```text
+0 2 12 False
+2 3 16 True
+4 4 24 True
+```
+
+第一组把「预售」和「除外」分开，检索只取一块时会漏掉例外。第二组从 4 开始的窗口保留了四字短句。第三组又多送 8 个字符，没有增加这道题的完整覆盖。把前缀加长一个字再试，结论可能变化。选参数时要让标注样本覆盖不同起点，而非依赖这一个恰好对齐的例子。
+
+表格则可以先把每行和表头绑定为一个结构单元，再按模型预算合并相邻行。遇到超过上限的备注，切备注并保留每段对应的行键和单位。不要去提高全库重叠，只为修复一张表。
+
 ## 自己动手
 
 在 PyCharm 中运行 `rag_labs/r07_chunks.py`。用输入 ABCDEFGHIJ 测试三组重叠 0、2、5。比较片段数量和总字符数。

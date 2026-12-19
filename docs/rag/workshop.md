@@ -32,7 +32,7 @@ Bob 资料不足。
 ## 在网页里亲手做一遍
 
 1. 停止占用 8000 端口的旧示例，右键 `main_rag.py` 选择 Run。浏览器打开[本机接口文档](http://127.0.0.1:8000/docs)，在 Authorize 中填 `demo-a`。
-2. 用 `POST /documents` 提交下面第一段 JSON，记下返回的编号。也可以在 `POST /documents/upload` 上传 UTF-8 的 TXT 或 Markdown 文件。PDF 与 Word 在第 5 章单独解析，本入口只处理纯文本。
+2. 用 `POST /documents` 提交下面第一段 JSON，记下返回的编号。也可以在 `POST /documents/upload` 上传 UTF-8 的 TXT 或 Markdown 文件。PDF 与 Word 在[文件解析](./loaders)中单独处理，本入口只处理纯文本。
 3. 展开 `POST /documents/{doc_id}/index`，输入实际编号。请求体填 `{}`，默认当天生效。返回 count 表示切块数，vector 表示是否保存了向量。用 `GET /documents/{doc_id}/chunks` 看原文和起始位置。
 4. 用下方第二段 JSON 调用 `POST /search/{mode}`，在枚举中选 keyword。再调用 `POST /rag/ask` 和 `POST /rag/stream`。普通回答返回 mode、answer 和 sources，SSE 先发来源，再发文字和完成事件。
 5. 用 demo-b 切换身份。同样提问应看不到 Alice 的片段，直接请求她的编号应返回 404。切回 Alice，删除刚才创建的文档，再查一次验证索引已清理。
@@ -60,6 +60,29 @@ Bob 资料不足。
 | 结果里有文字，用户仍然没有得到答案 | extract 只展示候选。判断证据是否充分仍是独立步骤 |
 
 `POST /evaluation/run` 只对固定教学资料算 BM25。要看完整的四路实测，请运行 `run_retrieval.py`。要验证 PostgreSQL 执行计划，另跑 `verify_pg.py`。主服务使用 SQLite 保存原文和片段，以 NumPy 比较向量。这样学生能在无数据库服务的环境中做第一轮练习。
+
+## 把一条规则验收到删除为止
+
+以“海盐券的退款周期？”为例，标准材料只有一条“退款周期：6天”。把成功、越权、删除放在同一次临时服务里重放。下面的 `build` 来自 `rag.service`，`TestClient` 来自 `fastapi.testclient`，`tmp_path` 是 pytest 为本用例创建的独立目录。
+
+<<< @/../examples/tests/test_rag_eval.py#service [tests/test_rag_eval.py]
+
+在 PyCharm 打开 `tests/test_rag_eval.py`，点击 `test_service_trace` 左侧的运行图标。整个过程在测试进程内执行，不需要启动本机端口。
+
+| 观察点 | 预期 | 出错先查哪里 |
+|---|---|---|
+| 刚上传，还没建索引 | 空来源 | 是否误用了上一次的缓存 |
+| 建索引后 Alice 查询 | 来源是本次文档的起点，原文包含 6 天 | 查看分块、日期、来源键 |
+| 改成 Bob 的凭据 | 空来源 | 身份过滤是否在排序前执行 |
+| 删除后重新搜索 | 空列表 | 事务、片段删除、检索副本刷新 |
+
+服务返回 `文档号@偏移`，评测集使用 `P03-b`。要把百题直接送进数据库服务，需要先记录每次入库产生的映射和观察日。把错误的编号空间混在一起，召回可能变成零。服务还要返回实际传入生成器的上下文，才能区分检索漏掉与拼接时截断。
+
+## 从接口回归扩展到效果回归
+
+[百题评测](./dataset)用工程根目录的 `try_rag_eval.py`，无需启动 HTTP 服务。它复用实际 BM25 排序，基于合成数据按字段抽取，按[统一口径](./metrics)分开评价检索、证据、答值和拒答。若要替换检索器，参考 [LangChain 的接口约定](./langchain)。需要独立校核时，再选择 [Ragas 的 ID 指标](./ragas)。
+
+建议把 `test_service_trace` 与百题评测各跑一遍。前者能拦截“删除后仍可搜索”，后者能定位“退款资格被错当成退款时效”。两者通过都不足以证明真实大模型能在生产环境正确回应。上线前保留脱敏人工标注题，特别检查两份有效规则互相冲突、资料刚撤回与用户中途切换账号的情形。
 
 ## 可选的真实生成与引用校验
 

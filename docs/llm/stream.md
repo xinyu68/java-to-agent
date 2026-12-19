@@ -51,6 +51,24 @@ async with stream:
 文本可能本来就重复，不应按内容去重。优先检查响应标识、事件序号、输出项和内容索引。对协议不提供稳定编号的情况，不能承诺无缝续传。
 :::
 
+## 终止条件要绑定具体输出
+
+看一段缩短的事件轨迹。第一行是消息中的文字，第二行只结束这段文字，第三行才宣告整个响应状态。
+
+```text [同一 response 的三个事件]
+output_text.delta  output_index=0 content_index=0  "支持分"
+output_text.done   output_index=0 content_index=0  "支持分"
+response.incomplete  reason=max_output_tokens
+```
+
+界面可以暂显“支持分”，最后必须标为未完成。第二行带完整片段，若当作增量再追加，界面会重复。流中若有多项输出，至少按响应 ID、输出项和内容索引分开缓冲。工具参数增量进入对应调用的缓冲区，结束并完成参数校验之前不执行。
+
+在 `qa/answer.py` 中找到 `response.completed` 分支。本例只允许单一文本答案，逐段拼接后与最终 `output_text` 对照，差异会触发失败。若打算支持交错到达的多项输出，先按原始索引重建，再对照最终对象。
+
+::: details 故障演练 · 模拟流只发一段然后正常关闭 TCP
+运行 `tests/test_qa.py` 的 test_partial_is_not_success，选 eof。预期流式结果中有 chunk 和 failed，缺少 done，普通接口返回 502。网络读完只能证明没有更多字节可读。
+:::
+
 ## 自己动手
 
 在 PyCharm 中运行 `labs/l14_stream.py`。给 prefix 后面加一个 text_done，内容是已经拼好的“接口支持”。让它再跟一个 completed。试试把 text_done 也当增量会怎样。

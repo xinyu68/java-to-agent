@@ -40,6 +40,31 @@ Java 的 Bean Validation 可以约束 DTO，但“这条引用来自当前用户
 举一个能通过类型校验的伪造原句。说明检查发生在得到本次授权文档之后，记录文档版本和证据位置，再区分引用存在与结论受支持这两项指标。
 :::
 
+## 给一个结构合法的错误写测试
+
+`found=true` 配 `quote=null` 通过了各字段的类型检查。把跨字段约束放进模型，把“是否属于本次可见文档”留在拿得到可信原文的服务层。两层失败分别写测试，避免捕获所有异常后统统提示“模型拒答”。
+
+```python [可独立运行]
+from pydantic import BaseModel, ConfigDict, model_validator
+
+class Finding(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
+    found: bool
+    quote: str | None
+
+    @model_validator(mode="after")
+    def check_pair(self):
+        if self.quote == "" or self.found != (self.quote is not None):
+            raise ValueError("引用和命中标记不一致")
+        return self
+
+item = Finding.model_validate({"found": True, "quote": "支持分页。"})
+source = "旧版支持分页。新版不支持分页。"
+print(item.quote in source)
+```
+
+输出 True。这里出现了更隐蔽的问题，“不支持分页。”也包含同一子串。若问题指定新版，先定位有效版本，再要求引用覆盖完整句子并核对否定词。把输入改成只含新版，观察子串检查仍然通过。`model_validator` 的 Python 代码不会自动变成远端 Schema 里的跨字段约束。
+
 ## 自己动手
 
 在 PyCharm 中运行 `labs/l10_validation.py`。加入“未找到却带引文”和“命中但全是空白”两个输入，再加一个合法的未命中。

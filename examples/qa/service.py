@@ -75,13 +75,16 @@ def build(database=None, factory=offline_client, timeout=15, *, model=None):
     @router.post("/ask")
     async def ask(q: Question, request: Request, user: User):
         parts = []
-        async for kind, data in events(q, request, user):
-            if kind == "failed":
-                raise HTTPException(data["code"], "未取得完整回答")
-            if kind == "chunk":
-                parts.append(data["text"])
-            else:
-                return {"answer": "".join(parts), "mock": offline, **data}
+        # 收到 done 后会提前返回，必须在本任务中关闭外层生成器并归还许可。
+        async with aclosing(events(q, request, user)) as source:
+            async for kind, data in source:
+                if kind == "failed":
+                    raise HTTPException(data["code"], "未取得完整回答")
+                if kind == "chunk":
+                    parts.append(data["text"])
+                elif kind == "done":
+                    return {"answer": "".join(parts), "mock": offline, **data}
+        raise HTTPException(502, "未取得完整回答")
 
     @router.post("/ask/stream", response_class=EventSourceResponse)
     async def stream(q: Question, request: Request, user: User):

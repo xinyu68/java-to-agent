@@ -44,6 +44,22 @@ Java 中可以把输出类型映射为多个 DTO，按类型字段分派。若�
 本地 request_id 串起一次用户提问，模型响应 ID 区分两轮生成，call_id 关联某个工具请求与其结果。一个用户请求可以对应多个模型响应。
 :::
 
+## 同一条业务结果，三个协议怎样关联
+
+假设上游让你读取 7 号文档。下面仅展示回填的关键字段，实际调用还要带前一轮的原始输出。把关联字段视作数据库外键，按协议逐项核对。
+
+| 协议 | 从哪取编号 | 如何把正文交回去 |
+|---|---|---|
+| Responses | `function_call.call_id` | `function_call_output.call_id` 和字符串 `output` |
+| Chat Completions | `message.tool_calls[i].id` | `role=tool` 消息的 `tool_call_id` 和 `content` |
+| Anthropic Messages | `tool_use.id` | 下一条用户消息中的 `tool_result.tool_use_id` |
+
+例如 Responses 的调用同时有 `id=fc_9` 和 `call_id=call_7`，后续使用 `call_7`。只保存一段最终文本会丢失这个关系。保留原生项目以便构建下一轮，业务层再读取统一结果。
+
+::: details 自测 · 兼容接口接受 HTTP 请求，能宣布迁移成功吗？
+还要对比主动调用、主动拒绝、只回文本、用量缺失和中途断流。先记录原生终止状态和项目类型，再看业务层是否走到了同一分支。[三协议实验](./adapters)给出可重复的回包。只改地址无法验证这些行为。
+:::
+
 ## 自己动手
 
 在 PyCharm 中运行 `labs/l06_protocol.py`。构造一个只有拒答项目的消息，再让它和工具请求同时出现。本例按什么顺序处理？

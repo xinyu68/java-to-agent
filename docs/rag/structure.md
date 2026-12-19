@@ -39,6 +39,29 @@
 子段召回和父段展开都检查身份。不同权限范围的条目不合并成一个父块。授权变动时同步清理已展开的缓存。
 :::
 
+## 为父段展开补一道授权检查
+
+想象同一小节有四条子记录，用户从第一条命中。系统给这四条都分配了 `handbook/section1` 作为局部编号。
+
+| 子块 | 租户 | 角色 | 正文 |
+|---|---|---|---|
+| a | shop | reader | 普通订单 |
+| b | shop | reader | 预售除外 |
+| c | other | reader | 其他组织 |
+| d | shop | admin | 内部备注 |
+
+直接用 `parent = 'handbook/section1'` 查全部记录，会把 c、d 一起拼进去。下面的 `snapshot` 是一份已发布的单库单文档快照，`key` 是命中子块的唯一标识。`roles` 来自服务端当前授权，`at` 是带时区的业务时间。
+
+<<< @/../examples/page_lab/snapshot.py#scope [page_lab/snapshot.py]
+
+假设四条都处于有效期。对 shop 的 reader 传入 a 得到「普通订单」「预售除外」。直接传入 c 得到空列表，撤销 reader 后再传入 a 也为空。这里保留了入库顺序，并保守地只扩展到与命中项角色相同的片段。
+
+数据库版本应将文档 ID、版本和段落序号纳入父段键，结果按原文位置排序。预先合并的父段若已混入受限段落，查询时再做一遍子块过滤也无法从拼接正文里剔除它。需要回到允许访问的子块重新拼装。
+
+::: details 在 PyCharm 做一次反向验证
+在 `tests/test_page_lab.py` 运行 `test_expansion_applies_current_grants_and_business_time`。临时去掉 `r.tenant == tenant`，观察哪两个断言会受影响，再恢复过滤。第一条会多出「其他组织」，最后一条跨租户直接查 c 也会命中。
+:::
+
 ## 自己动手
 
 在 PyCharm 中运行 `rag_labs/r08_structure.py`。再加一个同名标题，观察旧内容。把键改成递增段落号，将标题单独保存。

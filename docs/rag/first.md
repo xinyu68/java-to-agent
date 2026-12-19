@@ -35,6 +35,41 @@
 使用固定问句和固定候选调用生成函数，再用故意缺少条款的候选检查是否凭空作答。最后保留一次完整链路测试，避免局部正确、拼装错误。
 :::
 
+## 把三个「没有答案」分开
+
+先让编号匹配更准确。直接写 `"R04" in question` 会把 R040 当成 R04。中文问句里编号常常紧贴汉字，普通正则的 `\b` 也可能不符合业务边界。假设编号只能是大写 R 加两位 ASCII 数字，并禁止与英文字母、数字或下划线连写。
+
+<<< @/../examples/page_lab/snapshot.py#codes [page_lab/snapshot.py]
+
+先 `import re`。左右两个括号只检查相邻字符，不把它们包含在结果中。`codes("看R04和R02，另有 R040 XR04")` 得到包含 R04、R02 的集合。原程序的 `search` 可以使用 `v.split()[0] in codes(question)`，实际循环前把集合算一次。
+
+接下来故意让检索超时，用下面的小程序观察控制流。这里只展示分类，服务端还要定义返回码和对外文案。
+
+```python
+def diagnose(retrieve, generate):
+    try:
+        hits = retrieve()
+    except TimeoutError:
+        return "检索超时"
+    if not hits:
+        return "没有可用证据"
+    try:
+        return generate(hits)
+    except TimeoutError:
+        return "生成超时"
+
+
+def timeout(*args):
+    raise TimeoutError
+
+
+print(diagnose(timeout, timeout))
+print(diagnose(lambda: [], timeout))
+print(diagnose(lambda: ["A4"], timeout))
+```
+
+输出依次是「检索超时」「没有可用证据」「生成超时」。第二次即使生成器必然抛错，仍走不到它。生产里由适配器把库特有的超时映射到统一异常，保留原始异常链。正常空结果可以提示补充资料，服务故障应单独记入可用性指标。不要在对外响应里透露被别人的权限过滤掉的文档名。
+
 ## 自己动手
 
 在 PyCharm 中运行 `rag_labs/r04_first.py`。给 R04 增加“退款”和“退的钱”两个别名，再试“退的钱什么时候回来？”和“不想退款怎么取消？”。

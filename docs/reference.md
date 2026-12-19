@@ -122,6 +122,22 @@ outline: [2, 2]
 
 ## 大模型问答与工具调用 {#llm}
 
+### 第四篇的运行入口
+
+按章内文件名在 PyCharm 右键运行。旧的 `labs/lXX_*.py` 保留原名，数字不一定等于新章号。下表基础路径都不需要密钥。
+
+| 想验证什么 | 运行文件 | 先看哪一个结果 |
+|---|---|---|
+| [请求协议差异](./llm/adapters) | `try_providers.py` | 三种协议如何处理工具、拒答、缺失用量和中断 |
+| [图像字段](./llm/vision) | `try_vision.py` | 票号前导零、金额不符进入复核 |
+| [温度](./llm/parameters)、[并行回填](./llm/loop)、[费用](./llm/metrics) | `try_llm_limits.py` | 先完成的读取不会改变关联编号 |
+| [问答回放](./llm/workshop) | `try_qa_providers.py` | 同一批合成数据，Alice 可读，Bob 不可见 |
+| [完整服务](./llm/workshop) | `verify_llm.py` 或 `main_llm.py` | 前者用临时库，后者复用第三篇文档柜 |
+
+只有在对应脚本的运行配置中显式设置真实调用开关，才会发送合成材料并可能产生费用。`try_providers.py` 用 `TUTORIAL_PROVIDER` 指定 responses、chat 或 anthropic。`try_vision.py` 用 `TUTORIAL_VISION=1`。原有 `try_model.py` 使用独立的 `TUTORIAL_LIVE=1`。模型和密钥按章节在本机配置。退出实验时移除开关，不要在整个项目共享配置。
+
+### 从问答症状反查
+
 | 遇到的现象 | 优先检查 |
 |---|---|
 | 没有模型账号，想在 PyCharm 跟着做 | 运行 `labs/l05_first.py` 或 `verify_llm.py`，默认不联网。[首次调用](./llm/first) |
@@ -135,6 +151,21 @@ outline: [2, 2]
 | 在 /docs 找不到问答接口 | 停止旧入口，改用 `main_llm.py`。仅使用合成材料。[综合实战](./llm/workshop) |
 
 ## 第五篇 RAG 实验环境与复现 {#rag}
+
+### 第五篇的补充实验
+
+| 问题 | PyCharm 入口 | 运行条件 |
+|---|---|---|
+| [扫描页与表格](./rag/ocr) | `try_ocr.py` | 默认回放实测识别框，独立安装 `page_lab/requirements.txt` 后可启用 `LAB_OCR=live` |
+| [图文检索](./rag/multimodal) | `try_multimodal.py` | 基础依赖，数字图形与文字分路排名 |
+| [版本与撤权](./rag/access) | `try_index_revision.py` | 基础依赖，批量对齐、命中后复查 |
+| [关键词与重排](./rag/hybrid) | `try_hybrid.py` | 基础依赖，改变候选窗口 |
+| [多轮证据](./rag/context) | `try_evidence.py` | 基础依赖，复现冲突、部分回答和权限变更 |
+| [100 题回归](./rag/ragas) | `try_rag_eval.py` | 基础依赖先跑。选修用独立环境装 Ragas 0.4.4 并设置 `RAGAS_IDS=1` |
+| [同题对比三路检索](./rag/pgvector) | `verify_rag_eval_pg.py` | 按下方路径 3、4 准备本地模型与数据库，查看输出的报告目录 |
+| [Milvus Lite](./rag/milvus) | `try_milvus.py` | 另建虚拟环境，安装 `milvus_lab/requirements.txt`，无需常驻服务 |
+
+只读正文可以看每一步的输入、结果与反例。电脑练习时保留 `rag_labs` 中已有文件名，按网页里的名称查找。可选依赖分别安装，不要覆盖正在使用的基础环境。
 
 ### 先选一条运行路径
 

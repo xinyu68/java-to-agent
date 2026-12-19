@@ -50,6 +50,31 @@ def extract(client, model, body):
 给已保存的结果关联 Schema 版本，按旧模型读入再显式转换。新字段允许未知时记录为空，无法确定的事实不应靠默认值补齐。保留旧样本做回归。
 :::
 
+## 三条返回路径必须分开建模
+
+Java 里的 `Optional<String>` 只能表达有值或无值。若一个接口把下面三种响应全转成 `quote = null`，调用方无法决定应该提示用户、重试，还是展示缺乏依据。
+
+| 原生响应 | 应用判断 | 后续处理 |
+|---|---|---|
+| 已完成，模型给出 `found=false, quote=null` | 业务无证据 | 显示“资料没有说明” |
+| 消息里有 `refusal` 内容块 | 模型拒答 | 不解析为业务对象，按产品规则提示 |
+| `status=incomplete`，原因是输出预算不足 | 结果不完整 | 不拼接 JSON，检查上限和输入规模 |
+
+在 Responses 原始 JSON 中先检查状态，再遍历消息内容。下面的函数只判断能否进入结构解析。SDK 对象改用属性读取，最终结果仍须做类型和语义校验。
+
+```python
+def classify(reply):
+    if reply.get("status") != "completed":
+        return "unfinished"
+    parts = [part for item in reply.get("output", []) if item["type"] == "message"
+             for part in item.get("content", [])]
+    if any(p["type"] == "refusal" for p in parts):
+        return "refused"
+    return "parse" if any(p["type"] == "output_text" for p in parts) else "no_text"
+```
+
+**兼容性练习。** 把一个选填字段改成必填但可为 null，打印两版 `model_json_schema()` 中的 required 数组。严格模式要求对象明确关闭额外字段，嵌套对象也要检查。供应商可能只支持 JSON Schema 子集。用一个最小请求单独验证功能，遇到不支持的约束，保留应用侧校验并显式记录差异。
+
 ## 自己动手
 
 在 PyCharm 中运行 `labs/l09_schema.py`。增加 `source_id: int | None`，依次输入缺字段、字符串编号和整数编号。

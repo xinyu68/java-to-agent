@@ -37,6 +37,40 @@ e10086 → A6
 
 这里没有假设你的 ES 装了中文插件。分词规则不同，实验结果也会不同。改变索引时使用的切词方式后，已有文档的旧词项不会凭空变成新形式。
 
+## 用户粘贴了全角编号，谁负责把它还原
+
+现在输入 `Ｒ０２－ｖ１`。上面的正则只接收 ASCII 字母、数字和连字符以及指定范围的汉字，全角输入会得到空列表。若业务确认全角、半角与大小写等价，可以专门为编号增加一个查找键，保留原始值用于展示。下面从 `unicodedata` 导入 `normalize`，从 `rag.core` 导入与本章同样规则的 `terms`。
+
+<<< @/../examples/try_hybrid.py#code [try_hybrid.py]
+
+在 PyCharm 运行 `try_hybrid.py`，第一行是 `规范化 r02-v1`。NFKC 会折叠兼容字符，先约定哪些形式允许等价，再让入库和查询共用这一步。`R02/v1` 会拆成两段，本例拒绝查找，避免把未知格式默默放宽成只搜前缀。直接用用户整句“帮我查 R02-v1”也会失败，调用方应先提取编号。若编号区分大小写，保留原值走精确查询，切勿直接照搬小写规则。
+
+## ES 怎样分开查编号与正文
+
+假设已有独立实验索引。`owner` 和规范化后的 `code_key` 映射为 `keyword`，`body` 映射为 `text`。问题是“R02-v1 的预售例外是什么”。先拿可信身份和编号限制范围，再让正文匹配“预售例外”。下面给出可在对应实验索引提交的 `_search` 请求体。本章只实测了本地 Python 路径，未运行 ES 集群。
+
+```json [限制候选范围，再对正文打分]
+{
+  "query": {
+    "bool": {
+      "filter": [
+        {"term": {"owner": "alice"}},
+        {"term": {"code_key": "r02-v1"}}
+      ],
+      "must": [
+        {"match": {"body": {"query": "预售例外", "operator": "and"}}}
+      ]
+    }
+  }
+}
+```
+
+`filter` 中的两个条件都要满足，但不贡献正文相关性分。`term` 要求与已索引词项精确匹配。`match` 会分析查询文本，`and` 要求分析出的词都能匹配。假如正文只写“预售商品不适用”，而“例外”只出现于标题，正文这条限制很可能排掉正确片段。先用 `_analyze` 查看实际词项，再决定要不要把标题也纳入检索。不能为了找回片段移除权限条件。
+
+::: details 自测 · 连续汉字切成双字词，能否推断 Elasticsearch 与教学代码完全等价？
+不能。先比较分词器的边界，再看大小写、单字、标点和 CJK 双字过滤器是否同时输出单字。为 `R02-v1`、`Ｒ０２－ｖ１`、`查询` 和 `查` 各留一份词项快照，升级后逐条比较。可查阅 [CJK 双字过滤器](https://www.elastic.co/docs/reference/text-analysis/analysis-cjk-bigram-tokenfilter)、[term 查询](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-term-query)和[布尔查询](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query)。
+:::
+
 ::: details 自测 · 为什么不要使用会把订单编号转成整数的分析流程？
 前导零和连接符可能属于编号语义。把不同编号规范化为同一值，会造成误命中。准确编号最好单独存储。
 :::

@@ -102,6 +102,58 @@ Alice 创建《接口规范》，正文只有一行“接口查询支持分页�
 Java 端从可信身份上下文重新鉴权，约定查不到、无权限、超时的错误语义。Python 端传递请求编号和剩余时限，限制重试次数。用同一组测试验证切换前后可见范围和故障处理一致。
 :::
 
+## 复现一次提前返回引起的资源延迟释放
+
+`events` 在持有超时上下文和信号量时逐段产出数据。最后一次 `yield "done"` 仍处在受保护的代码块里。普通 HTTP 路由一拿到 done 就返回，异步循环不会主动再拉取下一项。若依靠垃圾回收，关闭动作可能落到另一个任务，调用方已经无法确定许可证何时归还。
+
+```python [qa/service.py · /ask 核心消费逻辑]
+from contextlib import aclosing
+
+async def collect(source):
+    parts = []
+    async with aclosing(source) as events:
+        async for kind, data in events:
+            if kind == "chunk":
+                parts.append(data["text"])
+            elif kind == "done":
+                return "".join(parts)
+            elif kind == "failed":
+                raise RuntimeError(data["code"])
+    raise RuntimeError("缺少完成事件")
+```
+
+上面省略了 HTTP 映射。配套工程在路由中包住外层生成器，`events` 又包住 `answer`，最后由上游流的上下文管理器关闭连接。任一层提前返回都应找到对应的退出路径。若上游只给出部分文字，普通接口返回 502，流式接口不能宣告完成。
+
+| PyCharm 里右键运行的测试 | 观察点 |
+|---|---|
+| `test_return_releases_slot_in_request_task` | 并发限额改为 1。读取和 finally 在同一任务运行，返回后仍能再获取许可 |
+| `test_missing_done_fails_closed` | 只产出一段文字，返回 502 且归还许可 |
+| `test_partial_is_not_success` | 在更靠近网络的位置中断，检查流式失败与普通接口错误 |
+
+第一个用例在修复前复现过执行任务不一致。即使某次观察到信号量已经可用，仍应比较起始和结束的任务身份，避免测试因为后台清理碰巧及时而通过。可对照 [Python 3.12 的 aclosing](https://docs.python.org/3.12/library/contextlib.html#contextlib.aclosing)。
+
+**换供应商时的分界。** [多模型实验](./adapters)演示协议和消息归一化。这个 HTTP 服务仍使用 Responses 的完整两轮工具流程。要替换整个服务，还得逐端实现工具回填、流式终态、用量与清理，再重跑这里的权限和中断用例。
+
+## 让三个适配器回答同一道文档题
+
+在 PyCharm 运行 `try_qa_providers.py`。它是可单独运行的两轮协议回放，固定走内存 HTTP。Alice 能读文档 7，Bob 只能读 8。双方都问“查文档 7，原样引用是否支持分页的句子”。先猜哪一步分叉，再展开实现。
+
+<<< @/../examples/try_qa_providers.py#qa [try_qa_providers.py · 身份来自调用方]
+
+```text [三种协议的本地回放]
+responses 接口查询支持分页。 不可见
+chat 接口查询支持分页。 不可见
+anthropic 接口查询支持分页。 不可见
+```
+
+::: details 对照实现 · 三种协议分别把调用编号放在哪
+<<< @/../examples/try_qa_providers.py#next [try_qa_providers.py · 第二次请求]
+
+Responses 继承原来的输出项。Chat 按函数调用编号接一条 tool 消息。Messages 在下一条用户消息里提交 tool_result。这里只保留合成题中用到的字段。上线前还要适配各协议对推理内容、签名、工具声明和消息顺序的约束。
+:::
+
+运行 `tests/test_qa_providers.py`。每种协议中，Bob 只触发一次出站请求，Alice 有两次，只有她的第二次请求含正文。如果模型第二轮继续要求读工具，实验会终止，避免再次查库。这个实验只验证协议转换和授权顺序，未评价真实模型。
+
 ## 自己动手
 
 在 PyCharm 中运行 `verify_llm.py`。不要先看答案。在临时库中再创建一篇“导出规范”，正文为“导出格式为 CSV。”。改写离线替身，增加导出格式问题的支持。要求旧分页题继续通过，Bob 仍不能读取，且没有规则时仍返回资料不足。
