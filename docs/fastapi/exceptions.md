@@ -35,6 +35,22 @@
 不能。脚本会收到 `MissingDocument(8)`，可以选择跳过该文件或记录失败。只有经过应用的异常处理器，异常才被转换成 HTTP 响应。
 :::
 
+## 统一错误体，还要保留 HTTP 语义
+
+在 PyCharm 运行 `web/f01_pipeline.py`，用 `bad` 和 `8` 分别触发两条失败路径。异常处理器注册在整个应用上，领域异常不需要导入 HTTP 库。请求标识由中间件生成，成功和失败都能用响应头查找本次请求。
+
+<<< @/../examples/web/f01_pipeline.py#errors [web/f01_pipeline.py]
+
+```json
+{"code":"INVALID_INPUT","fields":[{"loc":["path","key"],"type":"int_parsing"}],"id":"示例请求号"}
+```
+
+`8` 的状态是 404，`code` 变成 `DOC_MISSING`，`fields` 是空列表。测试核对 `id` 与 `X-Request-ID` 一致。这里选取 `loc` 和 `type`，避免把输入中的隐私内容或完整请求体复制到异常响应。公开接口如需长期兼容，还应为常见校验错误建立自己的稳定错误码并同步在 `responses` 中声明模型。
+
+::: details 为什么 POST 到同一地址的 405 仍是默认格式？
+注册的两个处理器只接管两类异常。若统一框架生成的 404、405 和业务抛出的 HTTP 错误，注册 `starlette.exceptions.HTTPException` 的处理器，保留原状态及 `exc.headers`，特别是 `Allow` 和 `WWW-Authenticate`。意外异常单独记录脱敏堆栈，对外给通用 500 和追踪编号。别把响应模型校验失败包装成要求客户端修改参数的 422。流已经开始发送时也不能再把状态改成 500。
+:::
+
 ## 自己动手
 
 在 PyCharm 调试 `f07_exceptions.py`，在 `find` 和 `missing` 各打一个断点，给客户端追加一次 `/documents/oops` 请求。记录三次请求分别会停在哪些地方。

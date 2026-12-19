@@ -34,6 +34,32 @@
 会返回 200，响应为 `{"query":"a","limit":10}`。输入两端的空格被清理，`limit` 有默认值。若改为显式提交 `"limit": null`，严格整数字段就会拒绝它。
 :::
 
+## 嵌套校验失败时，精确定位到第几个标签
+
+在 `web/f04_contract.py` 中，`Search.where` 必填。里面的 `Filter.tags` 可以省略，`default_factory=list` 给每次构建生成新列表。约束写在列表元素上才会逐个检查。
+
+```python
+class Filter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tags: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+```
+
+试着请求 `?limit=0`，同时发送以下对象。先猜出两处错误再看第二行输出。
+
+```json
+{"query":"接口","where":{"tags":["后端",""]}}
+```
+
+```text
+[['body', 'where', 'tags', 1], ['query', 'limit']]
+```
+
+测试提取每个错误的 `loc` 后排序，避免依赖错误报告顺序。数组从零开始计数，1 指向空字符串。只把 `limit` 调大仍会返回 422。两个模型分别禁止额外字段，内层拼成 `tag` 时也能发现，外层配置不会自动传给独立定义的子模型。
+
+::: details 把 tags 改成空数组或只含一个空格，能通过吗？
+这两个输入都能通过当前类型检查。列表长度和元素长度是两层约束。若要求至少一个非空白标签，从 pydantic 导入 `StringConstraints`，定义 `Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]`，再用 `tags: list[Tag] = Field(min_length=1)`，去掉默认值使其必填。分别测试缺字段、空数组、空格和正常值。
+:::
+
 ## 自己动手
 
 运行 `f05_constraints.py`，把错误分支的 `detail[0]` 改成遍历全部 `detail`。一起传空白关键词和字符串形式的 `limit`，检查能否定位两个问题。

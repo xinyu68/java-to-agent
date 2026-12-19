@@ -38,6 +38,63 @@ guide.md 接口规范 25
 
 解析层指出“首行需要一级标题”，批处理层才知道是哪个文件。由批处理层把文件名和异常关联起来，未来用 HTTP 上传同一段文本时，接口层就可以选择合适的响应码。把 `print` 写进解析器会让测试和服务都被迫接受相同的输出形式。
 
+## 从平铺脚本到 src 布局
+
+当前示例把 `e01_layout.py` 与 `importer/` 放在同一层。直接运行文件时，入口所在目录参与模块查找。后续如果多个应用都要安装并使用这套业务能力，可以改成如下独立包。这里展示迁移目标，不需要移动配套工程。
+
+```text [一个准备发布的导入库]
+pyproject.toml
+src/
+  importer/
+    __init__.py
+    parser.py
+    service.py
+    adapters.py
+tests/
+  test_parser.py
+```
+
+| 文件 | 对应的职责 | 允许依赖谁 |
+|---|---|---|
+| `parser.py` | 从 Markdown 提取标题 | 字符串规则 |
+| `service.py` | 定义读取契约，组织解析和统计 | 解析器、读取契约 |
+| `adapters.py` | 从磁盘、对象存储等来源读取 | 对应的 I/O 库 |
+| 应用入口 | 从配置选择实现并处理错误 | 服务和具体适配器 |
+
+`src` 是源码目录，导入路径仍从 `importer` 开始。打包工具需要知道包放在 `src` 下面，开发时通常把项目以可编辑方式安装到选定环境，交付前再测试安装后的包。仅在 IDE 中标记源码根目录，可能让本机跳转和运行都正常，却没有检查发布物中是否真的包含这个包。
+
+## 用一个小接口倒过来控制依赖
+
+假设新需求是“既统计文件，也统计 HTTP 上传后已经解码的一段文本”。可以给 `summarize` 传一个实现了 `read() -> str` 的对象。它无需关心输入来自哪里。
+
+<<< @/../examples/engineering/e01a_boundary.py [engineering/e01a_boundary.py]
+
+```text
+('规范', 2)
+('规范', 2)
+```
+
+`Protocol` 让类型检查器按对象的能力判断兼容性。和 Java 的显式接口实现相比，`LocalDocument` 无需写出继承关系，标准库的 `StringIO` 也可以直接传入。它不会在运行时替你验证返回值。这里的两个实现都返回已经解码的文字。若把 `StringIO` 换成 `BytesIO`，解析器会收到字节，错误边界就被推迟到了字符串操作处。
+
+::: details PyCharm 小练习 · 不建文件能不能模拟一次读取失败？
+在 `e01a_boundary.py` 末尾追加下面的类和调用，右键 Run。
+
+```python
+class Unavailable:
+    def read(self) -> str:
+        raise TimeoutError("读取超时")
+
+try:
+    summarize(Unavailable())
+except TimeoutError:
+    print("保留失败原因")
+```
+
+应输出“保留失败原因”。在 `parse` 的第一行打断点，这次失败不会进入解析器。若只需要处理一段现成文本，直接调用 `parse` 即可。出现多个可互换来源时，再引入读取接口。
+:::
+
+延伸阅读 · [Python 打包指南的 src 布局对照](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/)
+
 ::: details 自测 · 只传入 "# 标题" 会抛异常吗？
 不会。找不到换行时，`partition` 返回原字符串和两个空串。标题合法，返回 `("标题", "")`。若产品要求正文非空，应给解析器补一条明确的规则。
 :::

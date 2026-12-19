@@ -41,6 +41,27 @@
 不用。标签只影响接口文档的归类。要改路径，应找 `include_router`、`APIRouter` 和装饰器上的三段路径。
 :::
 
+## 把一次检索拆成可独立验证的职责
+
+打开 `web/f04_contract.py`。本实验把各层放在同一个文件，先练习改变一项规则时该碰哪些函数。
+
+<<< @/../examples/web/f04_contract.py#core [web/f04_contract.py]
+
+- 路由负责从路径、请求头和 JSON 取得参数，把 `Search` 这个输入 DTO 交给业务。实验中的 `X-Reader` 只模拟身份。
+- `load(owner, library)` 充当小型仓储，先限定读者和库。实际 SQL 也应带这两个条件。`Note` 是内部对象，存放业务需要的完整信息。
+- `select_notes` 负责标题命中且标签全部满足的规则。路由负责切出指定数量，并通过输出 DTO `View` 对外隐藏批注。
+
+::: details 不启动 Web 服务，怎样验证“所有标签”被误改成了“任一标签”？
+在文件里临时加入下面的断言。`前端` 不存在，即使 `后端` 命中也不能返回记录。
+
+```python
+criteria = Search(query="接口", where={"tags": ["后端", "前端"]})
+assert select_notes(load("alice", 3), criteria) == []
+```
+
+这是针对业务规则的用例。路由前缀是否正确仍要发 HTTP 请求检查。数据量变大时将过滤和分页下推到仓储的 SQL 中，保留同一组输入输出用例，避免先取一页再过滤导致页面不满。
+:::
+
 ## 自己动手
 
 在 PyCharm 运行 `f09_routers.py`，用三个 URL 各发一次请求，先打印状态码和响应，再决定哪些情况应该在 `filter_titles` 处停下。

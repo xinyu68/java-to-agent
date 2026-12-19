@@ -48,6 +48,31 @@ X-Reader: alice
 两个。每次 HTTP 请求有自己的依赖缓存。第二次请求仍会执行一次 `reader`，全局实验列表最终是 `["guest", "alice", "alice"]`。生产服务不要用这个列表存放身份。
 :::
 
+## 同一条 SSE，连接为什么晚还了十分钟
+
+假设查询只用 10 毫秒，之后客户端慢慢读十分钟。想知道数据库连接何时归还，可以在每一步记录真实连接池的 `checkedout()`。PyCharm 右键运行 `web/f08_scope.py`，每轮只给池子一条连接。脚本让两段数据立即发完，观察顺序就够了。
+
+```text
+function open:1 copy:1 route:1 close:0 first:0 last:0 return:0
+request  open:1 copy:1 route:1 first:1 last:1 close:0 return:0
+```
+
+先沿依赖图走。`stream` 需要 `copy_value` 和 `borrow`，而 `copy_value` 也需要 `borrow`。两条路径的依赖和作用域相同，所以只借一次连接。`copy_value` 把查询结果复制成普通整数，`stream` 返回一个稍后才迭代的响应对象。
+
+<<< @/../examples/web/f08_scope.py#scopes [web/f08_scope.py]
+
+- `yield db` 前是进入资源上下文，暂停时把连接交给依赖方。退出时由 `with` 归还连接，遇到异常也会退栈。`close` 是正常退出后加的观测点。
+- `scope="function"` 在业务函数返回后、发送响应前退出，第一段开始时已经没有占用。
+- `scope="request"` 是这个版本中 `yield` 依赖的默认选择，响应发送完成后再退出。若客户端读取慢，连接可能长期无法归还。
+
+::: details 让生成器继续用 db 查询，能保持 function 作用域吗？
+此时连接已经关闭。优先在路由内把必要字段查完，或让生成器在每次分页时独立短借、读完即还。确实依赖一个长游标时要控制并发、超时和取消清理，并给其他请求预留连接。
+
+嵌套的 `yield` 依赖也有顺序要求。外层服务依赖内层连接，应先退出服务，再归还连接。请求级的生成器依赖不能围绕更早退出的函数级生成器依赖。把 `use_cache=False` 设在某个依赖点会要求重新执行该次依赖，若重复借连接，在这个容量为一的池中可能直接等到超时。
+:::
+
+本实验对应 FastAPI 0.139.2 的 [yield 与作用域](https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/)。需要跨请求共享的引擎放在 [应用生命周期](./deploy)，事务成功与否要在决定 HTTP 状态前明确下来。
+
 ## 自己动手
 
 在 PyCharm 打开 `f08_depends.py`，在 `calls.append(x_reader)`、`if name == "guest"` 和 `return {"reader": name}` 分别打断点。右键 **Debug**，对照上表逐次 Resume。

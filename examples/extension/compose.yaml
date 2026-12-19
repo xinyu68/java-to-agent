@@ -1,0 +1,40 @@
+# 仅供第三篇一次性验收，数据写入容器的内存盘，不映射主机端口。
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: workshop
+      POSTGRES_PASSWORD: local-demo
+      POSTGRES_DB: workshop
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workshop", "-d", "workshop"]
+      interval: 2s
+      timeout: 3s
+      retries: 35
+  cache:
+    image: redis:7.4-alpine
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  check:
+    build:
+      context: ..
+      dockerfile: extension/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    command:
+      - python
+      - -c
+      - |
+        from verify_extension_pg import exercise_stack
+        exercise_stack("postgresql+psycopg://workshop:local-demo@db:5432/workshop", "redis://cache:6379/0")
+        print("PostgreSQL + Redis verification passed")

@@ -35,6 +35,10 @@ jobs:
       - name: Test example project
         working-directory: examples
         run: python -m pytest -q
+      - name: Verify async document service with PostgreSQL and Redis
+        working-directory: examples
+        timeout-minutes: 8
+        run: python verify_extension_stack.py
       - name: Verify the investigation service with PostgreSQL and Redis
         working-directory: examples
         timeout-minutes: 8

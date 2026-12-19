@@ -41,6 +41,67 @@ basics/
 
 如果直接运行 `__init__.py`，它缺少上级包信息，相对导入可能提示 `attempted relative import with no known parent package`。请从外层入口发起导入。诊断导错包时，打印 `textkit.__file__` 看加载位置。循环依赖则把双方共享的数据结构移到第 3 个独立模块。
 
+## 为什么重新导入后没有重新初始化
+
+把下面几行加在 `b09_imports.py` 末尾。入口已经导入了 `textkit` 和 `clean_title`。
+
+```python
+import importlib
+import sys
+
+again = importlib.import_module("textkit")
+titles = sys.modules["textkit.titles"]
+print(again is textkit)
+print(titles.__package__, clean_title is titles.clean_title)
+```
+
+```text
+True
+textkit True
+```
+
+第一次导入时，解释器先按完整模块名检查 `sys.modules`。未命中才进入查找与加载过程。找到模块后，通常会先创建模块对象并放入缓存，再执行其顶层代码。以后在同一个解释器里按同名导入，就能取回这个对象。
+
+因此改完文件后，仍在运行的调试会话可能保留旧对象。初学时最稳妥的验证方法是停止程序再右键运行。直接删除缓存项后重新加载，旧调用者可能仍持有原来的函数，导致两套状态并存。缓存按名称区分，同一文件分别作为 `__main__` 和包模块运行，也可能执行两次顶层代码。
+
+`titles.__package__` 是 `textkit`。在这个包中的模块里，`from .titles import clean_title` 以当前包为基准，`..` 表示上一级包。仅修改工作目录无法为一个直接运行的脚本补出正确的包身份。
+
+## 追一次循环导入
+
+在空白练习目录中，新建三个同级文件。运行入口 `demo.py`，只在这个练习目录复现错误。
+
+```python [demo.py]
+import exporter
+
+print(exporter.preview())
+```
+
+```python [exporter.py]
+from titles import clean
+
+DEFAULT = "未命名"
+
+
+def preview():
+    return clean("  ")
+```
+
+```python [titles.py]
+from exporter import DEFAULT
+
+
+def clean(raw):
+    return raw.strip() or DEFAULT
+```
+
+`exporter` 已放进缓存，但还停在第一行，`DEFAULT` 尚未创建。`titles` 立刻反过来读取这个名字，CPython 3.12 会提示 `cannot import name 'DEFAULT' from partially initialized module 'exporter'`。仅仅有循环引用并不一定报错，关键在于初始化完成前是否访问了尚未绑定的名字。
+
+::: details 自测 · 把 DEFAULT 上移一行就够了吗？
+从 `demo.py` 运行可能通过。但换个入口先导入 `titles`，`exporter` 又会尝试过早读取 `clean`。更稳妥的做法是把 `DEFAULT = "未命名"` 移到同级 `defaults.py`，在 `titles.py` 写 `from defaults import DEFAULT`，在 `exporter.py` 删除原常量定义。依赖顺序变为入口、导出、标题、默认值。再次运行入口，应当输出 `未命名`。
+:::
+
+[Python 3.12 导入系统与模块缓存](https://docs.python.org/zh-cn/3.12/reference/import.html#the-module-cache)
+
 ::: details 自测 · 保留 import 语句，只把 `__all__` 改成空列表，显式导入还行吗？
 仍然可以。显式的 `from textkit import clean_title` 会取包中已绑定的名字。若删掉包入口里的导入语句，只保留 `__all__`，它不会替你创建函数。
 :::

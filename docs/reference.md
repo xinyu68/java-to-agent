@@ -10,6 +10,8 @@ outline: [2, 2]
 
 [从 Java 写法查 Python](#java-map) · [核对旧教程写法](#old-code) · [示例版本](#versions)
 
+[前三篇运行入口与故障排查](#extension) · [异步数据库](./fastapi/async-orm) · [迁移](./fastapi/migrations) · [鉴权](./fastapi/oauth)
+
 ## 从 Java 写法查 Python {#java-map}
 
 | 已经熟悉的写法 | 这里该用什么 | 最容易弄混的地方 |
@@ -87,6 +89,36 @@ outline: [2, 2]
 | no such table 或回滚后 Session 不可用 | 排查内存库连接是否共享，检查异常后的事务边界。[数据库会话](./fastapi/transactions) |
 | 缓存一直返回旧数据 | 检查写入提交和清缓存的先后顺序、键中是否含身份和版本。[缓存失效](./fastapi/cache) |
 | SSE 一次性收到所有文字 | 使用真实流式连接，检查事件间隔、空行和中间层缓冲。[流式响应](./fastapi/sse) |
+
+## 前三篇运行入口与故障排查 {#extension}
+
+用 PyCharm 打开[配套工程](/workshop.zip)里的 `document-workshop` 根目录，使用 Python 3.12 项目解释器。第一次先按[解释器与依赖](./basics/pycharm)安装根目录 `requirements.txt`。下表按 **右键 → Run** 设计，不需要启动全套系统。文件前缀是原实验编号，网站插入新章后以文件名为准。
+
+| 想验证什么 | 打开文件 | 观察点 |
+|---|---|---|
+| [清洗与时区](./basics/clean-time) | `basics/b12_clean_time.py` | 跨日转 UTC，拒绝非法日期与缺少时区的记录 |
+| [接口替身](./basics/protocols) | `basics/b17_protocols.py` | 替换客户端后的业务行为 |
+| [网络读写](./engineering/network) | `engineering/e07a_network.py` | 本机 TCP 与 HTTP 状态 |
+| [控制积压](./engineering/queue) | `engineering/e11a_pipeline.py` | 区分待处理上限和执行上限 |
+| [并发查询](./fastapi/async-orm) | `try_async_orm.py` | 三次读取，连接峰值 2，结束时 0 |
+| [升级、降级、再升级](./fastapi/migrations) | `try_migrations.py` | 旧手册始终可读，分类列随版本变化 |
+| [跨租户读取](./fastapi/oauth) | `verify_extension.py` | 先预热缓存，再验证 401、403、404 |
+
+### 三种实验环境
+
+1. **默认版**。`verify_service.py` 验证原有上传、检索、删除。`verify_extension.py` 在单独的临时 SQLite 库验证异步会话、迁移、机器身份和缓存替身 FakeRedis。想手动操作，启动 `main_extension.py`，访问 [8023 的接口页](http://127.0.0.1:8023/docs)。两个版本的数据互不影响。
+2. **本机 PostgreSQL**。Windows x64 在 PyCharm 里为当前解释器再安装 `production/requirements.txt`，运行 `verify_extension_pg.py`。脚本创建一次性 PostgreSQL 实例，依次验证迁移、并发和授权。缓存仍是替身。若出现 `ProactorEventLoop`，请从这个入口启动，避免在已运行的 Python Console 内嵌套事件循环。
+3. **完整容器实验**。先启动支持 Linux 容器和 Compose v2 的 Docker，再右键 `verify_extension_stack.py`。首次构建需要下载镜像与依赖。脚本启动独立的 PostgreSQL、Redis 和校验容器，使用内存盘和临时项目名，结束后清理这组容器。成功时最后的检查日志包含 `PostgreSQL + Redis verification passed`。该入口执行自动化验收，不提供常驻 HTTP 端口。
+
+### 遇到问题先查哪一层
+
+| 现象 | 定位入口 |
+|---|---|
+| 找不到 `alembic` 或 `jwt` | 更新下载包，在项目解释器安装根目录依赖。导入名 `jwt` 对应发行包 `PyJWT` |
+| `no such column` 或旧行字段缺失 | 对比[版本号、真实列和旧行](./fastapi/migrations)，不要直接删库重来 |
+| 流式响应期间池耗尽 | 检查[依赖退出顺序](./fastapi/depends)与[连接占用时间](./fastapi/async-orm) |
+| `invalid_scope`，或者收到 401、403、404 | 分开检查[申请范围、角色和资源归属](./fastapi/oauth) |
+| 登录后访问错误租户 | 检查[缓存键](./fastapi/cache)与数据库查询是否同时使用可信租户 |
 
 ## 大模型问答与工具调用 {#llm}
 
@@ -271,4 +303,4 @@ outline: [2, 2]
 
 在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。使用完整开发环境运行时应无失败项。缺少 JDK 时请检查报告中的跳过原因。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`，第九篇运行 `verify_production.py`。上述脚本均使用临时库。第十篇见[混合架构联调](#hybrid)，第十一篇见[AI Coding 练习](#coding)，第十二篇见[智能对账工作台](#capstone)。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
-Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。
+前三篇在 2026 年 12 月 20 日补充了异步数据库、迁移与权限实验，使用 aiosqlite 0.22.1、Alembic 1.20.1 和 PyJWT 2.15.1。原服务继续使用 SQLite 与两组教学身份。进阶服务使用三组客户端，默认用内存替身演示缓存，另有[PostgreSQL 与 Redis 工程实验](#extension)。

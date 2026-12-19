@@ -68,6 +68,54 @@ print(add_tag("Python"))
 
 `*args` 收集额外的位置实参，函数内部看到元组。`**kwargs` 收集额外的命名实参，内部看到字典。包装现有调用时很有用，普通业务函数尽量保留清晰签名。
 
+## 先绑定参数，再进入函数体
+
+用同一个签名同时区分位置、普通参数和关键字。这里把“如何清洗标题”也做成一个参数，方便在不同导入任务间切换。
+
+```python
+def normalize(title, /, transform=str.strip, *, prefix=""):
+    return prefix + transform(title)
+
+
+values = ("  API  ",)
+options = {"prefix": "文档-"}
+print(normalize(*values, **options))
+print(normalize("API", transform=str.lower))
+print(normalize("API", str.lower, prefix="导入-"))
+```
+
+```text
+文档-API
+api
+导入-api
+```
+
+`/` 左侧的 `title` 仅限位置传递。中间的 `transform` 可以按位置或名字传递。`*` 后的 `prefix` 仅限关键字。调用时 `*values` 拆成位置实参，`**options` 拆成命名实参，第一行等价于 `normalize("  API  ", prefix="文档-")`。这里的单元素元组必须保留逗号。
+
+函数也能充当值。传入 `str.lower` 时还未处理标题，执行到 `transform(title)` 才真正调用。写成 `str.lower()` 会在组装实参时就因缺少字符串而报错。这个差别在后面的回调、装饰器和依赖注入中都会出现。
+
+| 反例 | 哪一步失败 |
+|---|---|
+| `normalize(title="API")` | 位置专用参数被当成关键字 |
+| `normalize("API", str.lower, "草稿")` | 多给了一个位置实参 |
+| `normalize("API", prefix="A", **options)` | 两处都提供了 `prefix` |
+
+三种情况都会触发 `TypeError`，即使在 `return` 行打断点也进不去。需要覆盖默认配置时，可以先写 `merged = {**options, "prefix": "A"}`，再只展开一次。字典构造允许同名键覆盖，函数实参不能重复绑定。
+
+::: details 自测 · 怎样把输入 "  API  " 变成 "标题-api"，还能沿用原函数？
+传一个普通函数处理两个步骤，先去空格再转小写。
+
+```python
+def clean(value):
+    return value.strip().lower()
+
+
+print(normalize("  API  ", clean, prefix="标题-"))
+```
+
+运行结果应为 `标题-api`。调用处传 `clean`，不要提前调用它。
+:::
+
 ::: details 自测 · tags=[] 会让所有参数都共享吗？显式传入 [] 又会怎样？
 共享的是省略参数时复用的默认值。每次执行 `add_tag("A", [])` 时，调用方都会新建一个列表。如果两次都传同一个变量，原版函数仍会修改它，修复版会先复制。
 :::

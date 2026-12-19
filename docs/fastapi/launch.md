@@ -40,6 +40,21 @@
 路径保持 `/documents/{doc_id}`。把浏览器的目标端口改为 8001 即可。端口决定连接哪个监听进程，路径和方法决定这个应用里的哪条路由处理请求。
 :::
 
+## 先确认运行的是哪一个应用
+
+在 PyCharm 调试时，浏览器能打开 `/docs`，却找不到刚加的接口。先打开同端口的 `/openapi.json`，在 `paths` 中查找预期路径，再在启动代码调用 `uvicorn.run` **之前**设置断点，使用 Evaluate Expression 查看下面的表达式。
+
+```python
+[(route.path, sorted(route.methods or []))
+ for route in app.routes if hasattr(route, "methods")]
+```
+
+这适合检查本章直接注册的路由。对于拆到 Router 的工程，优先比对 `app.openapi()["paths"]` 中公开的操作，还要留意 `include_in_schema=False` 会隐藏接口。
+
+::: details 进程提示地址已占用，浏览器却还能访问，如何解释？
+旧进程仍在监听，刚运行的进程绑定失败。确认 PyCharm 的运行配置、解释器、启动文件和端口，停掉自己的旧服务，在新进程重新运行。若保留两个服务，给第二个明确不同的端口，访问时也要同步修改。调试先用单进程，不开热重载，避免断点落在监控进程。
+:::
+
 ## 自己动手
 
 按上面的步骤启动 `f02_launch.py`，用浏览器地址栏分别请求 `/documents/7`、`/documents/oops`。观察 Run 面板里的请求日志，确认一次成功、一次校验失败。

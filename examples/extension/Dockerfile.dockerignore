@@ -1,0 +1,12 @@
+*
+!requirements.txt
+!production/requirements.txt
+!extension/
+!try_async_orm.py
+!try_migrations.py
+!verify_extension.py
+!verify_extension_pg.py
+**/__pycache__
+**/.env
+**/*.db
+**/*.sqlite*

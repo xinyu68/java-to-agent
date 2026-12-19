@@ -32,6 +32,27 @@
 没有这个保证。示例在异常分支记录编号后重新抛出，执行不到设置响应头那一行。由框架转换成普通响应的 404 则会回到中间件的正常路径。
 :::
 
+## 预检为什么绕过业务，还能拿到追踪编号
+
+在 `web/f01_pipeline.py` 中依次添加两层用户中间件。后加的 Observe 在外层，请求先到它，返回时最后经它处理。
+
+<<< @/../examples/web/f01_pipeline.py#cors [web/f01_pipeline.py]
+
+浏览器在跨域 GET 需要携带自定义头时，可能先发送预检。把 `Origin` 设置为 `https://reader.example`，再带 `Access-Control-Request-Method: GET` 发 OPTIONS。右键运行可以看到最后两行。
+
+```text
+OPTIONS enter start:200 end
+OPTIONS enter start:400 end
+```
+
+第一行允许来源，第二行换成站外来源。两次都由 CORS 直接答复，业务路由没有运行。交换两层顺序后，预检在到达 Observe 前就结束。`allow_headers` 管请求允许携带的头，`expose_headers` 决定前端脚本可以读取哪些额外响应头。
+
+::: details 为什么站外来源直接 GET，测试客户端仍能收到 200？
+CORS 控制浏览器脚本能否读取跨域结果。脚本最后还发了一个带站外 Origin 的 GET，服务端可以正常执行，浏览器看到缺少允许来源的响应头才限制网页读取。敏感接口仍要认证与授权。
+
+并发追踪时将编号放在本次 `request.state`，传给下游调用和日志。避免用全局变量记录“当前请求”。返回头的时间可在 `call_next` 返回时估算，完整流耗时则应像 [ASGI 实验](./request) 一样记录最后的 body 消息，并分别记录异常与取消。
+:::
+
 ## 自己动手
 
 调试 `f10_middleware.py` 时，在 `await call_next(request)`、路由返回行和设置响应头的行分别暂停，记录控制流离开中间件又回来的位置。

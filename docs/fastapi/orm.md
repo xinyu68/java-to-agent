@@ -40,6 +40,29 @@ SELECT id, title FROM documents WHERE title LIKE '%接口%';
 异常离开事务块会触发回滚。假设外层捕获了异常并继续执行查询，结果是空列表。若异常没有被捕获，程序会提前结束，连第二行都不会打印。
 :::
 
+## 一页两本书，为什么查了三次
+
+加一个一对多关系。第 1 本书有章节 11、12，第 2 本为空，第 3 本留给下一页。外键 `book_id` 记录归属，`relationship` 提供 `book.parts` 属性。它们分工不同，能够访问属性并不代表子表数据已经在内存里。
+
+<<< @/../examples/web/f13_relations.py#models [web/f13_relations.py]
+
+每页最多两本，第一页 `after=0`，下一页传上一页最后一本的 id。先对父记录作有序分页，再读取各自的章节。
+
+<<< @/../examples/web/f13_relations.py#page [web/f13_relations.py]
+
+右键运行 `web/f13_relations.py`。每轮新建 Session，避免上一轮已经加载的对象影响计数。最后一列由 `before_cursor_execute` 事件统计实际执行的 SELECT。
+
+```text
+False [(1, [11, 12]), (2, [])] 3
+True  [(1, [11, 12]), (2, [])] 2
+```
+
+默认延迟加载先查一页，再分别为 1 和 2 查子表，空集合也要查。这就是本例的 N+1。[selectinload](https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html#select-in-loading) 将本页键合并成类似 `WHERE book_id IN (1, 2)` 的查询。父记录很多时可能分批执行，不能把“两条”当成任意规模的保证。
+
+::: details 改成 join 后直接 LIMIT 2，会漏掉谁？
+若按父、子编号升序展开两表，前两行都是第 1 本书的章节，去重后只剩一本。普通内连接还会丢掉没有章节的第 2 本。若要返回完整的父记录页，可以沿用上面的两步加载。脚本也验证 `after=2` 时只得到 `[(3, [])]`。若按时间排序且存在同一时间的记录，排序和游标都应加唯一编号作为第二个条件。
+:::
+
 ## 自己动手
 
 在 PyCharm 的 `f13_orm.py` 里给 `create_engine` 加上 `echo=True`，对照 SQL 日志找到 INSERT、COMMIT 和 SELECT，观察生成编号的打印位置。

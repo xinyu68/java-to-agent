@@ -10,10 +10,7 @@
 
 ::: details 查看本页用到的 parse 实现
 <<< @/../examples/engineering/importer/parser.py [importer/parser.py]
-
-```text
-['接口', 'SQL'] [('b.md', 'ValueError'), ('c.md', 'UnicodeDecodeError')]
-```
+:::
 
 ## 跟着四份输入走完一次循环
 
@@ -25,9 +22,12 @@
 | d.md | 解码器消费开头的 BOM，标题为 SQL，正文可为空 | 成功列表第 2 条 |
 
 `UnicodeDecodeError` 经由 `UnicodeError` 继承自 `ValueError`，所以也能被这段 `except` 捕获。记录具体异常名仍然能区分编码和标题错误。
-:::
 
 <<< @/../examples/engineering/e15_quality.py [engineering/e15_quality.py]
+
+```text
+['接口', 'SQL'] [('b.md', 'ValueError'), ('c.md', 'UnicodeDecodeError')]
+```
 
 ## 代码审查时检查什么
 
@@ -39,6 +39,32 @@
 ## 进入 API 篇前的验收
 
 独立实现一个入口，接收文档目录，输出成功数和失败文件名。先测一份正常、一份空标题、一份编码错误，再尝试同一批运行两次。尝试把入口从文件夹换成直接输入文本，检查哪些逻辑还能复用。
+
+## 分别验证代码规则、类型和业务覆盖
+
+在临时练习文件里试两处改动。加一个没有使用的 `import os`，再把解析结果写成 `title: str = parse("# 指南")`。第一处会触发 Ruff 的 F401。第二处语法正确，运行时变量实际持有二元组，PyCharm 的类型检查可以发现它和 `str` 注解不符。应写成 `title, body = parse("# 指南")`。格式化、静态规则和类型检查各有边界。
+
+接着在 PyCharm 运行 `test_e13a_layers.py` 中的混合批次测试。它使用 pytest 的 `tmp_path` 和 `from e15_quality import ingest`。
+
+<<< @/../examples/engineering/test_e13a_layers.py#batch [test_e13a_layers.py]
+
+这五个文件覆盖正常读取、标题错误、编码错误、长度越界和 BOM。首尾正常文件的列表断言能发现中途退出。总数断言能发现漏记。若有覆盖率视图，可再查未执行的行与条件分支。即使错误处理行全部执行过，也不能推断不同失败原因都已断言。下一组值得加空目录和恰好 80 字的标题。
+
+## 先定位热点，再决定是否并发
+
+<<< @/../examples/engineering/e15a_profile.py [engineering/e15a_profile.py]
+
+直接运行会临时创建 60 份文件，编号 0、10、20、30、40、50 的标题不合规。第一行应为 `处理结果 54 6`。剖析范围只包住 `ingest`，没有把生成样本的时间算进去。
+
+- `ncalls` 看调用次数。本例解码都成功，`parse` 应被调用 60 次。
+- `tottime` 是函数自身耗时，排除了子调用。`cumtime` 包含子调用。若入口累计耗时高而自身耗时小，就继续查看它调用的读取、解析和建模函数。
+- 测量会引入额外开销，先用同一批样本定位候选热点，改完再关闭剖析、重复计时，并保持输出和测试不变。
+
+::: details 实验 · 把第 0 份文档换成单字节 0xff 会改变什么？
+在循环结束后调用 `(folder / "0.md").write_bytes(b"\xff")` 再开始测量。成功和失败数仍为 54、6。第 0 份会在解码时失败，所以 `parse` 只调用 59 次。用例中应把这一项的预期错误从 ValueError 改成 UnicodeDecodeError。
+:::
+
+[标准库性能分析](https://docs.python.org/zh-cn/3.12/library/profile.html)
 
 ::: details 自测 · 把 try 移到整个 for 循环外，d.md 还会进入成功列表吗？
 不会。遇到 b.md 的异常时，控制流直接跳出整个循环。即使外层捕获后能返回已有结果，c.md 和 d.md 也都没有执行。

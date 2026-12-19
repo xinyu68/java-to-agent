@@ -34,6 +34,26 @@
 Python 先求实参的值，旧函数会在事件循环线程里同步执行。接着 `to_thread` 收到字符串“接口规范”，在线程中试图调用字符串会触发 `TypeError`。正确写法传递函数对象，去掉内层括号。
 :::
 
+## 把同样的等待放进三种接口
+
+PyCharm 右键运行 `web/f11_overlap.py`。每轮并发请求同一个地址两次。每次开始记 `+`，等待 40 毫秒，结束记 `-`。一组实测输出如下。
+
+```text
+/block      +-+- 83 ms
+/cooperate  ++-- 48 ms
+/worker     ++-- 43 ms
+```
+
+<<< @/../examples/web/f11_overlap.py#setup [web/f11_overlap.py]
+
+第一行在事件循环内直接阻塞，第二次连开始标记都写不进去。第二行主动让出执行权，另一个请求趁机开始。第三行用普通 `def` 路由，框架将同步工作交给线程池，线程充足时也能重叠。机器调度会改变耗时和工作线程顺序，比较标记比断言毫秒数可靠。这个实验没有经过真实网络。
+
+::: details 把同步数据库函数放进 async def 后，FastAPI 会替你切线程吗？
+直接调用的普通辅助函数仍在调用线程上。已有同步 ORM 可以保留同步路由，或把包含创建、使用和关闭 Session 的完整工作交给受限线程池。换成异步驱动后，使用 `await session.execute(...)`，并发任务各用自己的 AsyncSession，详见 [SQLAlchemy 并发说明](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html#using-asyncsession-with-concurrent-tasks)。
+
+线程池和数据库连接池分别排队。增加线程却没有增加可用连接，可能只把等待从前者搬到后者。压测时分别记录等待借连接的时间、SQL 执行耗时和请求尾延迟。
+:::
+
 ## 自己动手
 
 在 PyCharm 调试 `f11_async.py`，先比较两条线程名。再把两个调用分别写成顺序的 `await`，关闭断点后比较等待时间，保持响应断言不变。

@@ -35,6 +35,61 @@ InvalidRow: 第 2 行不是整数
 - `finally` 常用来释放资源。文件和连接优先考虑支持上下文协议的管理器。
 - 捕获不了解的错误后静默返回空列表，会把“系统故障”混同为“没有记录”。
 
+## 让错误既能被人读，也能被程序统计
+
+假设导入任务需要按错误原因计数。靠拆分提示文案来判断类型，很容易被一次翻译或改字破坏。可以给异常对象增加结构化字段，再从 traceback 里取出具体失败位置。
+
+```python
+import traceback
+
+
+class RowError(ValueError):
+    def __init__(self, line, code):
+        self.line = line
+        self.code = code
+        super().__init__(f"第 {line} 行，{code}")
+
+
+def parse(raw, line):
+    try:
+        return int(raw)
+    except ValueError as cause:
+        raise RowError(line, "BAD_ID") from cause
+
+
+try:
+    parse("x", 2)
+except RowError as error:
+    print(error.line, error.code)
+    cause = error.__cause__
+    if cause is not None:
+        frame = traceback.extract_tb(cause.__traceback__)[-1]
+        print(type(cause).__name__, frame.name, frame.line)
+```
+
+在 PyCharm 把代码保存为普通 Python 文件运行，源码可读时输出如下。
+
+```text
+2 BAD_ID
+ValueError parse return int(raw)
+```
+
+`super().__init__` 把可读消息交给异常基类。`error.line` 指输入文件的第 2 行，`frame.lineno` 指 Python 源文件中的代码行号。`extract_tb` 按调用顺序列出栈帧，末项定位最内层的 Python 调用。这里选择 `cause` 的 traceback，才能定位 `int` 转换。换成 `error` 自己的 traceback 末项，看到的将是包装错误的 `raise RowError(...)`。
+
+| 在 except 里写 | 作用 |
+|---|---|
+| `raise` | 保留当前异常继续向上传递 |
+| `raise RowError(...) from cause` | 创建业务异常，显式记录直接原因 |
+| `raise RowError(...) from None` | 标准 traceback 隐藏先前上下文，排错信息减少 |
+
+在处理一个异常时抛出另一个异常，Python 会保留隐式上下文 `__context__`。`from None` 控制展示，仍可能保留这个上下文。对外接口需要独立构造可公开的错误字段，避免直接返回原始异常、堆栈和用户输入。
+
+::: details 自测 · 把 parse("x", 2) 换成 parse(None, 2)，会输出 BAD_ID 吗？
+不会。`int(None)` 抛 `TypeError`，此处只把 `ValueError` 翻译成业务错误。若导入规范允许空列，应先为 `raw is None` 定义单独的 `MISSING_ID` 分支。意外类型来自内部调用错误时应保留堆栈，避免用宽泛捕获把错误藏进坏行统计。
+:::
+
+[traceback 栈帧与异常信息](https://docs.python.org/zh-cn/3.12/library/traceback.html)
+
 ::: details 自测 · 如果把 try 放到整个 for 循环外面，最后的 8 还能被收集吗？
 不能。第二行的异常会让控制流离开整个循环。外层捕获后从异常处理块之后继续，成功列表只剩 `[5]`。
 :::

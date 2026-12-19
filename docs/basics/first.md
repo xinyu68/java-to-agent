@@ -93,6 +93,8 @@ Java 的 `trim()` 和 Python 的 `strip()` 对部分 Unicode 空白处理不同�
 
 ## 第一次打开工程
 
+网站会在原有章节之间补充新的练习。示例文件沿用原编号，请按代码窗口中的**完整文件名**查找。[前三篇运行入口](../reference#extension)列出了新实验和对应现象。
+
 在 PyCharm 选择 **File → Open**，打开教程源码中的 `examples` 文件夹。如果手边只有网页，就[下载配套工程](/workshop.zip)并解压，打开其中的 `document-workshop`。选对目录时，你会直接看到 `basics`、`engineering`、`web` 和 `pyproject.toml`。
 
 选择 Python 3.12 解释器。工程里已有 `.venv` 时可以直接选它，找不到时跟着[环境配置](./pycharm)创建。基础篇只依赖标准库，先不用安装 FastAPI。

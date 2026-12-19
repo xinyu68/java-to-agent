@@ -34,6 +34,36 @@ SHELF_TIMEOUT=2.5
 
 优先级逐个字段计算。最后一行即使构造参数赢得了批大小，超时仍从文件读取。
 
+## 同一段代码在开发、测试环境为什么读到不同值
+
+给 `batch_size` 安排五个候选值。下面采用 BaseSettings 默认来源顺序，没有自定义来源或启用命令行解析。每一行都在上一行基础上移除一个来源，重新创建 `Settings` 实例。
+
+| 操作 | 最终值 | 来源 |
+|---|---:|---|
+| 显式传 `batch_size=2`，其余来源全在 | 2 | 构造参数 |
+| 去掉构造参数，PyCharm 运行配置里有 `SHELF_BATCH_SIZE=6` | 6 | 进程环境 |
+| 去掉环境变量，测试文件里有 `SHELF_BATCH_SIZE=8` | 8 | dotenv 文件 |
+| 关闭文件读取，另有配置好的 secrets 目录，文件内容为 10 | 10 | secrets 文件 |
+| 不配置 secrets 目录 | 4 | 字段默认值 |
+
+在脚本旁创建 `.env.test`，写入 `SHELF_BATCH_SIZE=8`。把以下代码加到配置类之后。在 PyCharm 中分别设置、移除运行配置中的变量，再各运行一次。不要在真实项目里放入测试密钥。
+
+```python
+test_file = Path(__file__).with_name(".env.test")
+if not test_file.is_file():
+    raise FileNotFoundError(test_file.name)
+print(Settings(_env_file=test_file).batch_size)
+print(Settings(_env_file=None).batch_size)
+```
+
+假设没有其他来源，设置环境变量时得到 `6、6`，移除后得到 `8、4`。显式选择文件会替代类中配置的文件。若生产环境只接受平台注入，可以传 `_env_file=None`，同时检查必填项，不要在环境名拼错时偷偷回退到开发环境。
+
+::: details 故障推演 · 测试文件里是 8，为什么仍报超过 32？
+先看进程是否继承了值为 64 的同名环境变量。优先级高的值被选中后，校验失败会抛错，不会再找下一个较小的值。排查时只记录环境名、文件名及非敏感字段。SecretStr 能遮蔽常规显示，无法保护已调用 `get_secret_value()` 的明文。避免打印整个环境或把实际密钥写入仓库。
+:::
+
+[配置来源优先级与定制](https://docs.pydantic.dev/latest/concepts/pydantic_settings/)
+
 ::: details 自测 · 进程里的批大小是 40，文件里是合法的 6，会自动回退吗？
 不会。先按优先级选中 40，再校验它是否在 1 到 32 之间。校验失败会阻止创建对象，这能让部署时的错误尽早暴露。
 :::

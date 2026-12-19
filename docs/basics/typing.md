@@ -46,6 +46,62 @@ print(title_of({"title": "排错"}))
 
 把 `"id": 7` 改为 `"id": "7"`，留意 PyCharm 的检查提示。再运行，它仍然可能正常执行，字符串与整数的比较却悄悄失败。Python 默认不会在函数入口执行 Java 编译器式的强制检查。对未经验证的 JSON，要在运行时解析并检查，见[工程化篇的数据模型](../engineering/models)。
 
+## 逐步收窄联合类型
+
+假设旧系统导出的编号可能是整数、带空格的字符串或缺失值。筛选函数要接收清理后的文本编号。让函数签名标出这两段的边界。
+
+```python
+from collections.abc import Callable
+
+
+def label(raw: int | str | None, accept: Callable[[str], bool]) -> str:
+    if raw is None:
+        return "缺失"
+    if isinstance(raw, bool):
+        return "非法"
+    if isinstance(raw, str):
+        text = raw.strip()
+    else:
+        text = str(raw)
+    return text if accept(text) else "非法"
+
+
+for value in [None, " 007 ", 8, True, "x"]:
+    print(label(value, str.isdecimal))
+```
+
+```text
+缺失
+007
+8
+非法
+非法
+```
+
+`raw is None` 分支提前返回，后续只需处理整数和字符串。Python 中 `bool` 是 `int` 的子类，这里单独拒绝。`isinstance(raw, str)` 成立时可以调用 `strip`，另一条路径转换整数。两条路径汇合时 `text` 都是字符串。静态检查器沿控制流不断缩小可能类型的过程叫类型收窄。
+
+`Callable[[str], bool]` 内层列表是参数类型，最后一项是返回类型。传 `str.isdecimal` 时交给函数的是一个判定规则。换成 `str.lower` 时返回值成了字符串，非空字符串会当作真，`"x"` 反而可能通过。注解可帮助发现这种错误。
+
+## 联合类型和泛型如何选
+
+```python
+def first[T](items: list[T]) -> T | None:
+    return items[0] if items else None
+
+
+print(first([0, 1]), first(["标题"]), first([]))
+```
+
+```text
+0 标题 None
+```
+
+`int | str` 表示同一个位置可以出现多种类型。`T` 把输入元素类型与输出关联起来。传 `list[int]` 后，静态返回类型缩小到 `int | None`。判断结果是否缺失时仍需用 `is None`，因为整数零可以是有效值。下一章把这个思路用于[客户端协议和泛型批次](./protocols)。
+
+::: details 自测 · 如何让 label 只接受三位 ASCII 编号？
+传入 `lambda s: len(s) == 3 and s.isascii() and s.isdecimal()`。原示例中的 `" 007 "` 返回 `007`，整数 8 变成“非法”。`isdecimal` 本身也接受全角十进制数字，需要限制字母表时再加 `isascii`。
+:::
+
 ::: details 自测 · 给函数参数标注 str | None，调用时一定能省略它吗？
 不能。`value: str | None` 允许显式传入 `None`，但调用仍需给值。写成 `value: str | None = None` 才能省略。这一区分在请求校验中同样重要。
 :::

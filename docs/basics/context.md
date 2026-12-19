@@ -40,6 +40,39 @@ True
 
 这解释了为什么把 `try/except` 放在错误位置会吞掉调用方的异常。除非你有明确的恢复逻辑，清理后应该允许错误继续传递。数据库会话也遵守同一个原则，关闭连接和提交事务是两个独立动作。
 
+## 自己实现进入和退出协议
+
+现在需要跳过文件的表头，再把剩余内容交给调用方。如果表头不合格，流已经打开，谁负责关掉它？把这个判断放在 `__enter__` 内，对照三种执行路径。
+
+<<< @/../examples/basics/b16_resource.py [basics/b16_resource.py]
+
+```text
+7
+退出 正常
+已关闭 True
+退出 ValueError
+外层收到错误
+已关闭 True
+外层收到错误
+已关闭 True
+```
+
+| 输入 | 执行顺序 | 哪一步关闭资源 |
+|---|---|---|
+| `"id\n7"` | 进入成功，读出 7，正常退出 | `__exit__` |
+| `"id\nx"` | 进入成功，整数转换失败，异常向外传播 | `__exit__` |
+| `"bad\n7"` | 表头校验失败，未进入代码块 | `__enter__` 中的清理分支 |
+
+`with manager as stream` 中的 `stream` 是 `__enter__` 交出的返回值，本例是已经越过表头的缓冲区。`manager` 自身留着资源引用，用于在 `__exit__` 中关闭。进入时若校验失败，Python 不会为这个未进入成功的管理器调用 `__exit__`。因此示例在获取资源之后，用 `except BaseException` 清理并立即原样 `raise`，包括中断信号引发的异常也继续传播。
+
+进入成功后正常离开，`__exit__` 收到三个 `None`。若代码块抛错，收到异常类型、异常实例和 traceback。此时它返回假值，原异常继续向外传递。返回真值则告诉解释器异常已处理。只需要释放资源的管理器不应吞掉业务错误。
+
+::: details 自测 · 在 PyCharm 仅将 return False 改成 return True，哪一条“外层收到错误”会消失？
+第二组输入中的 `ValueError` 被 `__exit__` 抑制，打印“退出 ValueError”后直接显示“已关闭 True”。第三组进入时已经失败，根本没有调用 `__exit__`，所以外层仍会捕获错误。
+:::
+
+[with 的执行步骤](https://docs.python.org/zh-cn/3.12/reference/compound_stmts.html#the-with-statement)
+
 ::: details 自测 · 如果 with 里面提前 return，还会执行关闭吗？
 只要已经成功进入上下文，普通的 `return` 也会触发退出逻辑。返回已读出的字符串可以继续使用，直接返回这里的 `stream` 则会交给调用者一个已关闭的流。
 :::

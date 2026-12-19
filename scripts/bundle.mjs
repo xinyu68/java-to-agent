@@ -18,7 +18,8 @@ function collect(dir) {
       const key = relative(root, path).split(sep).join('/')
       const java = /^(?:hybrid\/(?:business|ai)|coding\/(?:history|receipts)\/java)\/(?:pom\.xml|src\/(?:main|test)\/(?:java\/.+\.java|resources\/application\.properties))$/
       const capstone = /^reconcile\/(?:java\/(?:pom\.xml|src\/main\/java\/lab\/LedgerService\.java)|ui\/(?:index\.html|app\.js|desk\.css)|compose\.yaml|sample\.csv|Dockerfile\.dockerignore)$/
-      const extra = ['compose.yaml', 'production/Dockerfile.dockerignore', 'hybrid/compose.yaml', 'hybrid/Dockerfile.dockerignore']
+      const extra = ['compose.yaml', 'production/Dockerfile.dockerignore', 'hybrid/compose.yaml', 'hybrid/Dockerfile.dockerignore',
+        'extension/compose.yaml', 'extension/Dockerfile.dockerignore']
       if (!include.test(item.name) && !java.test(key) && !extra.includes(key) && !capstone.test(key)) continue
       files['document-workshop/' + key] = new Uint8Array(readFileSync(path))
     }
@@ -26,6 +27,10 @@ function collect(dir) {
 }
 
 collect(root)
+// 只放行仓库中的两份教学输入。其他 data 目录可能含读者的本地练习。
+for (const name of ['guide.md', 'index.md']) {
+  files['document-workshop/basics/data/' + name] = new Uint8Array(readFileSync(join(root, 'basics/data', name)))
+}
 // 打包固定版本的本地 Vue 运行时，读者无需安装 Node 或联网拉取脚本。
 for (const [source, name] of [['dist/vue.global.prod.js', 'vue.global.prod.js'], ['LICENSE', 'vue.LICENSE']]) {
   const contents = readFileSync(new URL('../node_modules/vue/' + source, import.meta.url))

@@ -72,6 +72,20 @@ for route in app.routes:
 仍然访问不到。动态路由会接受字符串 `"recent"`，直接返回 `{"id":"recent"}`。状态虽然变成 200，命中的函数却依旧不对。测试要同时断言响应内容。
 :::
 
+## 从装饰器跟到自定义路由
+
+模块执行到 `@router.get("/docs/{key}")` 时，Python 先求出装饰器，创建函数对象，再把函数交给装饰器登记。稍后 `app.include_router(router)` 才把这组操作纳入应用。相同路径的 GET 和 POST 可以由不同函数处理。避免重复登记完全相同的方法和路径，否则匹配结果和 OpenAPI 展示可能不一致。
+
+想只观察某组已匹配的操作，可以给这一组路由指定 [自定义 APIRoute](https://fastapi.tiangolo.com/how-to/custom-request-and-route/)。
+
+<<< @/../examples/web/f01_pipeline.py#route [web/f01_pipeline.py]
+
+创建 `APIRouter(route_class=MarkRoute)`，在它上面登记 GET，然后再 `include_router`。`get_route_handler()` 构建包装函数，每次请求执行内部 `marked`。保留 `await original(request)` 才能继续执行参数校验和依赖处理。
+
+::: details 在 PyCharm 运行 web/f01_pipeline.py，为什么字符串 bad 会出现 matched？
+路径模板 `{key}` 先接纳普通路径段，`key: int` 在之后做转换，所以是 422。改成 `{key:int}` 让 Starlette 提前使用路径转换器，`bad` 不再匹配，若无其他路由接手会返回 404。原脚本对 422 的断言会失败，这正说明协议变了。单独对原地址发 POST 会收到 405，`Allow` 里能看到 GET。
+:::
+
 ## 自己动手
 
 在 PyCharm 新文件里先运行拆开的版本，再打开 `f03_routing.py`，在两个函数的 `return` 处分别打断点，观察每个 GET 选中了谁。

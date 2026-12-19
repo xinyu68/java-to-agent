@@ -26,6 +26,43 @@
 
 假设数据库里已有 `public=True` 和合法来源。客户端只想换标签，若把第二行所有字段都覆盖回去，就会把公开文档改成私有并清空来源。更新时先取提交的差异，合并旧数据后再校验整份文档，才能检查跨字段约束。
 
+## 一次局部更新如何绕过校验
+
+假设文档已经公开，编辑页只提交了一项 `{"source": null}`。单独检查这份补丁会通过，缺省的 `public` 是 `False`。合并后却变成了“公开且没有来源”。在当前文件末尾依次跑下面三步。
+
+```python
+from pydantic import ValidationError
+
+old = Upload(public=True, source="手册")
+patch = Upload(source=None).model_dump(exclude_unset=True)
+print(patch)
+print(old.model_copy(update=patch).source)
+
+try:
+    Upload.model_validate(old.model_dump() | patch)
+except ValidationError as exc:
+    first = exc.errors()[0]
+    print(first["loc"], first["type"])
+```
+
+```text
+{'source': None}
+None
+() value_error
+```
+
+`model_copy(update=...)` 信任更新值，不重新执行校验器。字典合并时右侧字段优先，`model_validate` 收到合并后的完整字典，才有机会执行跨字段检查。错误位置是空元组，说明失败对象是整个模型。把 `Upload(source=None)` 换成 `Upload()`，补丁就是空字典，原来源被保留。
+
+### 校验器该放在哪里
+
+- 兼容历史输入 `"AI,Java"` 时可以在 `@field_validator("tags", mode="before")` 里只对字符串做 `split(",")`，其他原值交给类型系统。先确认协议真的允许这种写法。
+- 当前 `unique_tags` 用默认的 after 模式，接收已经通过元素校验的列表。若直接传入字符串且没有 before 处理，它没有机会修复输入。
+- 验证通过后，给 HTTP 客户端的 `json=` 传 `model_dump(mode="json")` 生成的字典。若传 `model_dump_json()` 返回的字符串，客户端会把整段 JSON 再编码成一个字符串。
+
+::: details 试一试 · 把补丁的 exclude_unset 换成 exclude_none 会怎样？
+显式清空来源的意图丢失，同时默认的 `public=False` 和空标签会进入补丁，可能意外取消公开并清空标签。更新请求必须能区分“没提交”和“提交空值”。
+:::
+
 ::: details 自测 · 显式传 public=False，它和默认值相同，exclude_unset 会删掉它吗？
 会保留。`Upload(public=False).model_dump(exclude_unset=True)` 得到 `{"public": False}`。这个选项看字段有没有传过。`exclude_defaults=True` 才按是否等于默认值过滤。
 :::

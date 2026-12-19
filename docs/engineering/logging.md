@@ -30,6 +30,30 @@ ValueError: 首行需要一级标题
 
 实际系统应避免记录完整文档、Authorization 或模型密钥。生产中可在入口生成 request ID，再传到检索和模型调用日志中。后面会在中间件里完成这一步。
 
+## 两个请求同时导入，怎样保证日志不串号
+
+请求 A 带来 `# 指南`，请求 B 带来缺少标题的正文。如果把请求编号存到模块全局变量，A 在等待时让出执行权，B 写入自己的编号，A 恢复后就可能误用 B 的编号。用下面的程序在 PyCharm 观察一次交错执行。
+
+<<< @/../examples/engineering/e07b_context.py [engineering/e07b_context.py]
+
+每条日志都是一个 JSON 对象。下面缩短了堆栈，并按请求分组，断言时不依赖 A、B 谁先输出。
+
+```json
+{"request_id":"req-A","level":"INFO","event":"parsed"}
+{"request_id":"req-B","level":"ERROR","event":"parse_failed","trace":"Traceback ... ValueError: ..."}
+{"request_id":"-","level":"INFO","event":"batch_finished"}
+```
+
+1. `gather` 将两个协程调度为独立任务。任务创建时会复制当前上下文。各自的 `set` 返回令牌，`sleep(0)` 之后仍能读到各自的值。
+2. 在异常处理分支调用 `logger.exception`，记录携带 `exc_info`。自定义格式化器还要把它转成字符串放入字段。JSON 编码将换行符转义，一次失败仍占一行。
+3. `finally` 中用令牌恢复先前的值，嵌套调用时也能恢复外层编号。父任务从未设置编号，汇总行使用默认值。
+
+::: details 改造题 · 把日志交给另一个线程输出，编号会丢吗？
+如果后台线程格式化时才调用 `request_id.get()`，它可能读到自己的默认值。应在发出日志的任务中把编号写进 LogRecord，再入队。异常消息也可能包含原始文本或令牌，真实服务应限制可记录的字段和异常内容，并用测试检查敏感样本没有出现。
+:::
+
+[上下文变量与 asyncio](https://docs.python.org/zh-cn/3.12/library/contextvars.html)
+
 ::: details 自测 · 把 continue 删除，第二份失败文档会被记成什么？
 在这组输入里，`title` 仍保留上一轮的“日志”。代码会为 b.md 额外记一条成功日志，并把成功数误增到 2。如果第一份就失败，读取还未赋值的局部变量会触发 `UnboundLocalError`。
 :::

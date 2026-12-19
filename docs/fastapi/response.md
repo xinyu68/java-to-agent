@@ -47,6 +47,26 @@ with TestClient(app, raise_server_exceptions=False) as client:
 不会。普通调用拿到函数原始字典。只有经客户端走完 FastAPI 响应处理后，才适合断言最终字段集合。
 :::
 
+## 同时检查真实 JSON 和接口文档
+
+`web/f04_contract.py` 的数据源返回一个领域对象，含 `title`、`tags`、`owner` 和 `note`。对外只发布摘要。
+
+```python
+class View(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    title: str
+```
+
+`from_attributes` 允许从对象属性取值。路由的 `response_model=list[View]` 约束每个元素，所以即使内部有“未公开批注”，客户端也只看到 `[{"title":"接口规范"}]`。在 PyCharm 运行脚本，下面最后几行还会验证 OpenAPI 的 200 响应指向同一个模型。
+
+::: details 查看从请求构造到响应契约的完整测试
+<<< @/../examples/web/f04_contract.py#verify [web/f04_contract.py]
+:::
+
+::: details 如果直接 return JSONResponse(content=...) 会怎样？
+[直接返回 Response](https://fastapi.tiangolo.com/advanced/response-directly/) 时，框架会信任你已经完成序列化。即使文档仍写着 View，把包含 `note` 的字典交给 JSONResponse 也会导致它出现在响应里。保留精确的 JSON 断言，检测多返回的字段。确实要自定义响应时先做 `View.model_validate(doc).model_dump(mode="json")`。输出过滤只处理字段，读哪一行仍由权限和查询条件决定。
+:::
+
 ## 自己动手
 
 在 PyCharm 里用 `f06_response.py` 跑一次原例，再照上面的实验去掉和恢复 `id`。确认错误分支与正常输出都符合推断。

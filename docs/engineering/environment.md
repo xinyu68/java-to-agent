@@ -39,6 +39,36 @@ pytest 9.2.0
 
 `sys.executable` 给出解释器位置。`version` 按分发包名查元数据，不要求你先导入它。若只有某个包缺失，先看当前项目解释器的包列表。若所有包都缺失，先核对运行配置。压缩包只包含源码和依赖清单，首次安装需要访问包源。
 
+## 同一个项目，为什么运行测试和启动脚本看到不同的包
+
+PyCharm 有项目解释器，也有针对单个运行配置的选择。先在出错的脚本顶部加一段诊断，再在测试函数里放入同一段。Debug 时可以直接在 Variables 面板里对照，不必把本机路径发给其他人。
+
+```python
+import sys
+from importlib.util import find_spec
+
+spec = find_spec("httpx")
+print(sys.executable)
+print(sys.version_info[:2])
+print("使用 venv", sys.prefix != sys.base_prefix)
+print(spec.origin if spec else "找不到 httpx")
+```
+
+对于本项目的 Python 3.12 venv，预期第二行是 `(3, 12)`，第三行显示 `True`。第四行应指向该环境安装的 HTTPX 包。最后两行只说明环境特征和解析位置，不能证明整个依赖树都兼容。
+
+| 观察 | 下一步操作 |
+|---|---|
+| 脚本运行成功，测试找不到包，两边解释器路径不同 | 在 **Run → Edit Configurations** 分别检查脚本和 pytest 的解释器 |
+| 两边解释器一致，导入却指向自己的 `httpx.py` | 给同名文件换名，再启动一个新进程检查 |
+| 两边都找不到包 | 确认打开的是含清单的根目录，给这个环境安装或同步依赖 |
+| 直接运行可以，作为包导入却失败 | 检查模块查找路径和[源码布局](./layout)，不要在每个文件里手动追加路径 |
+
+## 选一条安装路线并确认结果
+
+用 venv 和 pip 时，普通项目依赖来自 `requirements.txt`，只装一个顶层包容易漏掉其他直接依赖。用 uv 维护项目时，先核对 `pyproject.toml` 的 Python 范围，再按 `uv.lock` 同步环境。同步可能移除环境中未被当前依赖集合选中的包。若同一个环境还借给其他项目使用，换成独立环境再同步。
+
+本书把向量检索的附加依赖放在可选组中，因此基础环境能运行 HTTPX，未必能运行需要额外推理库的实验。先用[锁文件对照](./dependencies)找出差异，再决定是否安装对应的选修组。
+
 ::: details 自测 · 两个项目都显示 Python 3.12，为什么只有一个能导入 pytest？
 3.12 说明语言版本相同。不同的虚拟环境有各自的安装目录。比较两边 `sys.executable` 的完整路径和 `version("pytest")` 的结果，才能判断是否共用环境。
 :::

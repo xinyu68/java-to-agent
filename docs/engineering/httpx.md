@@ -70,6 +70,40 @@ asyncio.run(main())
 
 结果是 `{'items': ['索引'], 'page': '2'}`。这里等待发送与接收请求，普通响应体已经被读取，`response.json()` 直接解析内存里的内容，不加 `await`。
 
+## 在本机制造一次连接池耗尽
+
+[网络基础](./network)中的服务支持 HTTP/1.1。现在把连接池缩至一条连接，让第一个请求停在收到响应头、尚未读取响应体的位置。在 PyCharm 直接运行下面的文件，不需要先启动服务。
+
+<<< @/../examples/engineering/e08a_pool.py [engineering/e08a_pool.py]
+
+```text
+等待连接池超时
+{"title": "接口"}
+404
+```
+
+`max_connections=1` 限制池中连接总数，`max_keepalive_connections=1` 限制能保留的空闲连接。第一次查 99 时，连接仍归流式响应使用，等待 50 毫秒也拿不到，服务端没有收到这次查询。消费完响应体后，连接才有机会被复用。再次查 99 能得到真实的 404。
+
+| 异常 | 正在等待 | 优先检查 |
+|---|---|---|
+| PoolTimeout | 本地连接池分配连接 | 并发量、流式响应是否关闭 |
+| ConnectTimeout | 建立连接 | 目标、网络与代理可达性 |
+| WriteTimeout | 发送下一块请求数据 | 上传大小、对方是否还在读取 |
+| ReadTimeout | 接收下一块响应数据 | 首字节及后续分块的间隔 |
+
+读超时约束等待下一块数据的时间。上游每秒吐一点内容，可能一直不触发 3 秒读超时。需要端到端期限时再加[总预算](./bounds)。
+
+### 迁移到真实服务
+
+- 复用同一个 Client，在服务退出时关闭。异步服务对应 AsyncClient 和 `async with client.stream(...)`。示例拼接短文本只为显示结果，长流要边读边处理。一块字节未必对应一条消息。
+- HTTPX 默认会读取环境中的代理和证书配置。本机实验显式用 `trust_env=False` 隔离环境。企业网络要核对 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 和证书来源，保留证书校验。
+
+::: details 实验 · 将第一次查 99 移到读取完整响应体之后
+第一条“等待连接池超时”消失。提前退出流时也要离开上下文释放占用，但未读完的 HTTP/1.1 连接可能被关闭，下一次请求需要重新建连。
+:::
+
+[超时分类](https://www.python-httpx.org/advanced/timeouts/) · [连接池限制](https://www.python-httpx.org/advanced/resource-limits/) · [环境变量](https://www.python-httpx.org/environment_variables/)
+
 ::: details 自测 · 删掉 raise_for_status()，“故障”会进入哪个分支？
 503 响应体可以解析为字典，但只有 `detail`。读取 `["items"]` 时会抛出 `KeyError`，外层两个异常分支都接不住。错误会被误判为缺字段，丢失最有用的状态语义。
 :::

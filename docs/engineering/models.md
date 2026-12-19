@@ -76,6 +76,41 @@ assert again == doc
 
 `loc` 是从根到错误字段的路径，`type` 是可供程序判断的错误类型，`msg` 适合临时排查。把整个错误直接写进日志可能带出原始正文，本例只展示路径和类型。
 
+## 让错误指向第几份文档的哪个字段
+
+把单份文档改成一次批量导入。顶层有一个业务日期和一个非空数组，数组中每一项都要校验标题和页数。页数来自机器接口，约定发送真正的整数。这里保留日期字符串的转换能力，单独把页数设为严格模式。
+
+<<< @/../examples/engineering/e04a_nested.py [engineering/e04a_nested.py]
+
+```text
+[(('items', 0, 'pages'), 'int_type')]
+date
+{'day': '2026-03-01', 'items': [{'title': '索引', 'pages': 3}]}
+```
+
+这次有两条重要边界。
+
+1. `items: list[Source]` 会逐项解析嵌套字典。输入数组从 0 开始编号，路径 `("items", 0, "pages")` 说明错误出在第一项的页数。前端可以由此在表格里标出具体单元格。
+2. 外层和内层分别设置 `extra="forbid"`。独立嵌套模型有自己的配置，不能只约束外层并期待它替内部对象拦截拼错的字段。若多个模型遵循相同规范，可以让它们继承同一个已配置的基类。
+
+`Field(strict=True)` 只影响页数。若整个入口都有更严格的要求，还可使用 `model_validate(data, strict=True)`。注意输入形式，严格校验 Python 字典时，日期字段需要 `date` 实例，而对 JSON 文本做严格校验时可以接受符合规范的日期字符串。JSON 自身没有日期类型。
+
+::: details PyCharm 小练习 · 把可用和不可用的文档混在一起
+在 `e04a_nested.py` 的末尾追加下列代码。先写出预期路径，再运行。
+
+```python
+rows = [{"title": "甲", "pages": 1}, {"title": "乙", "pages": True}]
+try:
+    ImportBatch.model_validate({"day": "2026-03-01", "items": rows})
+except ValidationError as exc:
+    print(exc.errors()[0]["loc"])
+```
+
+结果是 `('items', 1, 'pages')`。本例整批模型构造失败。若产品允许部分成功，应在入口先校验批次公共字段，再对每份文档单独校验并收集错误，不能无提示地丢掉坏行。
+:::
+
+延伸阅读 · [Pydantic 严格模式](https://docs.pydantic.dev/latest/concepts/strict_mode/)
+
 ::: details 自测 · 删掉 source 字段定义末尾的 = None，最初的输入还能通过吗？
 不能。`str | None` 允许显式提交空值，默认值决定能否省略。删掉默认值后，第一份字典缺少 `source`，会直接在第一个调用处报 `missing`。
 :::

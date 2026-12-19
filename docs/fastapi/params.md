@@ -62,6 +62,29 @@ for params in [{}, {"limit": "2"}, {"limit": 0}, {"limit": 51}, {"limit": ""}]:
 本例不能。`Search` 没有定义 `limit`，默认会忽略这个额外字段。查询串也没有 `limit` 时，处理函数拿到 10。若希望尽早发现传错位置，可以让请求体模型拒绝额外字段。
 :::
 
+## 一次请求有四个输入位置
+
+右键运行 `web/f04_contract.py`，第一行输出 `[{'title': '接口规范'}]`。这次要在 3 号库中，按标题和标签共同筛选，最多取一条。把请求拆开看，空行以上是请求行和头，下面是唯一的消息体。
+
+```http
+POST /libraries/3/search?limit=1 HTTP/1.1
+Host: testserver
+X-Reader: alice
+Content-Type: application/json
+
+{"query":"接口","where":{"tags":["后端"]}}
+```
+
+<<< @/../examples/web/f04_contract.py#binding [web/f04_contract.py]
+
+`Path` 对应 3，`Query` 对应 1，`Header` 默认把下划线替换成连字符。`criteria` 是唯一的模型体，FastAPI 在这里推断为 Body。请求体直接放 `query` 和 `where`。若显式声明 `criteria: Annotated[Search, Body(embed=True)]` 并从 fastapi 导入 `Body`，就要多包一层 `{"criteria": ...}`。已经上线的客户端需要同步升级。
+
+第二个操作把标题和文件合在一个 `multipart/form-data` 请求中。测试客户端用 `data={"title": "草稿"}` 与 `files={"file": ("a.txt", b"API!")}`，自动产生分隔标记。返回的 `41504921` 是前四个字节的十六进制。
+
+::: details 同一请求还想传一个复杂对象，能继续加 json 参数吗？
+一份请求体用一种顶层编码。可以约定一个表单字段保存 JSON 字符串，用 `Search.model_validate_json` 解析并把校验错误转成受控的 422，或拆成上传和提交元数据两个接口。直接声明同时接收常规 JSON Body 与文件会让客户端无从按两种编码构造同一个请求体。
+:::
+
 ## 自己动手
 
 在 PyCharm 调试 `f04_params.py`，在 `return` 处看 `library_id`、`limit` 和 `payload`。再把上面的五组参数放进客户端代码块，比较缺省、空串和越界。

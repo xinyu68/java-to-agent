@@ -24,6 +24,38 @@
 
 超时只代表暂时没有结果。将它和“查无此文档”合并可能触发错误的新增流程，返回值需要表达不同状态。
 
+## 在传输层注入一次读超时
+
+如果直接替换整个 `client.get`，即使拼错了路径也可能拿到准备好的结果。把替身下移到 HTTPX 的传输层，让客户端先构造请求，再由测试函数检查方法、路径并注入异常。
+
+在 PyCharm 运行 `test_e13a_layers.py` 的这个用例，依赖 `import httpx` 和 `import pytest`。
+
+<<< @/../examples/engineering/test_e13a_layers.py#mock [test_e13a_layers.py]
+
+`demo.invalid` 仅用于组装 URL。这里的传输函数不访问网络。把请求路径换成 `/docs/8`，最先看到的是路径断言失败，测试不会把这种编程错误当成预期超时。恢复后才会捕获指定的读超时。
+
+### 把客户端异常翻译为业务契约
+
+前面的 `enrich` 捕获内置 `TimeoutError`。HTTPX 的 `ReadTimeout` 属于自己的异常体系。若双方约定把读取超时翻译成可重试错误，可以在适配器内写下面这个函数。
+
+```python
+def lookup_title(client: httpx.Client, key: int) -> str | None:
+    try:
+        response = client.get(f"/docs/{key}")
+    except httpx.ReadTimeout as exc:
+        raise TimeoutError("读取文档超时") from exc
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return response.json()["title"]
+```
+
+将 `lambda key: lookup_title(client, key)` 作为 lookup 传入。抛出新异常时保留原始异常链，既让调用方识别超时，也能在排查时看到客户端错误。
+
+::: details 故障注入 · 将 slow 最后一行换成 return httpx.Response(503) 应该返回 missing 吗？
+不能。503 表示当前服务不可用。直接调用上面的适配器会触发 HTTPStatusError。只有约定的 404 会转成 None。传输替身也无法证明连接池会正常释放，连接行为要另外运行 `test_real_connections`。
+:::
+
 ::: details 自测 · 上游返回空字符串，当前代码会把状态设为 missing 吗？
 不会。`title is None` 只识别 `None`，空字符串会走到 `ok`。需要先约定空标题是数据异常还是文档缺失，再决定要不要修改这个条件。
 :::
