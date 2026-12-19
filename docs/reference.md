@@ -173,12 +173,29 @@ outline: [2, 2]
 
 第七篇按 [MCP 2026-07-28 规范](https://modelcontextprotocol.io/specification/2026-07-28)和[官方 Python SDK v2](https://py.sdk.modelcontextprotocol.io/)编写。验证环境为 Python 3.12.13、mcp 2.4.0、LangGraph 1.3.4 和 LangChain 1.7.0。另用 Inspector CLI 2.20.0 与隔离的 Codex CLI 0.153.4 验证了本机 HTTP 工具调用。授权实验使用课堂令牌，未连接生产认证系统或付费模型。
 
+## 第八篇 多智能体协作与评测 {#multi}
+
+**在手机上先试一次。** 从[三种架构的取舍](./multi/choice)入手，依次体验[上下文预算](./multi/compression)、[技能加载](./multi/loader)、[计划调整](./multi/replan)、[三种分工方式](./multi/supervisor)和[故障模拟](./multi/recovery)。模拟器在浏览器内运行，输入只用于当前练习。
+
+**在电脑上复现。** 下载[新版配套工程](/workshop.zip)，解压后用 PyCharm 打开包含 `verify_multi.py` 的 document-workshop 目录，选择 [Python 3.12 解释器](./basics/pycharm)，安装根目录 `requirements.txt` 的默认依赖。旧工程请单独保留，避免覆盖自己的练习。所有必修内容都可离线运行，无需启动第七篇的 HTTP 服务。
+
+| 想解决的问题 | 在 PyCharm 右键运行 | 先看哪里 |
+|---|---|---|
+| 只加载需要的技能 | `multi_labs/u08_loader.py` | [4 个技能目录与权限](./multi/loader) |
+| 父子 Agent 各自看到了什么 | `multi_labs/u15_supervisor.py` | [真实 LangChain 循环与模型替身](./multi/supervisor) |
+| 同一任务出现两次或上下文串单 | `multi_labs/u19_parallel.py` | [消息隔离](./multi/isolation) · [分发与汇总](./multi/parallel) |
+| 一个分支失败后怎样继续 | `multi_labs/u20_recovery.py` | [只重跑失败分支](./multi/recovery) |
+| 检查 20 道开发题和 10 道预留题 | `verify_multi.py` | [评分器](./multi/evaluation) · [综合项目](./multi/workshop) |
+| 比较单角色和多角色决策 | `try_multi.py` | [用量与开销](./multi/cost) |
+
+第八篇使用第七篇的依赖版本。第 8 章还会读取随包提供的四份 `SKILL.md`，请保留它们与脚本的相对位置。综合项目的默认入口复用 FastAPI、LangGraph、进程内 MCP 和合成规则。选修脚本也默认离线，只有为它单独设置 `TUTORIAL_LIVE=1` 并配置模型及密钥后才会发起付费请求。教程已用模拟 HTTP 回包验证 SDK 的调用和用量读取，未用付费模型测量效果、费用或延迟。
+
 ## 示例版本与自检 {#versions}
 
 本版于 2026 年 12 月 17 日在 Windows 上用 Python 3.12.13、Pydantic 2.14.4、FastAPI 0.139.2、SQLAlchemy 2.0.59 和 OpenAI Python SDK 3.72.0 验证。完整版本在[配套工程](/workshop.zip)的 `requirements.txt` 和 `uv.lock` 中。基础篇只用标准库。
 
 第四篇按 2026 年 12 月 17 日查阅的官方文档编写，各章末尾有原始资料。模型端使用本地 HTTP 和 SSE 样本，验证请求、解析、权限和故障分支。没有使用付费模型，也没有实测不同供应商的效果、价格或延迟。模型标识、接口支持和计费请以所用服务的当前说明为准。
 
-在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 78 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`。这些脚本均使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
+在 PyCharm 的 **Run → Edit Configurations** 点加号，选择 **Python tests → pytest**，目标选工程根目录，使用项目解释器。原始工程应通过 96 项测试。单独验证文档服务时右键 `verify_service.py` 运行，验证第四篇的离线问答则运行 `verify_llm.py`。第五篇运行 `verify_rag.py`，第六篇运行 `verify_agent.py`，第七篇运行 `verify_mcp.py`，第八篇运行 `verify_multi.py`。这些脚本均使用临时库。可对照 [PyCharm 的 pytest 配置说明](https://www.jetbrains.com/help/pycharm/run-debug-configuration-py-test.html)。
 
 Redis 实验使用内存模拟器。完整服务使用 SQLite 和两组教学身份。容器化属于可选练习，本版没有验证 Docker 镜像构建。

@@ -30,7 +30,7 @@ export default defineConfig({
   base,
   lang: 'zh-CN',
   title: 'Java to Agent',
-  description: '从 Java 后端到 Agent 应用 · Python、FastAPI、大模型、RAG、Agent 与 MCP 开发手册',
+  description: '从 Java 后端到 Agent 应用 · Python、FastAPI、大模型、RAG、MCP 与多智能体开发手册',
   head: [
     ['meta', { name: 'theme-color', content: '#5748cb' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'guide.svg' }]
@@ -69,7 +69,7 @@ export default defineConfig({
     siteTitle: 'Java to Agent',
     nav: [
       { text: '首页', link: '/', activeMatch: '^/$' },
-      { text: '教程目录', link: '/catalog', activeMatch: '^/(catalog|basics/|engineering/|fastapi/|llm/|rag/|agent/|mcp/)' },
+      { text: '教程目录', link: '/catalog', activeMatch: '^/(catalog|basics/|engineering/|fastapi/|llm/|rag/|agent/|mcp/|multi/)' },
       { text: '问题速查', link: '/reference' },
       { text: '我的学习', link: '/library' },
     ],
