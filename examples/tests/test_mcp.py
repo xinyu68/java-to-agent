@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from httpx2 import ConnectError
 from langgraph.checkpoint.memory import InMemorySaver
 from mcp import Client
 from pydantic import ValidationError
@@ -86,12 +87,19 @@ def test_real_deadline():
 
 def test_disconnect():
     async def exercise():
-        async with AsyncExitStack() as stack:
-            async with endpoint(make_server()) as url:
-                client = await stack.enter_async_context(Client(url))
-                assert await read(client, "query_delivery", "A17") == "empty"
-            with pytest.raises(ReadFailure):
-                await read(client, "query_delivery", "A17", seconds=0.3)
+        stopped = False
+        try:
+            async with AsyncExitStack() as stack:
+                async with endpoint(make_server()) as url:
+                    client = await stack.enter_async_context(Client(url))
+                    assert await read(client, "query_delivery", "A17") == "empty"
+                stopped = True
+                with pytest.raises(ReadFailure, match="^deadline$"):
+                    await read(client, "query_delivery", "A17", seconds=0.3)
+        except* ConnectError:
+            # 服务停止后，后台连接错误可能先于本地超时，由客户端退出时的任务组报告。
+            if not stopped:
+                raise
 
     asyncio.run(exercise())
 

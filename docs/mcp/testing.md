@@ -51,8 +51,10 @@ SDK v2 的 `Client(server)` 默认可以直接分发调用，跳过 JSON-RPC 封
 在 PyCharm 里打开 `tests/test_mcp.py`，运行以下三项。带着“业务状态到底写进图了吗”去看断言。
 
 - `test_real_deadline` 让真实 HTTP 请求等待 0.6 秒，客户端只等 0.1 秒。预期抛出 deadline，区别于 T30 正常回复的业务超时。
-- `test_disconnect` 先成功查一次 A17，关闭 HTTP 服务，再用原客户端重查。它必须报告失败。
+- `test_disconnect` 先成功查一次 A17，关闭 HTTP 服务，再用原客户端重查。若 0.3 秒的等待预算先耗尽，会得到 `deadline`。若操作系统先拒绝连接，SDK 的后台任务可能在退出客户端时报告包含 `ConnectError` 的异常组。两种情况下都不能返回 `empty`。
 - `test_rejected_observation` 注入错单响应和陌生状态。即使业务时钟已是 10:20，图也不能补出一条 empty 或创建工单。
+
+`except* ConnectError` 只匹配异常组里对应的连接错误。只有服务已经停止才接受这个结果。第一次查询时连接不上，或同一组里还有其他错误，测试仍会失败。
 
 ::: details 展开测试代码，查看断言位置
 <<< @/../examples/tests/test_mcp.py [tests/test_mcp.py]
