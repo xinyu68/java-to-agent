@@ -62,6 +62,27 @@ text {"order_id":"A17","status":"empty"}
 动态发现解决“服务现在提供什么”。本地模型约束“这版应用能安全处理什么”。当服务更新引入新字段或状态，应该先暴露契约变化，再决定升级还是兼容。
 :::
 
+## 把多个服务的工具交给模型之前
+
+假设履约和支付都提供一个叫 `lookup` 的工具。直接按名字放入字典会让后加入的实现覆盖前一个。模型输出里也只有一个 lookup，事后无法知道原来打算查谁。
+
+在宿主中建立受控别名表。下面只演算映射，不发出真实请求。别名来自适配配置，发送到 MCP 的仍是原始名称。
+
+```python
+approved = {
+    "delivery_lookup": ("fulfilment", "lookup"),
+    "payment_lookup": ("payments", "lookup"),
+}
+for selected in ("delivery_lookup", "lookup", "payment_lookup"):
+    print(selected, approved.get(selected))
+```
+
+中间一行是 None，宿主应拒绝。真正包装时，StructuredTool 的 name 使用受控别名，函数闭包固定当前服务与原始工具名。确认参数、结果格式与授权上下文符合约定后才把它加入候选。不要从模型参数中解析目标地址。
+
+::: details 实验 · 刷新后，模型手里的旧别名还可以调用吗？
+别名可能被撤销，也可能重新指向不同契约。执行时用当前有效的映射和权限重新核对。如果服务只增加了一个同名工具，先把它隔离到待确认清单，不能覆盖已经审核的路由。本篇[综合服务](./workshop)对未经配置的重名能力选择停止组装。
+:::
+
 ## 自己动手
 
 在 PyCharm 运行 `mcp_labs/m21_langchain.py`，把服务端改成 `make_server(only=("query_order",))`。观察失败发生在发现阶段还是业务查询阶段。再恢复服务，给请求添加 `owner`。

@@ -48,6 +48,32 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 同一次提议的重试仍关联原始编号。把每次执行尝试记作独立 attempt。模型重新提出调用时按新收到的编号处理。
 :::
 
+## 在消息进入下一轮之前做一次核对
+
+模型一次只提出一个工具的情况下，可以把一次请求和一次结果配成一对。成功和失败都沿用同一个关联编号。若下一轮错误地收到上一次的支付结果，模型可能把 paid 当作发放状态继续查询。
+
+```python [独立运行 · 在回填之前检查编号]
+def accept(proposal, reply):
+    key = proposal.get("call_id")
+    if not key or reply.get("role") != "tool" or reply.get("call_id") != key:
+        raise ValueError("结果与当前调用不匹配")
+    return reply["content"]
+
+call = {"call_id": "c2", "tool": "delivery"}
+for key in ("c2", "c1"):
+    try:
+        print(accept(call, {"role": "tool", "call_id": key, "content": "timeout"}))
+    except ValueError as error:
+        print(error)
+```
+
+```text
+timeout
+结果与当前调用不匹配
+```
+
+这里只验证配对。实际接收模型消息时，还要分别校验提议结构与响应状态。同一条消息既包含文字又含工具调用时，不能仅凭文字宣布结束。若工具操作需要继续，先处理动作并回填。若该服务只支持单一调用，就明确拒绝多调用，避免漏掉其中一项。并行场景见[按编号回填](../llm/loop)。
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a05_loop.py`。在调用处移除 `delivery`，保留 `payment`，观察输出。再将发放工具恢复。

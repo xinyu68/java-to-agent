@@ -38,6 +38,31 @@
 保留适配器输入输出，围绕父图的公开字段编写契约测试。新增状态无法表达时先更新契约，避免把未知伪装成未支付。
 :::
 
+## 给子图增加一个真正的失败出口
+
+假设数据源新增第三种情况，读取超时。原来的布尔字段只表达 True 或 False。若把超时转换为 False，父图就会把“没查到结果”解释成“未付款”。先修改公开契约，再处理预期内的异常。
+
+```python [独立运行 · 测试适配器，不需要子图实例]
+def status_of(fetch, order):
+    try:
+        internal = fetch({"id": order})
+    except TimeoutError:
+        return {"payment": "unknown"}
+    code = internal["raw"]
+    # 这两个数只代表约定好的课堂业务编码。
+    return {"payment": {1: "paid", 2: "unpaid"}.get(code, "unknown")}
+
+def timeout(payload):
+    raise TimeoutError("查询超时")
+
+for fetch in (lambda payload: {"raw": 1}, lambda payload: {"raw": 2}, timeout):
+    print(status_of(fetch, "A17"))
+```
+
+预期依次为 paid、unpaid、unknown。这里另用 1、2 表示经适配的付款业务码。原脚本里的 404 不能直接套进“未支付”。若上游删除了 raw 字段，测试应暴露 KeyError，提醒维护者接口契约变化。用笼统的异常捕获把所有问题吞成 unknown，会掩盖这类兼容性错误。
+
+**接回图时改三处。** 先改父图公开字段，将 paid 换成 payment。再让适配器只返回新的 payment 枚举值。最后在父图写清三条路由，unknown 进入受限重试或人工复核。用同一批输入分别调用子图、适配器和父图，确认对外结果没有 raw。
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a14_subgraph.py`。修改内部成功编码为 1，同时调整解码节点。检查父图输出是否改变。

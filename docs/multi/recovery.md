@@ -48,6 +48,22 @@ import MultiLab from '../.vitepress/theme/MultiLab.vue'
 不能仅靠图的检查点保证。重试前要携带由可信应用生成且稳定的业务键，外部服务在事务中检查唯一约束，重放时返回已有结果。检查点只能描述图所记录的进度。
 :::
 
+## 在途的兄弟分支谁来停
+
+前面演练了“保留成功结果”。还有一种场景，调查员正在等读取，复核分支先发现订单不匹配。即使读取稍后成功，这份材料也不能用于本次结论。此时更适合取消仍在执行的本地子任务，并等待它完成资源清理。
+
+<<< @/../examples/multi_labs/u20_cancel.py [multi_labs/u20_cancel.py]
+
+```text [右键运行 u20_cancel.py]
+(['读取收尾', '订单冲突'], True, False)
+```
+
+`started.wait()` 保证错误发生时读取确实已经拿到许可。另一个普通异常触发 TaskGroup 取消仍在等待的协程。读取分支先执行 finally，随后退出信号量上下文。离开任务组时，外层 `except*` 才收到匹配的异常。返回的两个布尔值依次表示读取任务已取消、唯一许可没有被占用。
+
+**跨进程再做一次。** 在[A2A 的取消测试](./a2a)中，先让规则助手停在等待补充日期，再发起父任务取消。查询父子两份记录，确认都已取消，最后再补交日期，验证不会多出一份交付件。这里取消的是等待中的调查。若远端已向银行提交退款，本地协程取消不会撤销银行操作，必须查询该笔业务自己的状态。
+
+参考 [Python 3.12 任务组与取消](https://docs.python.org/3.12/library/asyncio-task.html#task-groups) 和 [LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence)。
+
 ## 自己动手
 
 在 PyCharm 运行 `multi_labs/u20_recovery.py`。将发放节点改为前两次都失败，总尝试上限设为 3。保持支付查询只执行一次。再把发放改成一直失败，检查程序能否停止。

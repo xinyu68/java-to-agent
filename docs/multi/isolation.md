@@ -50,6 +50,24 @@ extra_forbidden
 为每次尝试分配独立标识。接收结果时对照当前仍在等待的尝试，使用条件更新，避免先读后写的竞争。迟到回复可以记录为诊断事件，不能覆盖已经采信的结论。
 :::
 
+## 返回结构合法，为什么还要查当前版本
+
+设第一次派发 J7，专员只看到“普通”。随后用户取消，重新发起的 J8 也恰好命中 A1。迟到的 J7 回信带着正确条款编号，仍然不能挂到 J8。更隐蔽的情况是同一个任务号 J7 被重新打开，授权已经从第 3 版变成第 4 版。
+
+```python [可独立运行 · 已验签回包与本地派发记录的比对示意]
+def current(saved, active):
+    return saved == active and active[-1] == "waiting"
+
+issued = ("J7", 3, "waiting")
+print(current(issued, ("J8", 3, "waiting")))
+print(current(issued, ("J7", 4, "waiting")))
+print(current(issued, ("J7", 3, "canceled")))
+```
+
+三个结果都是 False。issued 和 active 均来自服务端记录。回包中的 ref 负责查找派发记录，不让发送方自报“现在仍有权限”。如果确认结果要写入正式报告，用带版本和当前状态的原子更新完成最后一步，避免前一行查到可用、后一行已经撤权。
+
+在[A2A 实验](./a2a)中，先核对远端任务 ID 与 contextId，再检查预期状态与交付件。跨服务调用采用规则端专用凭据，Alice 的凭据不能直接访问规则服务。
+
 ## 自己动手
 
 在 PyCharm 运行 `multi_labs/u18_isolation.py`。尝试在主流程新增 `debug_note`，再让专员返回一个不存在的条款 A9。先预测哪些信息能出现在请求中。

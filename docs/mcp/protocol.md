@@ -49,6 +49,31 @@ Java 开发者可以把请求 id 类比为一次 RPC 关联号。它不等同于
 先检查响应是否匹配本次请求、是否存在协议错误、结果是否完整、工具是否执行成功，最后再校验业务数据和可展示范围。传输成功只证明收到了消息。
 :::
 
+## 用两个同时在途的请求练习关联
+
+当前有 `7 → A17` 和 `8 → D20` 两次查询。D20 先返回，接下来是一条工具目录变更通知，最后才收到 A17。按发送顺序把结果塞回队列会认错订单。
+
+```python [只保留本例用来关联的字段]
+pending = {7: "A17", 8: "D20"}
+frames = [
+    {"id": 8, "result": {"order_id": "D20"}},
+    {"method": "notifications/tools/list_changed"},
+    {"id": 7, "result": {"order_id": "A17"}},
+]
+for frame in frames:
+    if "id" not in frame:
+        print("另行分派", frame["method"])
+        continue
+    order = pending.pop(frame["id"])
+    assert frame["result"]["order_id"] == order
+    print(order)
+assert not pending
+```
+
+这里刻意省略外层 JSON-RPC 字段和订阅元数据，只演算关联。打印顺序是 D20、另行分派、A17。重复或未知编号在这个小程序中触发 KeyError。实际 SDK 还会区分请求、响应、错误和通知，服务端也可能发起带 id 的请求。不能照搬这个简化循环实现通用分派器。
+
+在新版[订阅流](./discovery)中，目录通知通过元数据携带订阅标识。它与工具调用的请求编号用途各异，不能拿它替某个未返回的查询补结果。
+
 ## 自己动手
 
 在 PyCharm 中运行 `mcp_labs/m04_protocol.py`。将模拟响应中的 `"id": 7` 改为 `"id": 8`，保留请求编号 7。再把两处同时改为字符串 `"req-7"`。

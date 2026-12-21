@@ -55,6 +55,25 @@ extra_forbidden
 要。审核至执行之间权限和资源状态都可能变化。每个数据服务都应核对真实调用身份与资源范围。计划只能描述意图。
 :::
 
+## 计划已经通过检查，为什么执行前还要再看一次
+
+10:20 计划中允许按顺序读取订单、支付和发放。10:21 查询支付返回 unpaid。如果执行器把旧计划当成固定脚本，接着查发放会浪费一次请求，甚至使报告误用另一条流水。
+
+```python [可独立运行 · 只在依赖满足时消费动作]
+def following(plan, facts):
+    if facts.get("payment") == "unpaid":
+        return []
+    return [name for name in plan if name not in facts]
+
+steps = ["order", "payment", "delivery"]
+print(following(steps, {"order": "A17", "payment": "unpaid"}))
+print(following(steps, {"order": "A17", "payment": "paid"}))
+```
+
+依次输出 `[]` 和 `['delivery']`。这段程序假设计划已通过动作、依赖与身份校验。实际执行仍要重新检查当前权限和剩余预算。为每个动作记录执行、跳过或阻止的原因。否则看见只读取两次时，无法分辨是正常提前结束，还是第三个动作因错误丢失。
+
+**接到 Java 服务。** 使用明确的动作枚举映射到预先注册的只读方法。订单号来自已经核对的任务对象。模型传来的描述可以帮助解释选择原因，不可直接映射成任意接口名。
+
 ## 自己动手
 
 在 PyCharm 中运行 `multi_labs/u10_execute.py`。给 `bad` 遍历的列表多加两项，一项把订单检查移到末尾，另一项把发放动作替换为 create_ticket。

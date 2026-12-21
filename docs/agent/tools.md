@@ -41,6 +41,27 @@ unavailable
 不变的工具描述可以共享。当前身份、可见资源和调用预算应在请求级绑定，避免全局可变状态造成串用。
 :::
 
+## 动态工具列表为什么应该每轮重算
+
+注册表里有查询订单、查询支付、查询发放、查找条款四个只读处理器。A17 已绑定给 Alice，任务必须先核对订单。把“程序实现过的动作”“当前角色获准的动作”和“当前证据还需要的动作”求交集。
+
+```python [独立运行 · 固定输出顺序]
+registered = ["query_order", "query_payment", "query_delivery", "search_rules"]
+grants = {"query_order", "query_payment", "query_delivery"}
+for needed in [{"query_order"}, {"query_payment", "query_delivery"}, {"search_rules"}]:
+    print([name for name in registered if name in grants and name in needed])
+```
+
+```text
+['query_order']
+['query_payment', 'query_delivery']
+[]
+```
+
+最后一步仍缺条款，但当前角色没有权限。给上层返回“缺少必要权限”或转交授权人员。另一个也会得到空列表的情况是证据已经齐全，应该正常结束。**没有工具可选时，先判断是否已经满足目标。**
+
+模型可能沿用上轮的旧选择。即使当前请求只公布查询订单，也要在分派时重新检查业务条件。到[中间件实验](./middleware)看一次真实拦截，并用调用计数验证非法请求没有到达处理器。
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a06_tools.py`。给输入增加一个整数参数 `limit`，默认 5，范围 1 到 20。传入字符串 `"5"` 和数字 21。

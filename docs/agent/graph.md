@@ -41,6 +41,25 @@
 每个字段都有保留、合并和脱敏成本。只放后续还要使用的值。连接池、客户端和密钥应由运行环境提供。
 :::
 
+## 用两种视角看同一张图
+
+在 `a10_graph.py` 末尾追加下列代码。每次 stream 都会**重新执行一次图**，所以这里特意选了无写操作的查询。真实写任务不要为了换一种日志格式而重复执行。
+
+```python
+start = {"order": "A17", "answer": ""}
+print(list(graph.stream(start, stream_mode="updates")))
+print(list(graph.stream(start, stream_mode="values")))
+```
+
+```text [依次为节点增量和各阶段快照]
+[{'query': {'answer': '已扣款'}}]
+[{'order': 'A17', 'answer': ''}, {'order': 'A17', 'answer': '已扣款'}]
+```
+
+只看 updates 时，节点没返回 order，因此这一行里找不到订单号。values 能显示更新前后完整状态。如果任务规模很大，持续记录完整状态会增加存储开销，还可能把原文或用户资料复制进日志。排错时可以用一份合成输入，逐步检查允许公开的字段。
+
+LangGraph 用 super-step 描述一组可以一起运行的节点。先把进入该步的状态交给节点，等更新汇合后再进入下一步。单节点例子中这和顺序函数很像。到了[并行汇合](./parallel)，同一执行步的两次写入就需要明确的[合并规则](./state)。
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a10_graph.py`。添加 `format_result` 节点，在原回答前拼上订单编号。

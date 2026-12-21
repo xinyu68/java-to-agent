@@ -58,6 +58,25 @@ action_denied
 以上是拓展阅读，本篇的实验不需要额外安装这几套框架。对照同一笔 P40，比起记忆不同框架的类名，更值得追踪谁收到了付款信息、谁选择 A2、谁负责最终答复。
 :::
 
+## 角色边界也要能做回归测试
+
+P40 的交易调查已经收集到“预售、已付款、发放查空”。现在有两份候选交接材料。一份含所有查询记录，另一份只含核验过的商品类别。要证明第二份就够用，可以做一次**无关字段扰动**。换掉订单编号、付款流水和内部备注，再观察规则专员得到的材料。
+
+```python [可单独运行]
+def for_policy(order):
+    if (order["payment"], order["delivery"]) != ("paid", "empty"):
+        raise ValueError("还不能委派")
+    return {"kind": order["kind"]}
+
+record = {"order": "P40", "kind": "预售", "payment": "paid", "delivery": "empty"}
+other = {**record, "order": "P41", "note": "仅供交易组"}
+assert for_policy(record) == for_policy(other) == {"kind": "预售"}
+```
+
+把第二条的 delivery 改为 timeout，会在委派前失败。第一组变化证明多余信息没有进入这个投影，第二组证明被裁掉的字段仍参与前置判断。这里假定两份材料都来自已经鉴权的可信服务，角色拿到的输出本身不能证明来源可信。
+
+在[综合项目](./workshop)的 test_supervisor_boundaries 中，还会记录每次调用者、候选能力和实际输入。若某天重构为了方便把整个 facts 塞给规则专员，接口返回可能仍然正确，边界测试会先失败。
+
 ## 自己动手
 
 在 PyCharm 运行 `multi_labs/u13_roles.py`。给规则角色的任务字典手动加入一个 payment 字段，看看能否利用它读取支付状态。

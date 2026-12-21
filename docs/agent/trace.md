@@ -36,6 +36,27 @@
 对预算执行原子预留，失败就不启动新调用。完成后按实际用量结算，并处理超时未返回时的占用。
 :::
 
+## 在途查询怎样停，怎样证明停了
+
+在 PyCharm 运行 `try_agent_runtime.py`。这条异步实验复用订单工具和判定规则。它与 `/cancel` 处理的等待审批任务分开，便于观察真正仍在等待的协程。只读请求单步允许两次尝试，整个任务默认最多消耗五次读取。选择器与工具等待都受总时限约束。
+
+<<< @/../examples/try_agent_runtime.py#budget [try_agent_runtime.py · 计数与超时]
+
+```text [四次运行，保留关键轨迹]
+review ['query_order#1', 'query_payment#1', 'query_delivery#1', 'search_rules#1']
+blocked ['blocked']
+unknown ['query_order#1', 'query_payment#1', 'query_delivery#1', 'read_timeout', 'query_delivery#2', 'read_timeout']
+cancel ['query_order#1', 'query_payment#1', 'closed', 'cancelled']
+```
+
+第三条里已经花掉四次读取，还剩一次。发放已经连续超时两次，因此直接停在 unknown。不能把余额用在查询条款上，因为关键的发放事实仍然缺失。第四条里，付款工具刚进入等待，就收到了调用方的取消。
+
+::: details 取消实验为何用 Event，不靠 sleep 猜测时机？
+<<< @/../examples/try_agent_runtime.py#cancel [try_agent_runtime.py · 在付款读取中取消]
+
+先等待 entered，再发出 cancel，最后 await 子任务。finally 记下 closed，外层捕获后记录 cancelled 并继续抛出。断言后续没有发放和规则调用。远程调用即使本地已取消，也可能在对端执行完毕，应按请求号核对。参见 [asyncio 的取消与超时](https://docs.python.org/3.12/library/asyncio-task.html#task-cancellation)。
+:::
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a24_trace.py`。把任务预算改为 0.004。再把第二次输入从 430 提高到 1430。

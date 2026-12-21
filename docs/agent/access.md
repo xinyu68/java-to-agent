@@ -44,6 +44,23 @@ not_found
 单独定义客服角色、可访问范围和审计记录。不要接受一个随意覆盖 owner 的请求参数。创建与批准也可以按风险拆分角色。
 :::
 
+## 让同一个测试覆盖所有旁路
+
+先用 demo-a 创建一个等待复核的任务，复制它的编号。用 demo-b 读详情、轨迹和 SSE，再尝试批准和取消。最后换回 demo-a 检查原任务。只断言状态码不够，还要证明任务没有被推进。
+
+```python [沿用 tests/test_agent.py 的 client 与 open_case]
+def test_no_side_effect(client):
+    task = open_case(client)
+    before = client.get(task + "/trace").json()
+    bob = {"X-Demo-Key": "demo-b"}
+    response = client.post(task + "/resume", headers=bob, json={"decision": "approve"})
+    assert response.status_code == 404
+    assert client.get(task + "/trace").json() == before
+    assert client.get(task).json()["status"] == "review"
+```
+
+这里省略请求头会默认切到课堂 Alice，有意保留了方便本机教学的行为。实际部署必须拒绝缺失身份，并将任务读取权、提出建议权、批准权分别建模。跨部门审批还要检查是否允许申请人自批。根据任务号查到历史记录后，再以当前权限决定哪些字段可以展示。
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a23_access.py`。增加一次 Bob 提交同意的请求，再让 Alice 查看任务。

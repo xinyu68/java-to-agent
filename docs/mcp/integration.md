@@ -53,6 +53,20 @@
 200 说明 HTTP 这一次请求得到了成功响应。业务字段仍然要按契约解释。当前 TIMEOUT 只能转换成 timeout，不能把它视为空记录，更不能由此生成异常工单。
 :::
 
+## 对照两个例子的“不存在”分支
+
+订单编号 `N00` 格式合法，却不存在。`mcp_labs/m17_integration.py` 的模拟 HTTP 服务用 `MISSING` 表示，适配器映射到 `not_found`。综合项目的读取顺序更严格，先核实订单存在且可见，再决定是否读取发放。两份代码不能只看工具名就直接互换。
+
+| Java 响应或现象 | 契约适配 | 对上层的约束 |
+|---|---|---|
+| `orderId=D20, deliveryState=SENT` | 返回 `order_id=D20, status=sent` | 仍核对是否与发出请求的编号一致 |
+| `deliveryState=TIMEOUT` | 生成 timeout | 不自动判为未发放 |
+| `deliveryState=MISSING` | 教学适配器返回 not_found | 接入综合服务前需明确映射到不可见或读取失败 |
+| 未知枚举 | DTO 校验失败 | 隔离新值并升级调用契约 |
+| HTTP 请求本身未完成 | 无法构造可信结果 | 按传输错误处理 |
+
+把下面这道题交给 Java 与 Python 两端各写一个测试。提交 A17 的查询，模拟响应却携带 D20 和合法状态 SENT。预期应为读取失败，模型看不到 D20 的正文。再给正确响应加入一个内部备注字段，输出仍只允许公开的订单号和状态。这样同时验证了关联与字段最小化。
+
 ## 自己动手
 
 在 PyCharm 中运行 `mcp_labs/m17_integration.py`。将 D20 对应的 SENT 临时改成一个契约外的 DELAYED。调用后先查看 `result.is_error`，再观察结构化数据。

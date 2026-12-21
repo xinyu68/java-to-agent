@@ -47,6 +47,19 @@ rejected
 优先保存简单可序列化值。数据库连接和模型客户端在运行环境创建。升级状态结构前应验证旧快照可读，并限制对存储的写权限。
 :::
 
+## 选对恢复入口，避免重跑第一步
+
+假设浏览器刷新后保留的是业务任务号，数据库里已有同一线程的快照。先调用 `graph.get_state(config(task))`，观察三个字段。`values` 是已写入的业务事实，`next` 是调度器之后打算运行的节点，`interrupts` 表示需要外部输入的中断。
+
+| 快照 | 正确动作 | 如果选错 |
+|---|---|---|
+| 有复核中断 | 核对人和任务后传 `Command(resume=...)` | 重新传初始问题可能产生另一轮调查 |
+| 没有中断，next 是 ticket，已确认故障原因 | 检查外部回执后同线程 `invoke(None, cfg)` | 再传批准会混淆业务决定和节点重试 |
+| next 为空，终态 ticketed | 返回当前结果 | 重启一次无意义的业务动作 |
+| 查不到记录 | 检查库位置、线程归属、过期时间 | 不应自动猜测某笔订单最近的线程 |
+
+调试时在 `tests/test_agent.py` 的 test_crash_after_commit 中断在重启后的断言处。对同一 cfg 取 `list(app.get_state_history(cfg))`，比较最新快照与前一条。历史用于定位，直接拿旧 checkpoint 继续运行会重放后面的步骤，先隔离所有写操作。参见 [LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence)。
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a17_checkpoint.py`。在第二次连接中打印 `graph.get_state(cfg).next`，再把线程名改成 `a18`。

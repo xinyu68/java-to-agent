@@ -46,6 +46,28 @@ A17 的输出看不出问题。T30 在旧逻辑里同样转入 review，修复�
 保留脱敏任务编号、节点、工具状态、证据版本、首次偏离点和修复前后测试。避免把完整订单或敏感对话放进共享记录。
 :::
 
+## 上游返回 200 却不能执行，怎样回放
+
+模型服务发来一个看似完整的 query_payment，响应状态却是 incomplete。如果只从输出中找到第一个函数名就执行，会把中断的回答当成授权动作。另一个常见问题是 arguments 只有半个左花括号，直接解析会抛出异常。
+
+<<< @/../examples/agent/selection.py [agent/selection.py · 两个入口共用的检查]
+
+在 PyCharm 运行 `try_agent_failures.py`。它让本机 OpenAI SDK 读取合成 HTTP 响应，走和 `try_agent.py` 相同的选择器，不调用付费服务。
+
+```text
+ok query_payment
+partial stop
+broken stop
+extra stop
+wrong stop
+```
+
+- partial 保留完整函数名，只把顶层状态换成未完成。不能只看函数看起来是否合理。
+- broken 是损坏的 JSON。extra 的 JSON 可解析，却夹带了本来不许模型传的 owner。
+- wrong 提议写操作。它不在本轮允许集合里。另有测试覆盖拒答和重复调用。
+
+在真实环境先记录模型修订、协议、终止原因、候选工具名、响应项目类型和失败阶段。用虚构值重建最小样本，保留字段形状和顺序，去掉凭据、私有正文和订单信息。先在回放里复现，再决定是否需要重新发起模型请求。这里的检查只适用于本篇**无参数单次读取**。有参数的工具需换成自身的严格 Schema。
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a27_debug.py`。先把 `broken` 中的 timeout 单独分支为 unknown，再给两种输入加断言。

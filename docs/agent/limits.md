@@ -40,6 +40,36 @@ deadline
 明确每一层的总尝试次数。若两层都尝试三次，最坏有九次下游调用。把预算集中在一处，记录实际请求数。
 :::
 
+## 已经等在网络上，谁负责把任务停下来
+
+先给任务 2 秒总预算，每次选路与读取各限 0.5 秒。已用 1.8 秒才发出下一次请求，即使单次还允许 0.5 秒，也只剩约 0.2 秒可等。若只在发请求前比一次时间，卡住的调用仍可能继续等待。
+
+```python [异步服务内调用 · 传入返回协程的 read 函数]
+import asyncio
+
+async def bounded_read(read, deadline):
+    loop = asyncio.get_running_loop()
+    if loop.time() >= deadline:
+        return "deadline"
+    try:
+        async with asyncio.timeout_at(min(deadline, loop.time() + 0.5)):
+            return await read()
+    except TimeoutError:
+        return "unknown"
+```
+
+外层用同一个事件循环的 `loop.time() + 2` 创建绝对截止时间，所有尝试共享它。`TimeoutError` 也可能由下游先抛出，示例统一视为未知。`CancelledError` 应让它继续向外传播。对同步阻塞函数，协程取消不保证底层线程或远端操作已经停下，客户端和下游也需各自的超时控制。
+
+在 PyCharm 运行 `try_agent_runtime.py`，对照[执行轨迹](./trace)与[完整服务](./workshop)。请依次找出三件事。
+
+1. 选到未授权动作时，真正的工具调用次数是否为零。
+2. 只读重试时，第二次读取是否再次扣除预算，最终有没有把未知写成 empty。
+3. 外部主动取消时，查找工具的 finally 清理记录，再看任务是否向调用方传播取消。
+
+::: details 思考 · 取消之后马上重发相同请求安全吗？
+只读也要看限额和数据时效。写入必须先凭幂等键核对之前的结果。客户端断开、协程取消和业务操作回滚是三个独立事件。
+:::
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a07_limits.py`。传入两个不同查询，令 `limit=1`。再把第二个改成第一个的副本。

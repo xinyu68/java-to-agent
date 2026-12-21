@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agent.flow import build, config, initial
+from agent.selection import select_read
 
 
 def selector(client, model):
@@ -23,8 +24,7 @@ def selector(client, model):
                    if name in allowed],
             parallel_tool_calls=False, tool_choice="required", store=False,
         )
-        calls = [item for item in reply.output if item.type == "function_call"]
-        return calls[0].name if len(calls) == 1 else "stop"
+        return select_read(reply, allowed)
 
     return choose
 

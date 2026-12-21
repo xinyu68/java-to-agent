@@ -54,6 +54,20 @@ Host 得到 unavailable
 Host 在注册时保留服务来源和远端工具名称。展示给模型时可以使用不同别名，执行时再映射到对应的 Client 与原始名称。不能让后加载的同名工具悄悄覆盖之前的工具。
 :::
 
+## 把一条问题拆成三份可观察记录
+
+A17 的发放查询在客户端显示超时。模型供应商、宿主、MCP Server 和 Java 服务各自都有日志。若只按订单号查，同一笔订单的补查、用户重试和后台任务会混在一起。
+
+```text [教学关联记录，时间相对同一请求开始]
+  0 ms  host   trace=t5  model_call=c7  tool=query_delivery
+ 12 ms  client trace=t5  target=fulfilment  rpc_id=7
+ 18 ms  server trace=t5  upstream_request=u9  operation=delivery_read
+```
+
+`c7` 用于把结果回给模型，`7` 用于关联此次 JSON-RPC 往返，`u9` 能在业务日志中定位这次下游请求。`trace=t5` 是应用额外建立的关联关系，需要在边界处主动传递或记录映射。换一条连接后 JSON-RPC 编号可以再次出现，不能独自当成业务幂等键。
+
+假如第三行完全没有出现，先核对 Host 是否批准、工具是否列出、请求有没有通过认证。若已有下游成功记录而宿主未收到结果，检查返回路径与剩余时限。不要把没有看到回包记录为业务未执行。
+
 ## 自己动手
 
 在 PyCharm 中运行 `mcp_labs/m03_architecture.py`。把第三次调用改成 `host("B01", enabled=False)`，然后只看最后一组的日志。

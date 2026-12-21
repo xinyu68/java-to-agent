@@ -41,6 +41,22 @@ denied {'payment': 'paid'}
 它只需要与当前决策有关的字段。服务端保留订单和身份绑定，缩小暴露范围，也减少跨轮传输和过期数据。
 :::
 
+## 哪些值可以写进任务状态
+
+现在收到两条消息，用户说“昨晚已付款”，支付服务刚返回 `unpaid`。混进同一个 `status` 字段后，谁最后写入谁就可能决定结果。可以先按来源拆开。
+
+```python [独立运行 · 区分主张和事实]
+request = {"order": "A17", "claim": "昨晚已付款"}
+facts = {"payment": {"value": "unpaid", "source": "payment_api", "revision": 3}}
+proposal = {"name": "delivery"}
+allowed = {"delivery"} if facts["payment"]["value"] == "paid" else set()
+print(proposal["name"] in allowed, request["claim"], facts["payment"]["value"])
+```
+
+输出 `False 昨晚已付款 unpaid`。这是单独构造的冲突样本。用户描述要保留，便于进一步核对支付渠道或交易号。不能把付款记录改成 paid，也不能宣布用户一定没付过钱。
+
+沿用 Java 工程里的职责边界，入参对象表达用户诉求，服务层上下文绑定可信身份，查询结果记录时间与来源，执行日志保留允许或拒绝的原因。后续模型可以建议下一步，但只有通过业务校验的工具结果能更新事实。
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a03_parts.py`。构造 `Context("A17", set())`。再把 `refund` 加进允许集合，但不要注册实现。

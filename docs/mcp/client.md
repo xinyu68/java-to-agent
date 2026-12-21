@@ -38,6 +38,29 @@ delivery 2026-07-28
 能力声明说明能否调用这类方法。工具清单才给出具体名称、说明与参数结构。真实调用还要通过服务端授权与输入校验。
 :::
 
+## 当第二页永远请求不完
+
+假设服务端给出三页响应，返回的下一页游标依次是 `p2`、`p3`、`p2`。前文的最小循环只检查 None，遇到这种异常会继续重复请求。实际调用方需要在预算内停止，避免无限占用连接或模型动作。
+
+```python [可独立运行 · 手工模拟服务端游标]
+pages = {None: "p2", "p2": "p3", "p3": "p2"}
+seen = set()
+cursor = None
+while True:
+    if cursor in seen or len(seen) >= 32:
+        print("目录无效", len(seen))
+        break
+    seen.add(cursor)
+    cursor = pages[cursor]
+    if cursor is None:
+        print("目录完整")
+        break
+```
+
+输出 `目录无效 3`。把 p3 对应的值换成 None，输出 `目录完整`。32 是课堂程序自定的页数上限。游标由服务器产生，客户端原样回传，不尝试自行递增。还应给整轮发现设置总时限，避免每页都刚好慢于预期。
+
+在 `mcp_workshop/reader.py` 中对照 `discover`。它先检查循环和页数，再把已审核工具纳入集合。若第二页失败，不发布这轮半成品。下一步要决定何时放弃旧目录，见[动态发现](./discovery)。
+
 ## 自己动手
 
 在 PyCharm 中运行 `mcp_labs/m11_client.py`。在 `main` 定义之前注册第二个无参只读工具，然后对名字列表排序再打印。

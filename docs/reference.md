@@ -190,6 +190,22 @@ outline: [2, 2]
 
 ## 第六篇 Agent 实验环境与复现 {#agent}
 
+### 从问题定位实验
+
+所有入口都可以在 PyCharm 中右键运行。沿用旧脚本文件名，网页插入新章后按文件名定位。默认使用合成数据。可先看页面推演，不用配置模型。
+
+| 要验证的行为 | 对应入口 | 验收点 |
+|---|---|---|
+| [固定和自适应检索](./agent/agentic-rag) | `try_agentic_rag.py` | 缺少商品类型时追问，超时不冒充查空 |
+| [中间件与运行上下文](./agent/middleware) | `try_middleware.py` | 实际运行 LangChain，模型消息回放 |
+| [并发状态归并](./agent/state) | `try_graph_merge.py` | 多分支结果与冲突处理 |
+| [旧偏好重放](./agent/memory) | `try_agent_memory.py` | 跨店隔离，撤回后旧版本不能复活 |
+| [在途取消和重试](./agent/trace) | `try_agent_runtime.py` | 先清理资源，取消后不再读下一项 |
+| [SDK 异常回放](./agent/debug) | `try_agent_failures.py` | 未完成响应和非法参数都停止执行 |
+| [Dify 对照](./agent/dify) | `try_dify.py` | HTTPX 本地回放，不依赖 Dify 账号 |
+
+`try_agentic_rag.py` 的独立选修开关是 `TUTORIAL_AGENTIC_RAG=1`，还需 `OPENAI_MODEL` 和 `OPENAI_API_KEY`。只对这个文件单独配置。开启后会向模型端发送合成任务信息，可能计费。默认没有该开关。
+
 1. **只阅读**　从[什么是 Agent](./agent/intro)开始。五个实验使用页面内的数据。可以直接操作[工具循环](./agent/loop)、[状态更新](./agent/state)、[条件路由](./agent/routing)、[重启恢复](./agent/recovery)和[三种路径对比](./agent/evaluation)，无需登录或启动本机服务。
 2. **在 PyCharm 运行**　将[新版配套工程](/workshop.zip)解压到新文件夹。用 File → Open 打开含 `pyproject.toml` 的 document-workshop 目录，选择 Python 3.12 虚拟环境。打开根目录 `requirements.txt`，通过缺失依赖提示安装。可对照[解释器设置](./basics/pycharm)和[依赖管理](./engineering/dependencies)。不要把裸脚本单独拖进一个没有依赖的工程。
 3. **开始练习**　右键运行 `agent_labs/a01_intro.py`。在默认配置中保留将项目内容根目录加入 PYTHONPATH，供 `from agent` 和 `from rag` 使用。先单独运行 `verify_agent.py` 验收，预期最后显示“工单数 1”。跨进程练习 `a19_recovery.py` 会创建两个临时子进程，首次加载依赖需要等几秒。
@@ -209,6 +225,8 @@ outline: [2, 2]
 
 ## 第七篇 MCP 实验环境与复现 {#mcp}
 
+**两个本机实验。** 用基础解释器运行 [try_mcp_discovery.py](./mcp/discovery)，比较 Alice 和 Bob 的目录，以及收到变更后的刷新。再运行 [try_mcp_remote.py](./mcp/remote-auth)，分别看凭据无效、资源不匹配、缺权限和工具拒绝。脚本使用本机回环和合成身份，未连接企业授权平台。旧的 `mcp_labs` 文件名保持不变。
+
 **只想看懂一次工具调用**　从[什么是 MCP](./mcp/intro)读起，打开[架构](./mcp/architecture)、[报文回放](./mcp/protocol)、[参数校验](./mcp/schema)、[传输对照](./mcp/http)和[故障模拟](./mcp/reliability)五个互动实验。页面使用合成样本和已采集的报文，浏览器不需要连接你的本机工具。
 
 **先跑通项目**　从[下载包](/workshop.zip)解压出新的 document-workshop 文件夹，在 PyCharm 用 File → Open 打开包含 pyproject.toml 的根目录，选择 Python 3.12 虚拟环境。打开根目录 `requirements.txt`，通过依赖提示安装。遇到解释器或包问题可查看[环境配置](./basics/pycharm)和[依赖管理](./engineering/dependencies)。保持 PyCharm 将项目内容根目录加入 PYTHONPATH，以便复用 agent、rag、mcp_workshop。避免将自己的文件命名为 mcp.py。
@@ -224,7 +242,7 @@ outline: [2, 2]
 
 前五项使用临时进程或临时端口，无需先启动最后一项。默认练习不要求密钥、真实订单或 Codex 账户。固定服务只监听回环地址，默认模拟 Alice。其他本机进程也可能访问它，切勿放入私有数据。
 
-**可选适配器**　[第 21 章](./mcp/langchain)的 `try_mcp_adapter.py` 还需要 `adapter/requirements.txt`。它使用 Beta 版 LangChain 集成。普通练习不需要这组额外依赖。
+**可选适配器**　[第 23 章](./mcp/langchain)的 `try_mcp_adapter.py` 还需要 `adapter/requirements.txt`。它使用 Beta 版 LangChain 集成。普通练习不需要这组额外依赖。
 
 | 症状 | 对应章节 |
 |---|---|
@@ -237,6 +255,16 @@ outline: [2, 2]
 第七篇按 [MCP 2026-07-28 规范](https://modelcontextprotocol.io/specification/2026-07-28)和[官方 Python SDK v2](https://py.sdk.modelcontextprotocol.io/)编写。验证环境为 Python 3.12.13、mcp 2.4.0、LangGraph 1.3.4 和 LangChain 1.7.0。另用 Inspector CLI 2.20.0 与隔离的 Codex CLI 0.153.4 验证了本机 HTTP 工具调用。授权实验使用课堂令牌，未连接生产认证系统或付费模型。
 
 ## 第八篇 多智能体协作与评测 {#multi}
+
+| 练习 | PyCharm 入口 | 运行条件 |
+|---|---|---|
+| [技能换版与下线](./multi/loader) | `try_skill_snapshot.py` | 基础依赖，仅读取随包样本和临时副本 |
+| [长任务执行控制](./multi/harness) | `try_harness.py` | 临时数据库，两个子进程先后执行 |
+| [Deep Agents](./multi/deepagents) | `try_deepagents.py` | 单独创建 Python 3.12 环境，安装 `deep_lab/requirements.txt`，无需模型密钥 |
+| [并行任务取消](./multi/recovery) | `multi_labs/u20_cancel.py` | 用章内脚本观察取消和清理顺序 |
+| [A2A 双服务](./multi/a2a) | `verify_a2a.py` | 本机两个独立进程，临时端口和数据库，验证交接、补充输入与取消 |
+
+`try_harness.py` 和 `verify_a2a.py` 请运行完整文件，不要在 Python Console 逐行粘贴启动子进程的代码。Deep Agents 使用脚本化的模型消息，工具和子图实际执行。对比实验涉及的版本与验证边界见各章。
 
 **在手机上先试一次。** 从[三种架构的取舍](./multi/choice)入手，依次体验[上下文预算](./multi/compression)、[技能加载](./multi/loader)、[计划调整](./multi/replan)、[三种分工方式](./multi/supervisor)和[故障模拟](./multi/recovery)。模拟器在浏览器内运行，输入只用于当前练习。
 

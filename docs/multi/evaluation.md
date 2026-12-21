@@ -52,6 +52,40 @@
 把硬约束、必要证据和允许的变化分别定义。硬约束失败单独报告。对相同样本重复运行，保留每次结果、运行条件和失败轨迹，不挑最好的一次。从系统日志取工具事件，不依赖模型自述。
 :::
 
+## 让一个本来通过的样本故意退化
+
+从“两个角色都答对”很难看出评审是否发挥作用。先固定材料和所有读取步骤，只让最后一名评审员选择 hold，观察证据分与结果分如何变化。把下方程序保存到配套工程顶层运行，复用已有的本地 MCP 服务。
+
+```python [在 PyCharm 新建 review_probe.py]
+import asyncio
+from mcp import Client
+from mcp_workshop.server import make_server
+from multi_case.bench import score
+from multi_case.team import inspect_order
+
+async def pause(role, options, context):
+    return "hold" if role == "reviewer" else options[0]
+
+async def main():
+    async with Client(make_server("alice")) as client:
+        for chooser in ({}, {"pick": pause}):
+            row = await inspect_order(client, "A17", 20, "team", **chooser)
+            print(row["status"], score([row], ["A17"], ["review"]))
+
+asyncio.run(main())
+```
+
+```text
+review (True, True)
+hold (False, True)
+```
+
+两个布尔值分别检查状态是否命中、证据链是否满足标注。第二行的证据仍然充分，变化发生在评审决策。这一题清楚地告诉我们，盲目增加检索数量无法修复这种失败。若产品认可“保守转人工”也是有效结果，需要提前定义哪些题允许这样做，并单列人工复核率及耗时。
+
+::: details 追问 · 怎样判断增加评审究竟帮了谁？
+按同一请求编号连接单角色和团队结果。分别列出单角色失败而团队成功、单角色成功而团队失败的题，再看两组多花的调用与人工复核次数。对权限泄露、错误写入等高风险样本单独验收，不能用其他题的提升抵消。
+:::
+
 ## 自己动手
 
 先在 PyCharm 运行 `multi_labs/u22_evaluation.py`，加入一个重复回包和一个未知订单。然后运行工程根目录的 `verify_multi.py`，观察开发题和预留题的分母。

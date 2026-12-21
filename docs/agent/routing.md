@@ -45,6 +45,33 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 对这个脚本可验证每轮减少一个待查项。开放模型还要限制重复的工具参数、总轮数和耗时，保留退出原因。
 :::
 
+## 限制循环时，先解释每条退出路径
+
+将上面的 payment 读操作临时改成返回 unpaid，仍然保留回到 plan 的边。打断点观察更新序列。
+
+```text [未付款的路径]
+{'plan': {'route': 'payment'}}
+{'read': {'facts': {'payment': 'unpaid'}}}
+{'plan': {'route': 'finish'}}
+```
+
+三个状态更新只包含一次读取。若故意让 read 返回空字典，下一次 plan 会继续提议 payment。此时提高 `recursion_limit` 只能推迟报错。需要把“读完但没得到结果”表示为明确观察，并把连续重试次数或截止时间纳入条件。
+
+在 PyCharm 把下面的代码追加到原实验末尾。它刻意给正常的五步链路一个过低的图步数上限，验证异常出口。运行后恢复原来的 paid 和 read 实现。
+
+```python
+from langgraph.errors import GraphRecursionError
+
+try:
+    app.invoke({"facts": {}}, {"recursion_limit": 2})
+except GraphRecursionError:
+    print("图未完成，检查最后一次状态更新")
+```
+
+::: details 面试追问 · 图上限触发时，能把已经查到的付款事实当作最终回答吗？
+可以在有可靠记录的前提下披露已经验证的部分，并标注缺失信息。不能推断发放成功或失败。正常收尾、业务拒绝、预算耗尽和图异常要分别统计，避免误把中止计入成功。
+:::
+
 ## 自己动手
 
 在 PyCharm 中运行 `agent_labs/a12_routing.py`。将 read 中支付结果改为 `unpaid`，再把 facts 更新改成只返回最新键并恢复 paid，观察区别。

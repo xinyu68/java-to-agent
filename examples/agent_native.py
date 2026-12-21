@@ -3,6 +3,7 @@ import json
 import os
 
 from agent.domain import READS, choices, execute, verdict
+from agent.selection import select_read
 
 PURPOSE = {
     "query_order": "核实订单是否可见和商品类型",
@@ -38,10 +39,7 @@ def model_policy(client, model):
             input=json.dumps(prompt, ensure_ascii=False), tools=tools,
             parallel_tool_calls=False, tool_choice="required", store=False,
         )
-        calls = [item for item in response.output if item.type == "function_call"]
-        if len(calls) != 1 or json.loads(calls[0].arguments) != {}:
-            return "stop"
-        return calls[0].name
+        return select_read(response, allowed)
 
     return pick
 

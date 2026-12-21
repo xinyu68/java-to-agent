@@ -63,8 +63,8 @@ def test_wrong_tool():
 
 def test_choice():
     client = Mock()
-    call = SimpleNamespace(type="function_call", name="query_delivery")
-    client.responses.create.return_value = SimpleNamespace(output=[call])
+    call = SimpleNamespace(type="function_call", name="query_delivery", arguments="{}")
+    client.responses.create.return_value = SimpleNamespace(status="completed", output=[call])
     result = run(selector(client, "mock"))
     client.responses.create.assert_called_once()
     assert result["status"] == "wait"
@@ -151,7 +151,9 @@ def test_native_observations():
     client = Mock()
     names = ["query_order", "query_delivery", "query_payment", "search_rules"]
     client.responses.create.side_effect = [
-        SimpleNamespace(output=[SimpleNamespace(type="function_call", name=n, arguments="{}")])
+        SimpleNamespace(status="completed", output=[
+            SimpleNamespace(type="function_call", name=n, arguments="{}")
+        ])
         for n in names
     ]
     status, facts = investigate(model_policy(client, "mock"))
