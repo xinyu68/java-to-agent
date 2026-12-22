@@ -41,16 +41,38 @@ def test_request_id_is_local():
     async def check():
         await asyncio.gather(index("A", "# 标题"), index("B", "不要记录文档内容"))
         assert request_id.get() == "-"
+        await check_nested()
+        assert request_id.get() == "-"
 
     try:
         asyncio.run(check())
     finally:
         logger.removeHandler(handler)
         logger.setLevel(previous)
-    rows = {row["request_id"]: row for row in map(json.loads, out.getvalue().splitlines())}
-    assert rows["A"]["event"] == "parsed"
-    assert "ValueError" in rows["B"]["trace"]
+    rows = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert len(rows) == 4
+    for pair in (rows[:2], rows[2:]):
+        good, bad = sorted(pair, key=lambda row: row["request_id"])
+        assert (good["request_id"], good["event"]) == ("A", "parsed")
+        assert "trace" not in good
+        assert (bad["request_id"], bad["event"]) == ("B", "parse_failed")
+        assert "ValueError" in bad["trace"]
     assert "不要记录文档内容" not in out.getvalue()
+
+
+# region nested
+async def check_nested():
+    token = request_id.set("outer")
+    try:
+        await index("A", "# 标题")
+        assert request_id.get() == "outer"
+        await index("B", "不要记录文档内容")
+        assert request_id.get() == "outer"
+    finally:
+        request_id.reset(token)
+
+
+# endregion nested
 
 
 # region mock

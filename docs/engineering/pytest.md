@@ -10,7 +10,9 @@
 <<< @/../examples/engineering/importer/parser.py [importer/parser.py]
 :::
 
-<<< @/../examples/engineering/test_e12_parser.py [engineering/test_e12_parser.py]
+在 PyCharm 创建一个空目录，按[包结构](./layout)将上面几行放到 `importer/parser.py`，在 `importer` 旁边建 `test_parser.py`。确认当前解释器已安装 pytest。在 **Settings** 搜索 **Default test runner** 选择 pytest，右键测试文件选择 **Run pytest**。
+
+<<< @/../examples/engineering/test_e12_parser.py#basic [engineering/test_e12_parser.py]
 
 | 用例输入 | 通过条件 |
 |---|---|
@@ -18,13 +20,41 @@
 | 标题和正文用 `\n` 分隔 | 返回 `("指南", "说明")` |
 | 两行用 `\r\n` 分隔 | 读文件时换行被统一，返回同一元组 |
 
-第一组 3 条，第二组 2 条，整份文件的预期结果是 `5 passed`。表里前三条抛异常正是测试通过的条件。
+第一组 3 条，第二组 2 条，目前这两组的预期结果是 `5 passed`。表里前三条抛异常正是测试通过的条件。
 
 ## 为什么每个用例彼此独立
 
 `parametrize` 把多组输入展开为独立用例。`pytest.raises` 围住预期会出错的那一行，`match` 检查异常说明。`tmp_path` 是 pytest 按函数参数名注入的夹具，每个测试得到独立临时目录。可以把夹具理解为准备测试资源的工厂。
 
 假设有人把解析器改成只检查 `# ` 前缀。此时第三个输入会被接受，报告中出现 `DID NOT RAISE`，表示预期抛出的异常没有出现。另四个用例仍然可以通过。
+
+## 五条都通过，正文里的换行还在吗
+
+先只看 `"# 指南\r\n说明"`。标题和正文之间的分隔符在解析时就被取走了。无论文件读取时是否转换了换行，正文都只有两个字。这个例子无法回答“多行代码上传后，正文内部是否仍有原来的换行”。
+
+把输入改成 `"# A\r\n甲\r\n乙"`，按以下约定设计一条测试。① 直接传字符串要保留正文内部的字符。② 作为文本文件读取时接受统一换行。③ 需要保留内部 CRLF 时，先按字节读出再解码。三次都要验证标题为 A。
+
+先在自己的 `test_parser.py` 里写断言。文件用 `write_bytes` 写入，避免平台对写入的换行再做一次转换。
+
+::: details 参考测试 · 把第一处差异固定下来
+<<< @/../examples/engineering/test_e12_parser.py#newline [engineering/test_e12_parser.py]
+:::
+
+| 输入途径 | 刚传给 `parse` 的值 | 返回的正文 | 字符数 |
+|---|---|---|---|
+| 原始字符串 | `'# A\r\n甲\r\n乙'` | `'甲\r\n乙'` | 4 |
+| `read_text` | `'# A\n甲\n乙'` | `'甲\n乙'` | 3 |
+| `read_bytes` 后 `decode` | `'# A\r\n甲\r\n乙'` | `'甲\r\n乙'` | 4 |
+
+`read_text` 默认按通用换行规则读取，先把 `\r\n` 和单独的 `\r` 转成 `\n`。原始字符串那一路，`partition("\n")` 切出的首段是 `"# A\r"`，标题清理时去掉了末尾的 `\r`。`body.strip()` 只清理两端，内部的 `\r\n` 仍在。三种输入都能提取正确标题，正文却不同。
+
+### 练一次从失败报告回到代码
+
+1. 把练习里的 `assert from_text == ("A", "甲\n乙")` 暂改为 `assert from_text == direct`。右键 Debug 这个测试，停在断言前。
+2. 观察 `repr(from_text[1])` 和 `repr(direct[1])`，失败报告里的 `At index 1 diff` 指向元组的第二个元素。进一步比较 `repr(source.read_text(encoding="utf-8"))` 和 `repr(raw)`，能看到调用 `parse` 前差异已出现。
+3. 恢复预期。整份配套 `test_e12_parser.py` 现在应显示 `6 passed`。
+
+这项测试只涉及正文内部换行。若要求下载后每个字节都和上传时一致，应另存原始字节。解析会丢掉标题标记和首尾空白，无法从解析结果可靠地还原完整文件。[解码实战](./debug)还会检查正文看起来一样、首字节却不同的输入。
 
 ## 用异步测试证明只有失败项被重放
 
@@ -62,7 +92,7 @@ def test_only_heading():
     assert parse("# 指南") == ("指南", "")
 ```
 
-本章解析器允许先录入标题。补上用例后应有 6 个测试结果。如果发布时要求正文，单独在发布环节校验。
+本章解析器允许先录入标题。在六条配套用例后补上这一条应有 7 个测试结果。如果发布时要求正文，单独在发布环节校验。
 :::
 
-延伸阅读 · [pytest 参数化](https://docs.pytest.org/en/stable/how-to/parametrize.html)
+延伸阅读 · [pytest 参数化](https://docs.pytest.org/en/stable/how-to/parametrize.html) · [tmp_path 夹具](https://docs.pytest.org/en/stable/how-to/tmp_path.html) · [文本读取中的 newline](https://docs.python.org/zh-cn/3.12/library/functions.html#open)

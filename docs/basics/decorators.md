@@ -64,11 +64,76 @@ API
 
 ## 验证调用顺序
 
-在 `return decorate`、`return wrapped` 和 `start = ...` 依次放断点，调用 `find` 两次。前两个断点各命中一次，第三个命中两次。这个装饰器针对同步函数，包装异步函数时要在包装体中真正 `await`，否则只测到了协程对象的创建时间。
+先在 PyCharm 新建文件，自己写出能包住 `find` 的同步计时器。先实现不带标签的 `@timed`，再尝试 `@timed("检索")`。关键在于把 `label` 放在工厂参数里，`func` 放在装饰器参数里，真正调用时才收到 `keyword`。写好后对照 `basics/b14_decorators.py`。
+
+把示例末尾的 `print(find(keyword="接口"))` 替换为下面三行，保持它们在 `if __name__ == "__main__":` 中的缩进。第二次故意传入与类型注解不符的值，测试业务代码报错时包装器怎么做。
+
+```python
+print(find("部署"))
+print(find(None))
+print("查询结束")
+```
+
+先预测哪一行不会打印。将 `return decorate`、`return wrapped` 和 `start = ...` 依次设为断点，右键 **Debug**。
+
+| 位置 | 命中次数 | 此时手里有什么 |
+|---|---|---|
+| `return decorate` | 1 | 标签“检索” |
+| `return wrapped` | 1 | 标签和待包装的原函数 |
+| `start = ...` | 2 | 两次的位置参数分别为 `("部署",)`、`(None,)` |
+| `finally` 内的 `print` | 2 | 一次正常返回，一次有异常待抛出 |
+
+::: details 验收 · 为什么“查询结束”没有打印
+第一次有一条耗时记录，调用方打印 `['部署']`。第二次执行 `None in "接口规范"` 会抛 `TypeError`。Python 在异常离开 `wrapped` 前执行 `finally`，所以仍有第二条耗时记录。调用方收到这个异常，后续的 `print("查询结束")` 不会运行。错误输出和普通输出可能在控制台交错。
+
+要保留原行为，`try` 中要有 `return func(...)`，而 `finally` 中只做记录。把 `return` 写在 `finally` 里会覆盖已有返回值，还可能吞掉原异常。如果日志代码自己又抛错，调用方也可能只看到新的错误。
+:::
+
+::: details 自测 · 计时器放到 decorate 里、wrapped 外面，两次调用测到的分别是什么？
+起点在函数定义时只取了一次。每次都从注册时刻累积到本次结束，两次调用之间的空闲时间也被计入了。单次耗时要在每次进入包装器时重新取起点。
+:::
 
 ## 为什么装饰器换个位置，路由就漏了日志
 
-先做一个只有“保存函数”和“按路径取函数”的小型路由表。两个端点都用 `async def` 声明。调用它们会得到协程对象，`await` 让当前协程等待结果。本例用 `asyncio.run` 在独立脚本里启动异步入口，`asyncio.sleep(0)` 模拟一次主动让出执行权。
+这次仍然只用同步函数。想象一个极简的 Web 框架。定义接口时先把某个函数存进字典，收到请求后再按路径取出来调用。现在要记录每次访问草稿的操作。为什么手工执行 `draft()` 能看到日志，从字典里取出函数执行却没有日志？
+
+<<< @/../examples/basics/b14_registration.py [basics/b14_registration.py]
+
+```text
+False
+进入
+退出
+1
+1
+```
+
+把最初的函数叫作 `raw`。上面的定义相当于先后完成两次调用，`draft = audit(get("/draft")(raw))`。装饰器表达式从上到下求值，包装函数时从下到上应用。
+
+| 执行步骤 | 字典里保存的对象 | 当前函数名最终指向 |
+|---|---|---|
+| `get("/draft")(raw)` | 原函数 `raw` | 这一层返回 `raw` |
+| `audit(raw)` | 仍然是 `raw` | 新函数 `wrapped` |
+
+在 `routes[path] = func` 处打断点，执行完模块里的函数定义后，再停到第一处 `print`。可以在 **Evaluate Expression** 里检查 `routes["/draft"] is draft.__wrapped__`，结果为 `True`。`@wraps` 保留了名字，所以只比较 `__name__` 分不出这两个对象。
+
+::: details 动手修复 · 只移动一行，让路由调用也有一对日志
+让 `@get` 在上面，`@audit` 紧贴函数定义。这样先把原函数包装好，再登记这个包装器。
+
+```python
+@get("/draft")
+@audit
+def draft():
+    return 1
+```
+
+重新运行完整脚本。第一行变为 `True`，接下来两次都是“进入、退出、1”。再把 `draft` 内的 `return 1` 改为 `raise ValueError("已撤回")`，只保留最后一次路由调用，验证抛错前也有“退出”。
+:::
+
+等学到 [FastAPI 的路由注册](../fastapi/routing) 时，再用真实请求验证。`@app.get(...)` 会把路径、HTTP 方法和端点函数登记到框架中，字典只模拟了保存函数这一步。若要让自定义装饰器也参与请求，要确保框架登记了包装函数，并用 `@wraps` 保留原签名的查找线索。授权等请求级逻辑还可以使用[依赖注入](../fastapi/depends)。
+
+## 选修 · 等待异步端点完成
+
+初次学习可以在同步实验处停下。学过[协程与事件循环](../engineering/asyncio)后，再右键运行 `basics/b14_routes.py`。这次两个端点都用 `async def` 声明。直接调用会得到协程对象，`await` 让当前协程等待结果。本例用 `asyncio.run` 在独立脚本里启动异步入口，`asyncio.sleep(0)` 模拟一次主动让出执行权。
 
 <<< @/../examples/basics/b14_routes.py [basics/b14_routes.py]
 
@@ -82,7 +147,7 @@ True False
 1
 ```
 
-`audit("外层")` 接收配置，返回负责接收函数的 `decorate`。`decorate` 再创建异步包装器 `wrapped`。`get(path)` 返回的 `register` 把此刻收到的函数写进字典，并原样返回它。定义阶段，装饰器表达式从上到下求值，随后把结果从下到上应用到原函数。
+`audit("外层")` 接收配置，返回负责接收函数的 `decorate`。`decorate` 再创建异步包装器 `wrapped`。和同步示例一样，`get(path)` 返回的 `register` 把此刻收到的函数写进字典，并原样返回它。
 
 把原始函数暂时记为 `docs_raw` 和 `draft_raw`，两组定义等价于下面的嵌套调用。
 
@@ -98,28 +163,10 @@ draft = audit("漏记")(get("/draft")(draft_raw))
 
 直接调用 `await draft(limit=1)` 会打印“漏记”，因为当前变量绑定到包装器。通过路由访问却仍然拿到之前存下的原始函数。这也是只在单元测试中直接调用端点函数可能遗漏的问题。
 
-### 和 FastAPI 的关系
-
-FastAPI 的 `@app.get(...)` 会在定义期间登记路径、HTTP 方法和端点函数。真正收到请求时，框架匹配路由、处理参数与依赖，再调用已登记的端点。示例的字典只模拟了保存端点的过程。想让异步包装器参与请求处理，应让路由装饰器接收到包装好的函数，并通过 `@wraps` 保留指向原函数的 `__wrapped__`，方便框架检查原签名。授权等请求级逻辑也可以用框架的依赖机制表达。
-
 ::: details 自测 · 在 PyCharm 将 return await func(...) 改成 return func(...)，日志还能表示函数执行完成吗？
-不能。包装器直接返回内层协程对象，`finally` 会过早执行，调用方可能拿到协程，还会遇到未等待协程的警告。恢复 `await` 后，再把 `draft` 上方两个装饰器对调，第一行应变为 `True True`，输出 1 前出现“进入 漏记”和“退出 漏记”。
+不能。包装器直接返回内层协程对象，`finally` 会过早执行，调用方可能拿到协程，还会遇到未等待协程的警告。用同步版 `timed` 直接包住此处的异步函数，也只计入了创建协程的时间。
+
+恢复 `await` 后，再把 `draft` 上方两个装饰器对调，第一行应变为 `True True`，输出 1 前出现“进入 漏记”和“退出 漏记”。检查路由表与函数名是否指向同一对象，再确认这个对象能等到业务结果。两项都满足才算通过。
 :::
 
-[Python 函数定义与装饰顺序](https://docs.python.org/zh-cn/3.12/reference/compound_stmts.html#function-definitions) · [FastAPI 路径操作装饰器](https://fastapi.tiangolo.com/zh/tutorial/first-steps/)
-
-::: details 自测 · 计时器放到 decorate 里、wrapped 外面，两次调用测到的分别是什么？
-起点在函数定义时只取了一次。每次都从注册时刻累积到本次结束，两次调用之间的空闲时间也被计入了。单次耗时要在每次进入包装器时重新取起点。
-:::
-
-## 自己动手
-
-在 `basics/b14_decorators.py` 增加 `print(find("部署"))`。调试时先验证注册次数，再观察两次查询使用的 `keyword`。
-
-把一次调用改成 `find(None)`，观察耗时记录和异常。怎样确保记录耗时不会吞掉错误？
-
-::: details 展开参考解法与验收结果
-保留 `try` 中的 `return func(...)`，`finally` 只记录日志，不写 `return`。错误输入产生 `TypeError`，仍应看到一条耗时记录。把返回放在 `finally` 会掩盖先前的异常。
-:::
-
-延伸阅读 · [functools.wraps](https://docs.python.org/zh-cn/3.12/library/functools.html#functools.wraps)
+延伸阅读 · [Python 函数定义与装饰顺序](https://docs.python.org/zh-cn/3.12/reference/compound_stmts.html#function-definitions) · [functools.wraps](https://docs.python.org/zh-cn/3.12/library/functools.html#functools.wraps) · [FastAPI 路径操作装饰器](https://fastapi.tiangolo.com/zh/tutorial/first-steps/)

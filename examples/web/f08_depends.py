@@ -22,9 +22,20 @@ def documents(name: Annotated[str, Depends(reader)]):
     return {"reader": name}
 
 
-with TestClient(app) as client:
-    assert client.get("/documents").status_code == 422
-    assert client.get("/documents", headers={"X-Reader": "guest"}).status_code == 403
-    result = client.get("/documents", headers={"X-Reader": "alice"})
-    print(result.json(), calls)
-    assert calls == ["guest", "alice"]
+def verify():
+    calls.clear()
+    with TestClient(app) as client:
+        assert client.get("/documents").status_code == 422
+        assert client.get("/documents", headers={"X-Reader": "guest"}).status_code == 403
+        result = client.get("/documents", headers={"X-Reader": "alice"})
+        assert result.json() == {"reader": "alice"}
+        print(result.json(), calls)
+        assert calls == ["guest", "alice"]
+        again = client.get("/documents", headers={"X-Reader": "alice"})
+        assert again.json() == result.json()
+        print(again.json(), calls)
+        assert calls == ["guest", "alice", "alice"]
+
+
+if __name__ == "__main__":
+    verify()

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 # region core
+# region inputs
 class Filter(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tags: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
@@ -18,6 +19,7 @@ class Search(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=1)
     where: Filter
+# endregion inputs
 
 
 @dataclass(frozen=True)
@@ -110,5 +112,23 @@ def verify():
 # endregion verify
 
 
+# region migration
+def check_upgrade():
+    url = "/libraries/3/search"
+    with TestClient(app, headers={"X-Reader": "alice"}) as client:
+        body = {"query": "接口"}
+        failed = client.post(url, params={"limit": 30}, json=body)
+        assert failed.status_code == 422
+        paths = sorted(item["loc"] for item in failed.json()["detail"])
+        assert paths == [["body", "where"], ["query", "limit"]]
+        print(failed.status_code, paths)
+
+        fixed = client.post(url, params={"limit": 20}, json={**body, "where": {}})
+        assert fixed.status_code == 200 and fixed.json() == [{"title": "接口规范"}]
+        print(fixed.status_code, fixed.json())
+# endregion migration
+
+
 if __name__ == "__main__":
     verify()
+    check_upgrade()

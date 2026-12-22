@@ -19,6 +19,17 @@ Content-Type: application/json
 
 查询参数从 URL 读出，页码是字符串。`search` 只返回 `items`，调用方得到的列表中没有页码。
 
+先考虑一份看似方便的实现。假设 `response` 已经收到且状态为 200，原样返回 `response.json()["items"]` 有什么风险？在 PyCharm 新建 `shape.py`，不需要 HTTP 客户端就能复现问题。
+
+```python
+for payload in ({"items": []}, {"items": ["接口"]}, {"items": "接口"}):
+    print(list(payload["items"]))
+```
+
+前两行是 `[]` 和 `['接口']`。第三行却是 `['接', '口']`。字符串也可以迭代，业务层可能把两个字当成两篇文档。即使把函数返回值标成 `list[str]`，Python 也不会自动在返回时检查类型。换成 `payload.get("items", [])` 还会把缺少字段伪装成查无结果。
+
+下面的脚本用 [Pydantic 模型](./models) 声明响应中**必须**有 `items` 数组，数组里的每一项必须能通过字符串校验。这个模型只关心检索结果，额外的 `page` 按默认策略忽略。将它保存为 `e08_httpx.py`，右键 Run。需要当前解释器已安装 `httpx` 和 `pydantic`。
+
 <<< @/../examples/engineering/e08_httpx.py [engineering/e08_httpx.py]
 
 ## 按三层处理失败
@@ -29,15 +40,33 @@ Content-Type: application/json
 
 `params=` 生成 URL 查询串，`json=` 负责编码 JSON 请求体，`headers=` 设置请求头。请求多个资源时用同一个 Client 复用连接池，并用 `with` 关闭资源。接真实接口时保留 `search`，替换构建 Client 的配置。
 
-## 把三个结果放在同一张表里
+## 先看六次调用的输出
+
+```text
+['接口']
+[]
+('items',) list_type
+('items',) missing
+请求超时
+状态码 503
+```
 
 | 输入 | 在哪里中断 | 调用者看到什么 |
 |---|---|---|
 | 接口 | 正常读取 `items` | `['接口']` |
+| 空 | 数组合法，命中数为 0 | `[]` |
+| 错型 | `items` 是字符串 | `('items',) list_type` |
+| 缺键 | 响应体是 `{}` | `('items',) missing` |
 | 慢 | `client.post` 内抛读取超时 | `请求超时` |
 | 故障 | 已有响应，`raise_for_status` 抛异常 | `状态码 503` |
 
 “慢”会立刻结束，因为替身主动抛出异常。这里验证的是调用方如何处理超时，没有测试真实网络需要等待多久。
+
+### 调试时该停在哪一行
+
+给 `search` 的三行分别打断点，观察从调用到失败经历了几步。用 `word == "故障"` 作为断点条件，第二行的 `response.status_code` 为 503。继续执行后直接进入 `HTTPStatusError` 分支，根本没有解析 `items`。换成 `word == "慢"`，连 `response` 都没有赋值。换成 `"错型"`，前两步均完成，最后一步才出现 `ValidationError`。
+
+本例的上游始终发送有效 JSON。若响应为 200 但返回 HTML，`response.json()` 在建模前就会失败。处理这类错误时要保留状态和响应类型，避免把整份响应写入日志。工作中可把断点顺序变成排查顺序，先看是否拿到响应，再看状态，最后看结构。
 
 ## 相同的请求换成异步客户端
 
@@ -105,17 +134,24 @@ asyncio.run(main())
 [超时分类](https://www.python-httpx.org/advanced/timeouts/) · [连接池限制](https://www.python-httpx.org/advanced/resource-limits/) · [环境变量](https://www.python-httpx.org/environment_variables/)
 
 ::: details 自测 · 删掉 raise_for_status()，“故障”会进入哪个分支？
-503 响应体可以解析为字典，但只有 `detail`。读取 `["items"]` 时会抛出 `KeyError`，外层两个异常分支都接不住。错误会被误判为缺字段，丢失最有用的状态语义。
+503 响应体可以解析为字典，但只有 `detail`。`SearchResponse` 会把它当成缺少 `items` 的成功响应，报 `missing`。这会和“缺键”得到同样的输出，丢失上游不可用的关键信息。
 :::
 
 ## 自己动手
 
 在 PyCharm 调试 `e08_httpx.py`，给 `simulate` 打断点。展开 `request.url` 和 `request.content`，核对 URL 与请求体各自携带的参数。
 
-新增 `"空"` 输入，模拟服务器返回 `{"items": []}`。再删除 `items` 字段，观察两种结果是否应该相同。
+让模拟服务器对 `"坏元素"` 返回 `{"items": ["接口", null]}`。预判错误路径指向数组还是某个元素。再把响应状态改成 503，确认判断顺序。
 
 ::: details 展开参考解法与验收结果
-空数组是合法的“没有匹配”。缺少键会引发 `KeyError`，表示上游契约发生变化。可以使用带 `items: list[str]` 必填字段的 Pydantic 模型，将第二种结果变成结构清晰的校验错误。
+在 `simulate` 的默认返回前补一个分支，并将 `"坏元素"` 追加到循环里的查询词。
+
+```python
+if query == "坏元素":
+    return httpx.Response(200, json={"items": ["接口", None]})
+```
+
+200 时输出 `('items', 1) string_type`，索引 1 指向第二项。把 200 改为 503 后应只输出 `状态码 503`。这两个结果可以分别纳入后面的[传输替身测试](./mock)。
 :::
 
 延伸阅读 · [HTTPX 传输层与 MockTransport](https://www.python-httpx.org/advanced/transports/) · [超时类型](https://www.python-httpx.org/advanced/timeouts/)

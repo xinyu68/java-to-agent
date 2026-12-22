@@ -64,6 +64,22 @@ for params in [{}, {"limit": "2"}, {"limit": 0}, {"limit": 51}, {"limit": ""}]:
 
 ## 一次请求有四个输入位置
 
+现在给检索接口加两个需求。只查指定读者可见的库，筛选条件归入 `where`，以后可以再加分类。`web/f04_contract.py` 是另一个独立应用。先看它和上一个应用哪里不兼容。
+
+| 输入 | 初版 `f04_params.py` | 新版 `f04_contract.py` |
+|---|---|---|
+| 路径中的 3 | `library_id: int` | `library: Annotated[int, Path(gt=0)]` |
+| 查询串 | `limit` 可取 1 到 50 | `limit` 可取 1 到 20，两版默认都是 10 |
+| 请求头 | 不读取读者名 | 必传 `X-Reader`，绑定到 `x_reader` |
+| JSON | `query` 和可省略的 `tags` | `query` 和必填的 `where`，`tags` 移入 `where` |
+| 响应 | 回显收到的参数 | 返回命中的标题列表 |
+
+在 PyCharm 把下面两类复制到新的练习文件。先导入 `from typing import Annotated` 和 `from pydantic import BaseModel, ConfigDict, Field`。单独构造 `Search(query="接口", where={})`，在断点展开 `where.tags`，你会看到空列表。
+
+<<< @/../examples/web/f04_contract.py#inputs [web/f04_contract.py]
+
+`where: Filter` 后面没有默认值，所以外层对象不能缺。内层的 `tags` 自己有默认值，所以 `"where": {}` 能通过。`extra="forbid"` 还会拒绝留在外层的旧字段 `tags`。Spring 中把扁平 DTO 改成嵌套 DTO 时，客户端也得一起改。
+
 右键运行 `web/f04_contract.py`，第一行输出 `[{'title': '接口规范'}]`。这次要在 3 号库中，按标题和标签共同筛选，最多取一条。把请求拆开看，空行以上是请求行和头，下面是唯一的消息体。
 
 ```http
@@ -78,6 +94,38 @@ Content-Type: application/json
 <<< @/../examples/web/f04_contract.py#binding [web/f04_contract.py]
 
 `Path` 对应 3，`Query` 对应 1，`Header` 默认把下划线替换成连字符。`criteria` 是唯一的模型体，FastAPI 在这里推断为 Body。请求体直接放 `query` 和 `where`。若显式声明 `criteria: Annotated[Search, Body(embed=True)]` 并从 fastapi 导入 `Body`，就要多包一层 `{"criteria": ...}`。已经上线的客户端需要同步升级。
+
+上面的路由片段省略了存储和输出模型，先把 `load("alice", 3)` 当作读出一条带“后端”标签的《接口规范》。`select_notes` 要求标题包含关键词且所有指定标签都命中。`View` 只允许输出标题。`X-Reader` 是测试客户端设置的教学请求头，真实身份验证见[文档权限](./auth)。
+
+### 同一个客户端为什么突然收到两个错误
+
+先在初版的 `with` 块末尾加一次请求，保留原有 URL。然后把同一行请求放进新版 `verify` 的 `with` 块。先预测两个响应，再看结果。
+
+```python
+r = client.post(url, headers={"X-Reader": "alice"}, params={"limit": 30}, json={"query": "接口"})
+print(r.status_code, r.json())
+```
+
+初版会回显 `limit=30` 和 `tags=[]`。新版在进入 `search` 前返回 422。把 `limit` 改成 20 能解决哪一个错误？如果只把 `where` 写成空数组，会遇到什么？
+
+::: details 查看逐项修复和可重复运行的断言
+下方是新版脚本末尾的实验。`TestClient` 的 `headers=` 为这组请求设置共同的读者名。`paths` 排序仅用于稳定比较，不代表服务器按此顺序检查。
+
+<<< @/../examples/web/f04_contract.py#migration [web/f04_contract.py]
+
+```text
+422 [['body', 'where'], ['query', 'limit']]
+200 [{'title': '接口规范'}]
+```
+
+1. `["query", "limit"]` 指向 URL 中的 30，改成 20 后只剩请求体错误。
+2. `["body", "where"]` 指向缺少的对象。传入 `[]` 仍会失败。用 `{}` 让内层生成默认空列表，表示不额外筛标签。
+3. 把客户端初始化中的 `headers=...` 去掉，修好的请求会在 `["header", "x-reader"]` 失败。只改 JSON 无法补齐请求头。
+
+这次仅修复了请求。成功响应已经改成列表，旧调用方若还用 `r.json()["limit"]` 就会在客户端出错。下一节继续沿 [loc 定位嵌套字段](./constraints)。
+:::
+
+### 换成上传请求时
 
 第二个操作把标题和文件合在一个 `multipart/form-data` 请求中。测试客户端用 `data={"title": "草稿"}` 与 `files={"file": ("a.txt", b"API!")}`，自动产生分隔标记。返回的 `41504921` 是前四个字节的十六进制。
 
@@ -95,4 +143,4 @@ Content-Type: application/json
 在函数末尾加入 `offset: Annotated[int, Query(ge=0)] = 0`，响应中增加 `"offset": offset`。发送 `client.post(url, params={"offset": -1}, json={"query": "接口"})`，错误路径应是 `["query", "offset"]`。
 :::
 
-延伸阅读 · [请求体](https://fastapi.tiangolo.com/zh/tutorial/body/) · [查询参数校验](https://fastapi.tiangolo.com/zh/tutorial/query-params-str-validations/)
+延伸阅读 · [请求体](https://fastapi.tiangolo.com/zh/tutorial/body/) · [查询参数校验](https://fastapi.tiangolo.com/zh/tutorial/query-params-str-validations/) · [嵌套模型](https://fastapi.tiangolo.com/tutorial/body-nested-models/) · [请求头映射](https://fastapi.tiangolo.com/tutorial/header-params/)

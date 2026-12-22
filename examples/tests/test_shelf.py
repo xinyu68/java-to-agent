@@ -73,10 +73,42 @@ def test_no_wildcards_or_spoofing(client):
     assert client.get("/documents?offset=1").json() == []
 
 
+# region reopen
 def test_reopen(tmp_path):
     path = tmp_path / "persist.sqlite3"
     with TestClient(create_app(path)) as client:
         response = client.post("/documents", headers=ALICE, json={"title": "A", "body": "B"})
         assert response.status_code == 201
+        key = response.json()["id"]
+        bad = client.post("/documents", headers=ALICE, json={"title": "  ", "body": "C"})
+        assert bad.status_code == 422
     with TestClient(create_app(path)) as client:
-        assert client.get("/documents", headers=ALICE).json() == [{"id": 1, "title": "A"}]
+        url = f"/documents/{key}"
+        detail = client.get(url, headers=ALICE)
+        assert detail.status_code == 200
+        assert detail.json() == {"id": key, "title": "A", "body": "B"}
+        assert client.get(url, headers=BOB).status_code == 404
+        assert client.get("/documents", headers=ALICE).json() == [{"id": key, "title": "A"}]
+
+
+def test_new_file_starts_empty(client):
+    response = client.get("/documents")
+    assert response.status_code == 200
+    assert response.json() == []
+# endregion reopen
+
+
+# region crlf
+def test_download_after_reopen(tmp_path):
+    path = tmp_path / "upload.db"
+    raw = "第一行\r\n第二行\r\n".encode("utf-8-sig")
+    with TestClient(create_app(path)) as client:
+        response = client.post("/documents/upload", headers=ALICE, files={"file": ("guide.md", raw)})
+        assert response.status_code == 201
+        assert response.json()["title"] == "guide"
+        key = response.json()["id"]
+    with TestClient(create_app(path)) as client:
+        response = client.get(f"/documents/{key}/download", headers=ALICE)
+        assert response.status_code == 200
+        assert response.content == "第一行\r\n第二行\r\n".encode("utf-8")
+# endregion crlf

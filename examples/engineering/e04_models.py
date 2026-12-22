@@ -9,10 +9,11 @@ class DocumentIn(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
-doc = DocumentIn.model_validate({"title": "  检索  ", "pages": "3"})
-print(doc.title, doc.pages, type(doc.pages).__name__)
-try:
-    DocumentIn.model_validate({"title": " ", "pages": 0, "typo": True})
-except ValidationError as exc:
-    for problem in exc.errors():
-        print(problem["loc"], problem["type"])
+if __name__ == "__main__":
+    doc = DocumentIn.model_validate({"title": "  检索  ", "pages": "3"})
+    print(doc.title, doc.pages, type(doc.pages).__name__)
+    try:
+        DocumentIn.model_validate({"title": " ", "pages": 0, "typo": True})
+    except ValidationError as exc:
+        for problem in exc.errors():
+            print(problem["loc"], problem["type"])

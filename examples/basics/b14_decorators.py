@@ -21,4 +21,5 @@ def find(keyword: str) -> list[str]:
     return [t for t in ["接口规范", "接口测试", "部署"] if keyword in t]
 
 
-print(find(keyword="接口"))
+if __name__ == "__main__":
+    print(find(keyword="接口"))

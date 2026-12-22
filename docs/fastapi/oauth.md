@@ -1,8 +1,10 @@
 # OAuth2、JWT 与 RBAC 权限系统
 
-蓝队的编辑服务写入《采购指引》，蓝队查询服务读到了它。此时 Redis 已经缓存了内容。绿队拿到同一个文档编号，能否读到刚才的缓存？
+蓝队的编辑服务写入《采购指引》，蓝队查询服务读到了它。此时文档已经进入缓存。绿队拿到同一个文档编号，能否读到刚才的内容？
 
 带着这个问题，把[上一章的教学令牌](./auth)、[异步事务](./async-orm)和[缓存](./cache)放进同一个本机服务。先预测三类拒绝分别发生在哪一层，再打开项目单步调试。
+
+**本章换成租户共享文档。** 上一章的访问者是个人，读取键包含租户、用户名、编号。这里调用者是客户端应用，允许同租户中有读权限的应用共享文档。先做一次无数据库的权限计算，再到临时 SQLite 和 FakeRedis 上验证实际请求。真实 Redis 属于选修环境。
 
 ## 先分清这里有四种判断
 
@@ -54,6 +56,32 @@ print(result.status_code, response.status_code)
 
 编辑角色有两个操作，本次只申请了读权限。交集只含 `read`。申请令牌成功，写入仍被拒绝。换成 `blue-reader` 直接申请 `write`，在申请环节就会得到 `400 invalid_scope`。
 
+### 先在空文件写出判定条件
+
+假设令牌已经通过验证，客户端和角色由服务端查到。用 `current` 表示当前角色权限，用 `granted` 表示令牌授权范围，用 `required` 表示接口所需权限。先自己写 `allowed`，再验证下面三个问题。
+
+| 当前角色可用 | 令牌写明 | 接口要求 | 应允许吗 |
+|---|---|---|---|
+| read、write | read | write | 否，申请时主动缩小范围 |
+| read | read、write | write | 否，签发后角色权限改变 |
+| read | read、write | read | 是，仍有读取资格 |
+
+::: details 运行三个断言，再给接口加上两个必需范围
+```python
+def allowed(current: set[str], granted: str, required: set[str]) -> bool:
+    effective = current.intersection(granted.split())
+    return required <= effective
+
+
+assert not allowed({"read", "write"}, "read", {"write"})
+assert not allowed({"read"}, "read write", {"write"})
+assert allowed({"read"}, "read write", {"read"})
+assert not allowed({"read"}, "read write", {"read", "write"})
+```
+
+`<=` 对集合表示“是子集”。如果只写 `bool(required & effective)`，最后一个断言会失败，因为只有一项满足时交集也可能非空。把这个结果对照 `extension/identity.py` 末尾的 `authorize`，其中 `required.scopes` 来自当前路由的 `Security` 声明。
+:::
+
 ## 第二次推演，为什么不能相信自己解出来的 JSON
 
 下面是便于阅读的载荷示意。时间用相对关系表示，真实值是以秒计的整数。
@@ -99,7 +127,41 @@ green-reader  → docs:run:green:7 → 查 tenant=green 且 id=7 → 404
 <<< @/../examples/extension/service.py [extension/service.py]
 :::
 
-这个小服务只允许追加文档，标题在同租户内唯一。先提交整批数据再返回编号。读取时数据库会话结束后才写缓存。缓存暂时不可用仍能读主库，响应头 `X-Lab-Cache` 会提示问题。若业务允许在线编辑或删除，就要额外考虑失效与并发写入，不能照搬当前策略。
+这个小服务只允许追加文档，标题在同租户内唯一。先提交整批数据再返回编号。读取时数据库会话结束后才写缓存。若业务允许在线编辑或删除，就要额外考虑失效与并发写入，不能照搬当前策略。
+
+## 在原令牌有效期内撤掉写权限
+
+用同一枚蓝队编辑令牌先写入，再读一次预热缓存。此时只撤去当前角色的 `write`，**不重新签发**。几秒内依次发起写入、蓝队读取、绿队读取。三次结果应该是 403、200 命中缓存、404。若重新取令牌，就无法判断旧令牌是否仍能绕过最新权限。
+
+在 PyCharm 打开 `tests/test_web_foundations.py`，右键 `test_role_change_with_warm_cache` 选 **Debug**。在 `extension/identity.py` 的 `effective = ...` 和 `extension/service.py` 的 `key = ...` 打断点。先观察 `required.scopes` 和交集，再看哪些请求会执行到缓存键。案例只改变进程内测试映射，`monkeypatch` 会在用例结束时恢复。
+
+::: details 参考用例与断点观察
+下面两个实验共用 `from fastapi.testclient import TestClient`、`from extension import identity`、`from extension import service as shared` 和 `from verify_extension import headers`。`headers` 负责向本机 `/token` 发起申请并返回 Bearer 请求头。`tmp_path` 与 `monkeypatch` 由 pytest 提供。
+
+<<< @/../examples/tests/test_web_foundations.py#role [tests/test_web_foundations.py]
+
+新标题 B 没有重复，仍返回 403。此时写接口尚未调用 `save_batch`。同一个客户端再读 A，`read` 仍在交集中，可以取到已有缓存。绿队也有 `read`，继续向后查时却使用绿队自己的缓存键和 SQL 条件。
+:::
+
+### 怎么证明蓝队第二次没查数据库
+
+只看两次响应的标题无法知道有没有重复查询。现在保留真实的 SQLite 查询，用 `AsyncMock(wraps=...)` 给 `find_document` 记次数。先猜蓝队查两次、绿队查一次会得到几次数据库查找。
+
+::: details 运行 test_tenant_lookup_count，查看每次传入的租户与编号
+在前一段的导入基础上加 `from unittest.mock import AsyncMock`。要替换的是 `extension.service` 里实际使用的函数名。
+
+<<< @/../examples/tests/test_web_foundations.py#lookup [tests/test_web_foundations.py]
+
+`call.args[0]` 是会话，切片 `[1:]` 只保留租户和文档编号。应有两条记录，蓝队首次读取与绿队读取各一条。蓝队第二次直接命中缓存。若缓存键漏了租户，绿队可能读到蓝队数据，绿队的查库记录也会消失。
+:::
+
+### 单独验证缓存不可用
+
+运行 `tests/test_extension.py` 的 `test_failed_cache_falls_back_to_database`。这个测试让缓存的读、写都抛出连接异常，主库保持正常。`read` 捕获读异常后继续执行带租户条件的查询，取到记录后尝试写缓存，写也失败，于是响应仍可返回文档并带 `X-Lab-Cache: unavailable`。
+
+::: details 如果只有缓存 get 出错，响应头还一定是 unavailable 吗？
+不一定。在测试副本里把 `("get", "set")` 换成 `("get",)`。此时读缓存失败，数据库查到文档后写缓存成功，当前实现会标记 `miss`。观察写缓存前后的断点，改正断言再重跑。因此仅看 `miss` 无法区分键不存在和第一次读取异常。需要统计读故障时应在读异常分支另记指标。
+:::
 
 ## PyCharm 验收
 
@@ -157,4 +219,4 @@ assert api.post(path, headers=writer, json=forged).status_code == 422
 最后一次故意使用有写权限的编辑身份，隔离请求体校验这一项变量。再给绿队增加编辑身份，创建一条绿队文档，让归档服务读取其编号，预期 404。配套的 `tests/test_extension.py` 还覆盖过期、错误受众、错误签发者、令牌缩权和缓存异常。
 :::
 
-延伸阅读 · [OAuth 2.0 客户端凭据](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4) · [OAuth 安全最佳实践](https://www.rfc-editor.org/rfc/rfc9700.html) · [JWT 最佳实践](https://www.rfc-editor.org/rfc/rfc8725.html) · [PyJWT API](https://pyjwt.readthedocs.io/en/stable/api.html)
+延伸阅读 · [FastAPI 的 SecurityScopes](https://fastapi.tiangolo.com/advanced/security/oauth2-scopes/) · [OAuth 2.0 客户端凭据](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4) · [OAuth 安全最佳实践](https://www.rfc-editor.org/rfc/rfc9700.html) · [JWT 最佳实践](https://www.rfc-editor.org/rfc/rfc8725.html) · [PyJWT API](https://pyjwt.readthedocs.io/en/stable/api.html)

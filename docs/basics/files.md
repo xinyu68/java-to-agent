@@ -30,7 +30,7 @@ True
 
 `partition` 只切开第一个换行，`_` 接收不再使用的分隔符。正文开头还剩一个换行，`strip()` 会把它和结尾换行一起移除。`encoded` 的类型是 `str`，最后一行先把它解析回字典，才能比较内容。
 
-下面的工程版把输入换成真实文件，并在字典里多保存一个 `source` 字段。
+上面约定输入一定有合法标题。要处理用户随手上传的文件，先按[字符串与标题解析](./strings)校验第一行。下面把输入换成真实文件，并在字典里多保存一个 `source` 字段。
 
 ## 选择文件路径的基准
 
@@ -51,9 +51,93 @@ True
 
 ## 一个常见的覆盖事故
 
-`open("index.json", "w")` 会先清空已有文件。如果序列化中途失败，之前的索引也丢了。对需要保留的数据，先写同一目录下的临时文件，写完关闭后再替换目标文件。多进程同时写时还要解决并发访问，后面会换成数据库。
+上面的 `index.json` 是第一次创建。改成更新文件后，假设磁盘里已有标题 A，这次想写入带标签的 B。标签用集合去重，代码里出现了 `{"tags": {"DB"}}`。Python 标准库的 JSON 编码器默认无法处理集合，写入会失败。旧记录还能读出来吗？
 
-## 一份带中文、逗号和换行的 CSV
+### 在临时目录复现
+
+在 PyCharm 新建 `overwrite.py`，只在临时目录做下面的实验。先猜旧文件在哪一行失去内容，再在 `json.dump` 那一行打断点。
+
+```python
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "index.json"
+    path.write_text('{"title": "A"}', encoding="utf-8")
+    try:
+        with path.open("w", encoding="utf-8") as stream:
+            json.dump({"title": "B", "tags": {"DB"}}, stream)
+    except TypeError as exc:
+        print(type(exc).__name__, repr(path.read_text(encoding="utf-8")))
+```
+
+在 Python 3.12 上，本例打印的内容如下。
+
+```text
+TypeError '{"title": "B", "tags": '
+```
+
+`path.open("w")` 成功时就清空了旧文件。在断点处还没有执行 `json.dump`，此时文件长度已是零。继续执行，编码器写出一部分内容才遇到集合。`with` 会关闭文件，`except` 能记录错误，这两者都无法还原 A。实际写出了多少内容和编码器有关，验证时要检查旧数据是否完整。
+
+### 自己动手 · 让失败的保存保留 A
+
+先写出 `save_index(target, record)`，目标目录已存在。技术要求很具体。
+
+1. 写入期间，原路径仍能读到完整的 A。
+2. 保存失败时，调用方能拿到原来的 `TypeError`，原文件内容不变，目录中没有遗留临时文件。
+3. 把 `{"DB"}` 改成 `["DB"]` 后能更新到 B，第一次写入没有旧文件时也能成功。
+
+做法与 Java 中先在目标目录 `Files.createTempFile`、写好后移动到目标位置相似。可以先试 `json.dumps` 将对象完整序列化后再打开目标文件，这能避开本例的编码错误。再想想，序列化已经通过、真正写文件时才失败该怎么办？
+
+::: details 参考实现 · 写完并关闭后再替换
+<<< @/../examples/basics/b12_replace.py#save [basics/b12_replace.py]
+
+把断点打在 `json.dump` 和 `pending.replace` 两处。向同一目标写入时，先写入一个随机命名的新文件。`dir=target.parent` 让它与目标位于同一目录，避免跨文件系统移动。`delete=False` 让名字在文件关闭后仍可用。离开内层 `with` 再替换，也避免 Windows 上尚未关闭的文件句柄阻止改名。
+
+| 运行到哪一步 | 原路径 | `pending` |
+|---|---|---|
+| 正在写入 B | 仍是 A | 临时文件路径 |
+| 遇到集合，跳到 `finally` | 仍是 A | 用此路径清理半份 JSON |
+| 改成列表，完成替换 | 已是 B | 置为 `None`，无需再次清理 |
+
+`finally` 只做清理，异常会继续向外传递。这个例子假定有权限删除临时文件。若进程被强制终止，清理代码可能不会执行。并发更新的覆盖、突然断电后的持久性也需要另行处理。
+:::
+
+::: details 追加到上面函数后运行，检查完整结果
+<<< @/../examples/basics/b12_replace.py#replay [basics/b12_replace.py]
+
+```text
+标签无法写入 JSON
+{'title': 'A'}
+[]
+{'title': 'B', 'tags': ['DB']}
+```
+
+也可以直接右键运行 `basics/b12_replace.py`。第三行在离开临时目录**之前**检查，这样才能区分保存逻辑主动清理和目录退出时统一清理。
+:::
+
+::: details 自测 · 已经得到 JSON 文本，再调用一次 dumps，随后 loads 一次会得到字典吗？
+会得到字符串。第二次编码给原文加了一层引号并转义内部引号，一次解码只剥去这一层。传给 HTTP 客户端的 `json=` 参数通常应该是原始字典。
+:::
+
+### 再练一次路径定位
+
+在 PyCharm 中打开 `basics/b12_files.py`，从 `source` 跟到 `saved`。若从空目录练习，可以用页首的 `text` 手工创建 `data/guide.md`。读取 `data` 下所有 Markdown，按文件名排序，只打印每篇的标题。再刻意把 `json.loads` 的参数换成 `"{"` 看报错内容。
+
+::: details 展开参考解法与验收结果
+```python
+for path in sorted(source.parent.glob("*.md")):
+    first = path.read_text(encoding="utf-8").partition("\n")[0]
+    print(first.removeprefix("# ").strip())
+```
+
+配套样例按顺序显示“接口规范”和“数据库索引”。捕获 `json.JSONDecodeError as exc` 时可以打印 `exc.lineno` 和 `exc.colno`，帮助定位损坏的位置。
+:::
+
+延伸阅读 · [读写文件和 JSON](https://docs.python.org/zh-cn/3.12/tutorial/inputoutput.html#reading-and-writing-files) · [带名称的临时文件](https://docs.python.org/zh-cn/3.12/library/tempfile.html#tempfile.NamedTemporaryFile) · [替换文件](https://docs.python.org/zh-cn/3.12/library/pathlib.html#pathlib.Path.replace)
+
+## 选修 · 一份带中文、逗号和换行的 CSV
 
 把下面的表格当成另一个系统的导出文件。第一条标题包含逗号，第二条标题跨越两行。表头占第一行，第三条记录的时间有问题。
 
@@ -82,7 +166,7 @@ b'\xef\xbb\xbf'
 
 `utf-8-sig` 读取时会跳过开头的 UTF-8 BOM，也能读取没有 BOM 的 UTF-8。它不能自动识别其他编码。若来源约定 GB18030，读取时按约定指定编码。随手加上 `errors="ignore"` 会悄悄丢失字节，可能把两个原本不同的编号读成同一个值。
 
-## 大文件按记录处理
+### 大文件按记录处理
 
 在 PyCharm 运行 `basics/b12_csv.py`。它在临时目录生成上面的完整样本，处理完自动清理。
 
@@ -104,26 +188,8 @@ b'\xef\xbb\xbf'
 本例启用 `strict=True`，未闭合的引号在读取记录时会触发 `csv.Error`，甚至会把后续行当作同一字段。此处循环体还没有拿到 `row`，里面的 `except ValueError` 无法接住。应在文件级别记录解析错误并停止该文件，避免以不确定的边界继续导入。
 :::
 
+::: details 独立验收 · 为什么第二条标题读完后行号是 4？
+在 `moment = ...` 打断点，依次查看 `row["id"]` 和 `reader.line_num`。编号依次为 `007`、`008`、`009`，物理结束行号为 2、4、5。把最后一条的 `待确认` 改成 `2026-03-01T10:00:00+08:00` 后，最后一行应为 `(3, 0)`，没有报错行。若只写 `2026-03-01T10:00:00`，仍会因缺少时区被拒绝。
+:::
+
 [CSV 文件读写与换行规则](https://docs.python.org/zh-cn/3.12/library/csv.html)
-
-::: details 自测 · 已经得到 JSON 文本，再调用一次 dumps，随后 loads 一次会得到字典吗？
-会得到字符串。第二次编码给原文加了一层引号并转义内部引号，一次解码只剥去这一层。传给 HTTP 客户端的 `json=` 参数通常应该是原始字典。
-:::
-
-## 自己动手
-
-在 PyCharm 中打开 `basics/b12_files.py`，从 `source` 跟到 `saved`。若是从空目录练习，可以直接用上面的 `text` 手工创建 `data/guide.md`。
-
-读取 `data` 下所有 Markdown，按文件名排序，只打印每篇的标题。再刻意把 `json.loads` 的参数换成 `"{"` 看报错内容。
-
-::: details 展开参考解法与验收结果
-```python
-for path in sorted(source.parent.glob("*.md")):
-    first = path.read_text(encoding="utf-8").partition("\n")[0]
-    print(first.removeprefix("# ").strip())
-```
-
-样例按顺序显示“接口规范”和“数据库索引”。捕获 `json.JSONDecodeError as exc` 时可以打印 `exc.lineno` 和 `exc.colno`，帮助定位损坏的位置。
-:::
-
-延伸阅读 · [读写文件和 JSON](https://docs.python.org/zh-cn/3.12/tutorial/inputoutput.html#reading-and-writing-files)

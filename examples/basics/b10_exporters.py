@@ -32,8 +32,10 @@ class Markdown(Exporter):
 
 
 class DraftMixin:
+    prefix = "[草稿] "
+
     def render(self) -> str:
-        return "[草稿] " + super().render()
+        return self.prefix + super().render()
 
 
 class Draft(DraftMixin, Markdown):

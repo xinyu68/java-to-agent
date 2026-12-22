@@ -20,6 +20,7 @@ class Upload(BaseModel):
         return self
 
 
-item = Upload(tags=[" AI", "AI", " ", "Java"])
-print(item.model_dump(exclude_unset=True))
-print(item.model_dump_json())
+if __name__ == "__main__":
+    item = Upload(tags=[" AI", "AI", " ", "Java"])
+    print(item.model_dump(exclude_unset=True))
+    print(item.model_dump_json())

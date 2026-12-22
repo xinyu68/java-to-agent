@@ -72,6 +72,45 @@ assert again == doc
 
 `Field(default_factory=list)` 在缺少键时为该对象创建新列表。`extra="forbid"` 防止字段名拼错后悄悄被忽略。`str_strip_whitespace=True` 在检查标题长度前清理空白，因此只有空格的标题也会失败。
 
+## 升级文档模型，让旧记录继续可读
+
+现在要为标题加多个别名。磁盘上的旧记录只有 `{"title":"A","pages":1}`。老数据不能停机改造，新接口也要接受清空别名的请求。先约定三种不同的输入。
+
+| 输入 | 读取时 | 将来作为编辑请求时 |
+|---|---|---|
+| 缺少 `aliases` | 提供一份新的空列表 | 不改旧别名 |
+| `"aliases":[]` | 接受空列表 | 主动清空 |
+| `"aliases":null` | 违反列表类型，报错 | 拒绝 |
+
+在 PyCharm 里建 `e04_models.py`，复制本页开头的 Python 代码。再在同一目录建 `e04b_aliases.py`。先自己写 `class DocumentV2(DocumentIn)`，只增加一个字段。`DocumentIn` 的标题、页数和额外字段策略会被继承。分别在另外两条输入上试一下，预判哪些字段会出现在 `model_fields_set` 里。
+
+::: details 参考实现 · 将旧记录读入，再写出调用方实际提供的字段
+<<< @/../examples/engineering/e04b_aliases.py [engineering/e04b_aliases.py]
+:::
+
+右键 Run 新文件，第一行是别名数组及输入是否显式包含该字段。前两次都得到 `[]`，但下一行写出的 JSON 不同。
+
+```text
+[] False
+{"title":"A","pages":1}
+[] True
+{"title":"A","pages":1,"aliases":[]}
+('aliases',) list_type
+```
+
+这里的 `exclude_unset=True` 让输出跳过未显式设置的字段。把它删掉再读回去，旧输入会怎样？可以在新文件的末尾追加以下实验。
+
+```python
+old = DocumentV2(title="A", pages=1)
+for raw in (old.model_dump_json(), old.model_dump_json(exclude_unset=True)):
+    again = DocumentV2.model_validate_json(raw)
+    print("aliases" in again.model_fields_set)
+```
+
+第一行输出 `True`。第一次全量导出补上默认 `aliases: []`，再读时这已经是一个真实的键。第二行输出 `False`。如果你在 Java 里曾给 DTO 的集合字段初始化 `new ArrayList<>()`，只看 getter 得到的空列表，也很难恢复提交时是否存在这个键。
+
+要特别留意两个边界。新模型能读旧记录，不保证配置了 `extra="forbid"` 的旧模型也能读含新键的记录。其次，实例创建后再给字段赋值会改变显式字段集合。需要保留提交意图时，应从刚校验过的输入模型提取差异，再交给[局部更新](./validation)逻辑。
+
 ## 读错误的三个字段
 
 `loc` 是从根到错误字段的路径，`type` 是可供程序判断的错误类型，`msg` 适合临时排查。把整个错误直接写进日志可能带出原始正文，本例只展示路径和类型。
@@ -125,4 +164,4 @@ except ValidationError as exc:
 将页数改为 `pages: int = Field(ge=1, strict=True)`。三个输入里只有真正的整数 3 可以通过。将 `strict=True` 放到模型配置上会扩大影响范围，对其它字段也生效。
 :::
 
-延伸阅读 · [Pydantic 字段](https://docs.pydantic.dev/latest/concepts/fields/)
+延伸阅读 · [Pydantic 字段](https://docs.pydantic.dev/latest/concepts/fields/) · [按显式设置的字段导出](https://docs.pydantic.dev/latest/concepts/serialization/#excluding-and-including-fields-based-on-their-value)

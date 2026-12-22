@@ -19,9 +19,10 @@ def search(library_id: int, payload: Search,
     return {"library": library_id, "limit": limit, **payload.model_dump()}
 
 
-with TestClient(app) as client:
-    url = "/libraries/3/search"
-    result = client.post(url, params={"limit": 2}, json={"query": "接口", "tags": ["后端"]})
-    print(result.json())
-    assert result.json()["limit"] == 2
-    assert client.post(url, json={"query": "接口"}).json()["limit"] == 10
+if __name__ == "__main__":
+    with TestClient(app) as client:
+        url = "/libraries/3/search"
+        result = client.post(url, params={"limit": 2}, json={"query": "接口", "tags": ["后端"]})
+        print(result.json())
+        assert result.json()["limit"] == 2
+        assert client.post(url, json={"query": "接口"}).json()["limit"] == 10

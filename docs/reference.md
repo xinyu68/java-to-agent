@@ -96,6 +96,18 @@ outline: [2, 2]
 
 | 想验证什么 | 打开文件 | 观察点 |
 |---|---|---|
+| [标题缺少标记却入库](./basics/strings) | `basics/b06_rules.py` | 分开检查标题标记、标题内容和空白正文 |
+| [相同编号覆盖他人的标题](./basics/collections) | `basics/b07_index.py` | 以读者和编号做键，区分缺失标签与显式空值 |
+| [保存失败后旧文件变空](./basics/files) | `basics/b12_replace.py` | 新文件写完并关闭后再替换 |
+| [直接调用有日志，走路由却没有](./basics/decorators) | `basics/b14_registration.py` | 比较注册表中保存的对象和最终函数名 |
+| [旧记录有来源，单独公开仍失败](./engineering/validation) | `engineering/e05a_patch.py` | 取显式字段，合并后校验完整对象 |
+| [明明有标题，却解析失败](./engineering/debug) | `engineering/e14_debug.py` | 断点对比 BOM、非法字节和真正的标题错误 |
+| [部分超时后整批重复读取](./engineering/quality) | `engineering/e15b_replay.py` | 只重读 2 号，内容错误留在拒绝列表 |
+| [创建成功却查不到](./fastapi/routers) | `web/f09_run.py` | 同一应用、同一读者、用创建返回的编号查询 |
+| [能读到正文却不应改名](./fastapi/auth) | `web/f18_ownership.py` | 分开看角色、租户和个人归属 |
+| [流已经断开，结果算完整吗](./fastapi/sse) | `web/f17_reader.py` | 重复片段只显示一次，核对结束标记与总数 |
+| [重试创建出两条任务](./fastapi/tasks) | `web/f18_retry.py` | 同一文档版本复用任务号，重开后再扫不多写 |
+| [新库能跑，旧库却报缺列](./fastapi/deploy) | `web/test_documents.py` | 用 **Run pytest**，新旧两份数据都要在重开后可读 |
 | [清洗与时区](./basics/clean-time) | `basics/b12_clean_time.py` | 跨日转 UTC，拒绝非法日期与缺少时区的记录 |
 | [接口替身](./basics/protocols) | `basics/b17_protocols.py` | 替换客户端后的业务行为 |
 | [网络读写](./engineering/network) | `engineering/e07a_network.py` | 本机 TCP 与 HTTP 状态 |
