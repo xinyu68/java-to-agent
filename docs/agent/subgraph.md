@@ -1,76 +1,95 @@
 # 子图与复杂工作流
 
-支付系统返回内部编码，排查流程只需要支付事实。如果所有节点都知道底层字段，一次接口升级可能牵连整张图。把一段有独立输入、转换和输出的流程封成子图，可以把变化限制在边界内。
+排查 A17 的时候，付款接口超时了。你会让系统提示“尚未付款”，还是暂缓下结论？如果付款节点只返回 `paid: bool`，无论填 True 还是 False 都在编造事实。我们要把只有两种结果的查询改成三条可以单独验收的路径。
 
-## 先写字段映射
+## 从旧代码找出错误分支
 
-| 父图字段 | 子图字段 | 谁负责转换 |
-|---|---|---|
-| order | id | 入口适配器 |
-| 无 | raw | 子图内部读取 |
-| paid | paid | 只返回审核过的字段 |
+在 PyCharm 中打开 [配套工程](/workshop.zip)中的 `document-workshop`，选择 Python 3.12 项目解释器。新建一个空文件，先写下面的判断。这里的 200 和 404 是**旧练习自定义的模拟码**。HTTP 200 表示请求成功，无法单独证明支付成功。
 
-本例约定 200 和 404 是课堂数据源的两种模拟编码。真实接口的 HTTP 200 只能说明请求成功，还要读业务响应才能确定支付状态。
+```python [独立运行 · 旧方案]
+def decode_old(raw):
+    return {"paid": raw == 200}
 
-## 两张图怎样连接
+for code in (200, 404, 1, 2):
+    print(code, decode_old(code))
+```
 
-父子状态不同，使用普通函数完成适配。若二者直接共享状态键，也可以把已编译子图注册为节点。
+四次输出依次为 True、False、False、False。现在上游明确约定业务码 1 表示已付，2 表示未付。只改读取节点，原来的 `== 200` 就会把已付款也解释成未付。如果把超时处理成 404，问题更隐蔽，程序正常结束，用户收到的答案却错了。
+
+## 先定父图能看到什么
+
+**子图**是单独编译的一段流程，内部可以有自己的状态、节点和边。这里的子图只负责读取和解码。**适配器**是父图中的普通函数，负责把父图的订单号交给子图，再取回业务结论。最后由父图决定接下来做什么。
+
+| 边界 | 输入 | 输出 | 可以改哪里 |
+|---|---|---|---|
+| 父图进入 check | `{"order": "A17"}` | `{"id": "A17"}` | 适配器负责改名 |
+| 子图 read | id | `{"raw": 1}` | 替换读取接口 |
+| 子图 decode | raw | `{"payment": "paid"}` | 替换业务码表 |
+| check 返回父图 | id、raw、payment | 仅 payment | 明确挑出允许公开的字段 |
+| 父图路由 | payment | route | 决定查发放、停止或转人工 |
+
+Java 里可以把它们分别写成支付客户端、响应 DTO 转换器、业务服务。父服务依赖一个包含 UNKNOWN 的枚举。若上游只是把成功码改成 10，调整码表并重跑契约测试即可。父图依赖 raw 去分支，就失去了这一层隔离。
+
+## 先手写解码，再接进图
+
+用三步迁移旧方案。先把 `Public.paid` 改成 `payment`，列出允许值。再替换 `read` 和 `decode`。最后把旧的 `if paid` 改成按值分支。Python 中字符串 `"unpaid"` 和 `"unknown"` 都是真值，沿用 `if payment` 会误入已付分支。
+
+先在空文件里写 `status_of(data)`。要求 1、2 以外的业务码都进入 unknown，没有 raw 则暴露字段错误。试着解释为什么这里需要两种失败方式。
+
+::: details 对照你的解码函数
+```python
+def status_of(data):
+    return {1: "paid", 2: "unpaid"}.get(data["raw"], "unknown")
+
+assert status_of({"raw": 1}) == "paid"
+assert status_of({"raw": 2}) == "unpaid"
+assert status_of({"raw": 404}) == "unknown"
+```
+
+`data["raw"]` 检查上游有没有履行字段约定。码表的 `.get` 处理有字段但暂时不认识的值。改成 `data.get("raw")` 会让缺字段也悄悄进入 unknown。这个练习约定原始码是整数，真实客户端还要在入口验证类型。
+:::
+
+父子图使用不同的键，所以在 `adapter` 里显式调用子图。若两张图本来就共享需要传递的状态键，可以直接把编译后的子图注册为节点。见 [LangGraph 子图的两种接法](https://docs.langchain.com/oss/python/langgraph/use-subgraphs)。
+
+## 在三处断点追一笔订单
+
+右键运行 `agent_labs/a14_subgraph.py`。它创建本地读取器，不连接支付系统。`build(fetch)` 把读取函数当作参数，因此成功、未付、超时都能走同一份图代码。
 
 <<< @/../examples/agent_labs/a14_subgraph.py [agent_labs/a14_subgraph.py]
 
 ```text
-{'order': 'A17', 'paid': True}
+{'order': 'A17', 'payment': 'paid', 'route': 'check_delivery'}
+{'order': 'A17', 'payment': 'unpaid', 'route': 'stop_unpaid'}
+{'order': 'A17', 'payment': 'unknown', 'route': 'manual_check'}
+缺少字段 'raw'
 ```
 
-父图只知道 order 和 paid。`raw` 留在子图，方便独立替换实现。可以单独调用 `payment.invoke({"id":"A17"})` 查看子图结果，与父图对照。
+1. 在 `data = fetch(state["id"])` 停下，单步看 `state` 里只有 id。第一次读回 raw 为 1。
+2. 在 `return {"payment": result["payment"]}` 停下，比较 `result` 的三个字段和本次返回的一个字段。第三次读取会跳到 `except TimeoutError`，解码节点没有运行。
+3. 在父图的路由函数看 `s["payment"]`。父图保留原来的 order，合并本次更新的 payment，再进入对应节点记录 route。这里的 route 是下一种业务动作的标记，脚本没有真的向人工系统发请求。
 
-## 什么时候不需要子图
+最后一次输入是缺少 raw 的空字典。错误从 read 传到最外层演示代码，打印后才结束。把适配器写成 `except Exception` 就会吞掉这类接口变更。
 
-一个格式化函数直接写成普通节点即可。出现可独立测试的多步协议，或几条业务链路需要复用同一段查询时，子图更有价值。代价是要维护字段转换、嵌套执行记录和恢复边界。
+::: details 动手验收 · 能把一个新成功码接进来，同时不让父图暴露内部数据吗？
+把读取器改为 `lambda order: {"raw": 10, "vendor_id": "v1"}`。先检查新码进入 manual_check，确认约定后将 10 加入码表。在同一脚本末尾加两条断言，分别检查子图与父图。
 
-如果子图会挂起，恢复时调用子图的父节点也可能重新执行。不要先写数据库再调用一个可能中断的子图，除非写入可以安全重放。
-
-::: details 自测 · 过滤输出后，内部数据就彻底消失了吗？
-父图输出不会携带 raw，但日志、追踪或子图检查点仍可能保留它。敏感数据要在各自的存储和日志入口控制。
-:::
-
-::: details 面试追问 · 如何替换内部数据源而不改父图？
-保留适配器输入输出，围绕父图的公开字段编写契约测试。新增状态无法表达时先更新契约，避免把未知伪装成未支付。
-:::
-
-## 给子图增加一个真正的失败出口
-
-假设数据源新增第三种情况，读取超时。原来的布尔字段只表达 True 或 False。若把超时转换为 False，父图就会把“没查到结果”解释成“未付款”。先修改公开契约，再处理预期内的异常。
-
-```python [独立运行 · 测试适配器，不需要子图实例]
-def status_of(fetch, order):
-    try:
-        internal = fetch({"id": order})
-    except TimeoutError:
-        return {"payment": "unknown"}
-    code = internal["raw"]
-    # 这两个数只代表约定好的课堂业务编码。
-    return {"payment": {1: "paid", 2: "unpaid"}.get(code, "unknown")}
-
-def timeout(payload):
-    raise TimeoutError("查询超时")
-
-for fetch in (lambda payload: {"raw": 1}, lambda payload: {"raw": 2}, timeout):
-    print(status_of(fetch, "A17"))
+```python
+child, parent = build(lambda order: {"raw": 10, "vendor_id": "v1"})
+assert child.invoke({"id": "A17"})["raw"] == 10
+assert parent.invoke({"order": "A17"}) == {
+    "order": "A17", "payment": "paid", "route": "check_delivery"
+}
 ```
 
-预期依次为 paid、unpaid、unknown。这里另用 1、2 表示经适配的付款业务码。原脚本里的 404 不能直接套进“未支付”。若上游删除了 raw 字段，测试应暴露 KeyError，提醒维护者接口契约变化。用笼统的异常捕获把所有问题吞成 unknown，会掩盖这类兼容性错误。
+再运行 `tests/test_agent_practice.py` 的 `test_subgraph` 和 `test_bad_reader`，确认先前的超时、缺字段两条路径仍然有效。
+:::
 
-**接回图时改三处。** 先改父图公开字段，将 paid 换成 payment。再让适配器只返回新的 payment 枚举值。最后在父图写清三条路由，unknown 进入受限重试或人工复核。用同一批输入分别调用子图、适配器和父图，确认对外结果没有 raw。
+## 什么时候保留普通函数
 
-## 自己动手
+单个格式化步骤直接用函数即可。多步协议要独立测试，或多条业务流程都要复用读取和解码时，再承担子图的适配、追踪与恢复成本。若子图会中断，恢复时调用它的父节点也可能从头执行，前面的写入需要防重。见[中断与子图](https://docs.langchain.com/oss/python/langgraph/interrupts)。
 
-在 PyCharm 中运行 `agent_labs/a14_subgraph.py`。修改内部成功编码为 1，同时调整解码节点。检查父图输出是否改变。
-
-::: details 展开参考解法与验收结果
-把 read 的 200 和 decode 的 200 同时改为 1，仍应得到 `paid=True`。只改一处会错误变成 False。再确认父图没有 raw 键。
+::: details 面试追问 · 父图没有 raw，原始数据就彻底消失了吗？
+这里只约束了公开返回值。子图的日志、追踪和检查点仍可能保留内部数据，各自的写入入口都要控制记录范围与访问权限。
 :::
 
 **工作流编排与记忆管理** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
-
-延伸阅读 · [子图](https://docs.langchain.com/oss/python/langgraph/use-subgraphs) · [中断与恢复](https://docs.langchain.com/oss/python/langgraph/interrupts)

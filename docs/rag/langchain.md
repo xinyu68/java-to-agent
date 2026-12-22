@@ -24,9 +24,23 @@
 ['A6']
 ```
 
-`LocalRetriever` 覆写检索方法。列表内部的临时行号用于找回对象，返回前通过 metadata 取回原始编号。`search | RunnableLambda(...)` 表示前一步返回的文档列表交给下一步提取来源 ID。只运行 `search.invoke(query)` 就能查看未被转换的 Document。
+`LocalRetriever` 覆写检索方法。列表内部的临时行号用于找回对象，返回前通过 metadata 取回原始编号。`search | ids` 表示前一步返回的文档列表交给下一步提取来源 ID。只运行 `fragments("E10086", DOCS, "alice")` 就能查看未被转换的 Document。
 
 这里的材料短于窗口，正文不需要实际拆成多段。真实文档被切开后，子段还需要独立位置，否则只保留父文档 ID 会让两段引用无法区分。这个检索器提前过滤了固定用户数据，不要作为所有用户共用的全局对象。
+
+## 同一条 E10086 出现两次，引用该落在哪一段
+
+先在纸上构造一篇长文。第一行是 `E10086`、一个空格和 60 个「甲」，第二行把甲换成乙。第一行长 67，换行再占 1 个字符，第二行从 68 开始。窗口长 100，整篇放不下。这里优先按换行切，第一段的长度超过目标重叠量 10，切分器不会为了凑足 10 个字符强行截取这一段的尾巴。
+
+在 PyCharm 打开 `verify_chain.py`。把 `add_start_index` 关掉，再运行 `tests/test_rag_practice.py` 的 `test_fragments`。`id` 仍然都是 A6，但元数据缺少起点。重新打开该选项，给每条命中做一次原文切片验证，再切换到 Bob。
+
+::: details 两段都要回到原文
+<<< @/../examples/tests/test_rag_practice.py#fragments [tests/test_rag_practice.py]
+
+验收要求两个父编号都是 A6，起点集合恰好为 `{0,68}`，逐段切片都与 `page_content` 相同，Bob 得到空列表。若提前把结果转成父 ID 并去重，第二个位置就找不回来了。
+:::
+
+[TextSplitter 的 add_start_index](https://reference.langchain.com/python/langchain-text-splitters/base/TextSplitter) 默认关闭。它记录的是相对于送入切分器的字符串的位置。Python 字符索引和 Java 的 UTF-16 下标遇到部分表情等字符时并不相同。跨语言回查要约定文本版本和偏移单位，保留切片核对。存在重复文本或额外清洗时也要检查位置是否对应预期段落。
 
 ## 再替换为向量存储
 
@@ -40,7 +54,7 @@
 ['A1', 'A3', 'A5']
 ```
 
-与 [NumPy](./topk) 和 [pgvector](./pgvector) 的顺序一致。内存向量库在进程结束后消失，适合核对接口与数据流。将检索器接到模型前，继续执行预算、引用和无依据检查。应用自己的数据权限不会因使用框架自动生效。
+与 [NumPy](./topk) 和 [pgvector](./pgvector) 的顺序一致。内存向量库在进程结束后消失，适合核对接口与数据流。这里整条写入 `c.text`，所以 `start_index=0` 指向包含标题和换行的完整字符串。上一段实验只切正文。两种偏移不能混用。将检索器接到模型前，继续执行预算、引用和无依据检查。应用自己的数据权限不会因使用框架自动生效。
 
 ## 让两种实现跑同一套权限与排序测试
 

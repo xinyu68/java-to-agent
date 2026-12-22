@@ -8,7 +8,7 @@
 
 ## 运行两个意思接近的问题
 
-<<< @/../examples/rag_labs/r04_first.py [rag_labs/r04_first.py]
+<<< @/../examples/rag_labs/r04_first.py#basic [rag_labs/r04_first.py]
 
 ```text
 [A4] R04 退款审核通过后三个工作日内原路退回。
@@ -19,7 +19,19 @@
 
 ## 从摘录替身走向真实生成
 
-若已学过第四篇，`generate` 可以作为模型适配器的接口。真实实现要把问题与资料分开，限制模型使用已有证据，遇到资料不足允许拒答，返回后用候选集合校验引用。最后的[综合实战](./workshop)会用 `try_rag.py` 展示同一个接口如何替换生成步骤。
+先停在 `build_context`。如果把编号和句子拼成字符串，模型返回 `A4` 时还要拆字符串才能核对原文。保留两列，生成器就能把候选原样交给引用校验器。用下面这个入口替换 `ask`，旧版 `excerpt` 只认识字符串，请同时换掉生成器。
+
+<<< @/../examples/rag_labs/r04_first.py#sources [rag_labs/r04_first.py]
+
+输入 `R04 退款多久？` 时，`search` 只返回一个二元组。列表推导式将它变成 `[{"key":"A4","quote":"R04 退款审核通过后三个工作日内原路退回。"}]`。这里的 `quote` 是候选全文，生成结果里的 `quote` 可以只引用其中一句。校验规则是同一条候选同时满足编号相同、引文非空且原文包含引文。两条候选各满足一半也要拒绝。
+
+在 PyCharm 运行 `tests/test_rag_practice.py` 里的 `test_cited`。先手写一个只返回固定答案的回调，在调用前记下入参。把编号故意写错，保持引文不动。`Cited` 是 Pydantic 结构，`check` 来自[综合实战](./workshop)的 `try_rag.py`。这里只导入校验逻辑，离线运行。
+
+::: details 对照调用记录与错号用例
+<<< @/../examples/tests/test_rag_practice.py#cited [tests/test_rag_practice.py]
+
+`Mock(side_effect=excerpt)` 会记录谁调用了它，再执行本地摘录器，类似 Mockito 的 spy。`R040` 时记录为零，`E10086` 只取 A6，`R04` 恰好调用一次且只传 A4。错写 A6 仍可通过类型校验，随后 `check` 抛出带 502 状态的异常。此处直接调用 Python 函数，没有发 HTTP 请求。若故意把答案改成「两个工作日」并保留正确引文，这层检查仍可能通过，后面还要检查事实是否与引文一致。
+:::
 
 ## 这段小程序还有哪些错误
 
@@ -41,7 +53,7 @@
 
 <<< @/../examples/page_lab/snapshot.py#codes [page_lab/snapshot.py]
 
-先 `import re`。左右两个括号只检查相邻字符，不把它们包含在结果中。`codes("看R04和R02，另有 R040 XR04")` 得到包含 R04、R02 的集合。原程序的 `search` 可以使用 `v.split()[0] in codes(question)`，实际循环前把集合算一次。
+先 `import re`。左右两个括号只检查相邻字符，不把它们包含在结果中。`codes("看R04和R02，另有 R040 XR04")` 得到包含 R04、R02 的集合。这是只处理 R 类编号的简化版。本章开头的 `search` 用 `(?:R[0-9]{2}|E[0-9]{5})` 同时接受两类编号，进入循环前已把集合算好。
 
 接下来故意让检索超时，用下面的小程序观察控制流。这里只展示分类，服务端还要定义返回码和对外文案。
 

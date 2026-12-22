@@ -31,8 +31,9 @@ def nearest(conn, q, k, owner="alice", day=DAY):
     return dict(rows.fetchall())
 
 
+# region plans
 def test_indexes(conn, q):
-    # 强制选择索引只为观察执行计划。本例太小，默认计划可能选择顺序扫描。
+    # 降低顺序扫描的优先级，仅供观察。本例太小，默认计划可能选择顺序扫描。
     conn.execute("ANALYZE handbook_parts")
     conn.execute("SET LOCAL enable_seqscan = off")
     statements = {
@@ -46,8 +47,13 @@ def test_indexes(conn, q):
         ORDER BY embedding <=> %s::vector LIMIT 3
     """
     args = ("alice", DAY, DAY, json.dumps(q.tolist()))
+    exact = set(nearest(conn, q, 3))
     for method, statement in statements.items():
         with conn.transaction(force_rollback=True):
             conn.execute(statement)
-            plan = conn.execute("EXPLAIN " + sql, args).fetchall()
-            print(method, conn.execute(sql, args).fetchall(), plan[1][0].strip())
+            plan = conn.execute("EXPLAIN (ANALYZE, BUFFERS) " + sql, args).fetchall()
+            found = [row[0] for row in conn.execute(sql, args)]
+            print(method, found, f"{len(exact.intersection(found))}/{len(exact)}")
+            for line, in plan:
+                print(line if len(line) <= 180 else line[:180] + "…")
+# endregion plans

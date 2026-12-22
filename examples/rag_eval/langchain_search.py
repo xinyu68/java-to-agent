@@ -16,7 +16,7 @@ class ScopedRetriever(BaseRetriever):
         docs = {row.key: row for row in self.records}
         keys = lexical(query, self.records, self.limit)
         return [Document(page_content=docs[k].body,
-                         metadata={"id": k, "title": docs[k].title}) for k in keys]
+                         metadata={"id": k, "title": docs[k].title, "start_index": 0}) for k in keys]
 
 
 def search(query, records, k):

@@ -27,7 +27,7 @@
 
 模型的输出是函数请求。外层是一个项目，里面的 `arguments` 仍是一段 JSON 字符串。
 
-<<< @/../examples/labs/l11_tools.py [labs/l11_tools.py]
+<<< @/../examples/labs/l11_tools.py#basic [labs/l11_tools.py]
 
 ```text
 str
@@ -72,6 +72,27 @@ Chat Completions 中常见的函数定义有一层 `function` 对象，回填使
 本次请求只选择了 7。资源可见与本次请求允许的操作范围必须同时成立。保留两篇都可见的反例，才测得出是否校验了请求意图。
 :::
 
+## 给读取动作接一个能数次数的替身
+
+先不连数据库。保持上面 `call` 字典不变，保留文件顶端导入的 `BaseModel`、`ConfigDict` 和 `ValidationError`。把 `arguments` 当作外部提交的 HTTP 请求体，和 Java 接口一样要检查字段、类型与取值范围。即使 Schema 里声明了严格输出，后端仍要自己把关。
+
+请先实现 `execute(request, expected, read)`。顺序是核对已知工具与调用编号，解成严格参数，检查本次用户选中的文档，最后才调用 `read`。用 `reads.append` 当替身，列表每多一个元素就代表程序真正执行了一次。试四个参数字符串，先预测每一步之后的列表。
+
+::: details 参考实现 · 保留 call_7 并区分选择次数与执行次数
+<<< @/../examples/labs/l11_tools.py#strict [接在 call 字典之后]
+
+```text
+int_type []
+int_type []
+extra_forbidden []
+call_7 [7]
+```
+
+字符串 `"7"` 虽然能转成数字，这里要求原始类型正确。Python 的 `bool` 是 `int` 的子类，严格校验也会排除 `true`。额外的 `owner` 可能影响查询身份，直接拒绝。最后一次使用 `call_7` 关联结果，`fc_42` 标识输出项。四个样本都选择了读取，只实际执行一次，且这里没有发送任何模型请求。
+:::
+
+再把最后的编号改成整数 8。它在模型校验后触发 `ValueError`，当前循环只捕获 `ValidationError`，程序应停在“超出用户选择”。在真实接口里，`select_call` 负责这一层，读库函数还要用认证得到的身份重新检查可见性。
+
 ## 自己动手
 
 在 PyCharm 中运行 `labs/l11_tools.py`。把 arguments 改为缺少右括号的 JSON。再改为合法 JSON 但编号是字符串。观察 json.loads 能捕获哪一种。
@@ -82,4 +103,4 @@ Chat Completions 中常见的函数定义有一层 `function` 对象，回填使
 
 **结构化输出与工具调用** · [本篇目录](../catalog#llm) · [环境与验证说明](../reference#versions)
 
-延伸阅读 · [函数调用](https://developers.openai.com/api/docs/guides/function-calling) · [Spring AI 工具调用](https://docs.spring.io/spring-ai/reference/api/tools.html)
+延伸阅读 · [函数调用](https://developers.openai.com/api/docs/guides/function-calling) · [Pydantic 严格模式](https://docs.pydantic.dev/latest/concepts/strict_mode/) · [Spring AI 工具调用](https://docs.spring.io/spring-ai/reference/api/tools.html)

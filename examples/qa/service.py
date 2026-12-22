@@ -1,7 +1,9 @@
+# region starter
 """挂在第三篇文档服务上的两个问答接口。默认仅使用离线替身。"""
 import asyncio
 import logging
 from contextlib import aclosing, asynccontextmanager
+from time import perf_counter
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -36,8 +38,13 @@ def build(database=None, factory=offline_client, timeout=15, *, model=None):
             yield
 
     router = APIRouter(lifespan=resources)
+    # endregion starter
 
+    # region events
     async def events(q, request, user):
+        started = perf_counter()
+        request_first_ms = None
+        attempts = 0
         state = request.app.state
         rid = request.state.request_id
 
@@ -47,13 +54,22 @@ def build(database=None, factory=offline_client, timeout=15, *, model=None):
         try:
             async with asyncio.timeout(timeout), state.slots:
                 for attempt in range(2):
+                    attempts = attempt + 1
                     sent = False
                     try:
                         result = answer(state.model, model or "demo", q, lookup)
                         async with aclosing(result) as source:
                             async for kind, data in source:
                                 sent = True
+                                elapsed = round((perf_counter() - started) * 1000)
+                                if kind == "chunk" and request_first_ms is None:
+                                    request_first_ms = elapsed
                                 if kind == "done":
+                                    # 失败尝试可能也有消耗，本例没有完整账单。
+                                    data = {**data, "attempts": attempts,
+                                            "request_first_ms": request_first_ms,
+                                            "request_ms": elapsed,
+                                            "request_tokens": data["tokens"] if not attempt else None}
                                     log.info("request=%s mock=%s done=%s", rid, offline, data)
                                 yield kind, data
                         return
@@ -70,8 +86,12 @@ def build(database=None, factory=offline_client, timeout=15, *, model=None):
         except (OpenAIError, ValueError):
             code = 502
         log.warning("request=%s failed=%s", rid, code)
-        yield "failed", {"code": code}
+        yield "failed", {"code": code, "attempts": attempts,
+                         "request_first_ms": request_first_ms, "request_tokens": None,
+                         "request_ms": round((perf_counter() - started) * 1000)}
+    # endregion events
 
+    # region routes
     @router.post("/ask")
     async def ask(q: Question, request: Request, user: User):
         parts = []
@@ -91,6 +111,7 @@ def build(database=None, factory=offline_client, timeout=15, *, model=None):
         async with aclosing(events(q, request, user)) as source:
             async for kind, data in source:
                 yield ServerSentEvent(event=kind, data=data)
+    # endregion routes
 
     app.include_router(router)
     return app

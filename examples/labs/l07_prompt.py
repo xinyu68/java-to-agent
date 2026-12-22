@@ -1,3 +1,4 @@
+# region basic
 import json
 
 rule = (
@@ -12,3 +13,22 @@ request = {
 }
 print(request["input"][0]["role"])
 print(request["input"][0]["content"])
+# endregion basic
+
+
+# region score
+def score(default, limit, expected_limit):
+    if default is not None:
+        return "无依据数字"
+    if limit != expected_limit:
+        return "漏答或答错上限"
+    return "通过"
+
+
+material = "每页最多 50 条。"
+# 人工标注与人工候选，未调用模型
+expected_limit = 50
+candidates = {"v1": (20, 50), "v2": (None, 50)}
+for version, pair in candidates.items():
+    print(version, score(*pair, expected_limit))
+# endregion score

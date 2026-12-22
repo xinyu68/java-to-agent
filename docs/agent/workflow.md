@@ -25,6 +25,39 @@
 
 固定路径多查了一次发放。把提前结束的条件写进普通 `if` 也能得到同样的节省。用这个例子得不出引入模型更快或更便宜的结论。
 
+## 把两种策略放在同一个接口后面
+
+上一段把“付款在前”写死了。如果查支付比查发放慢，能不能先查发放？先固定测试题 U50，归 Alice，普通商品，实际未付款，发放记录为空。两份实现共用身份、数据、可选动作与结束规则，唯一变化是 `pick`。
+
+在 PyCharm 打开 `try_order_paths.py`。`choices(facts)` 由程序计算这次允许做什么。`pick` 只能挑其中一个。`execute` 取回合成记录，`verdict` 负责下结论。`READS` 是四种只读工具名，本例每个工具最多使用一次。
+
+<<< @/../examples/try_order_paths.py#trace [try_order_paths.py]
+
+`tuple(allowed)` 和 `dict(facts)` 将本轮候选和事实的浅拷贝交给策略。这里没有把可写数据库句柄交给它。返回动作先过成员检查，只有越过 `execute` 才在 `events` 记一次读取。若将来事实嵌套了可修改的对象，浅拷贝不能隔离内部修改，应传只读投影。
+
+| 固定输入 U50 | 第 1 次读取 | 第 2 次读取 | 第 3 次读取 | 最终状态 |
+|---|---|---|---|---|
+| `payment_first` | 订单普通 | 支付 unpaid | 停止 | unpaid |
+| `delivery_first` | 订单普通 | 发放 empty | 支付 unpaid | unpaid |
+
+第一次策略只能选订单。第二轮才有两个候选。先查发放的策略没有错判，却为一笔未付款的订单多读了一次。两种策略调用外部模型的次数都是 0。后面换成模型时也要记录模型请求数，不能把一次 `pick` 自动算作一次计费请求。
+
+::: details 在脚本末尾用同一笔 U50 比较完整基线，为什么读数会是 4、2、3
+```python
+from agent.domain import baseline
+
+fixed = baseline("alice", "U50", 16)
+print(fixed.status, len(fixed.calls))
+for choose in (payment_first, delivery_first):
+    status, events = inspect_order("U50", 16, choose)
+    print(status, len(events))
+    assert status == fixed.status == "unpaid"
+    assert "search_rules" not in dict(events)
+```
+
+完整基线连条款也读取，共四项。页首小例子只数订单、支付和发放，最多三项。下面的千次成本表沿用页首的三项口径。把 U50 换成 A17 再比较，应先移除上面针对未付款的断言。两种按需策略都需读足四项。
+:::
+
 ## 怎样做架构选择
 
 先把必查项写成规则，再看是否存在无法预先枚举的分歧。如果只有普通和预售两个分支，两条清晰的条件足够。若用户描述模糊，可让模型提出查询计划。把权限、最大步数和写入条件留在代码里。

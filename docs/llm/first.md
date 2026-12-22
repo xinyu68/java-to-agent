@@ -12,17 +12,31 @@
 
 ## 同一份响应，分别用 HTTPX 和 SDK 读取
 
-先读最下方两个 `with`，再回头看 `reply`。上一篇的 HTTPX 客户端与本版 SDK 需要的 HTTPX2 客户端分别使用自己的模拟传输。
+先读最下方的 `compare` 调用，再回头看 `reply` 和两个 `with`。上一篇的 HTTPX 客户端与本版 SDK 需要的 HTTPX2 客户端分别使用自己的模拟传输。
 
 <<< @/../examples/labs/l05_first.py [labs/l05_first.py]
 
 ```text
-POST /v1/responses
-支持。
-completed 支持。
+POST /v1/responses 接口支持分页吗？
+POST /v1/responses 接口支持分页吗？
+支持。 支持。
 ```
 
 第一段手动选择了题目中唯一的消息。第二段用 `**payload` 把字典展开为命名参数，SDK 负责序列化，并提供 `output_text` 读取文本。它是 SDK 的便利属性，在原始 HTTP JSON 中找不到同名顶层字段。遇到工具或拒答，不能靠这一行判断成功。
+
+## 用一个断点看见两次序列化
+
+在已安装依赖的 PyCharm 工程中建一个空文件，先只写 `url`、`reply` 和 HTTPX 那一半，确认手写请求能读出“支持。”。然后再补 SDK 那一半。`MockTransport` 类似 Java 的 HTTP 测试替身，接收客户端已经生成的请求。两个库的请求和响应类不同，所以两个回调传入不同的 `response_type`，共同进入 `record` 做观察。
+
+在 `seen.append` 左侧点击打断点，把最下方问题换成“能排序吗”，选择 Debug。第一次暂停时查看 `body` 中的 `model`、`input` 和 `store`。继续运行，在第二次暂停时比较这三个字段。最后检查以下断言，可以直接放在同一文件的末尾。
+
+```python
+sent, manual, sdk = compare("能排序吗")
+assert sent == [("POST", "/v1/responses", "能排序吗")] * 2
+assert manual == sdk == "支持。"
+```
+
+如果只记录到一次，先确认第二个客户端也传入模拟传输。两次记录相同但两次答案都没有随问题改变，说明替身忠实回放了固定的 `reply`。本实验验收的是路径、输入和读取方式，无法证明接口确实支持排序。真实服务只记录必要元数据，别复制这段合成输入日志去打印业务问题。
 
 ## 可选的真实模型实验
 

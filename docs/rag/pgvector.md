@@ -32,7 +32,40 @@ A 的距离为 0，B 的距离为 1。C 与问题完全同向，仍然不属于 
 
 用 psycopg 查询时可以写 `WHERE owner = %s ORDER BY embedding <=> %s::vector LIMIT %s` 并把 params 作为 execute 的第二个参数。它对应 Java 中 PreparedStatement 的绑定方式。
 
-## 用 PyCharm 跑一个真正的数据库
+## 先做一个没有模型的事务实验
+
+上面的 `notes` 默认随连接结束而删除。这次创建的 `trial` 多写了 `ON COMMIT DROP`。把 B 移走，只留下同方向的 A 和 C，刻意让语义排序无法区分身份。预测同一连接提交前后各能看到什么，再预测另一连接能否读取普通表。
+
+按[环境说明](../reference#rag)准备选修包 pgserver 与 psycopg。在 PyCharm 的配套工程根目录新建练习文件并运行下面的代码。它只启动一次性的本机实例，无需下载模型，函数内建表名固定，每次练习都用新目录。
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pgserver
+from verify_pg import check_tables
+
+with TemporaryDirectory() as folder:
+    server = pgserver.get_server(Path(folder))
+    try:
+        check_tables(server.get_uri())
+    finally:
+        server.cleanup()
+```
+
+::: details 逐句核对事务边界与预期输出
+<<< @/../examples/verify_pg.py#transaction [verify_pg.py]
+
+| 观察点 | 结果 | 为什么 |
+|---|---|---|
+| 提交前，以 Alice 查询两条 | 只有 A | C 的距离也是 0，`WHERE` 已将它排除 |
+| 提交后，原连接再次读取 | `临时表 42P01` | 表已删除，驱动抛出 `UndefinedTable`，没有得到空结果集 |
+| 另开连接，按 Alice 查 `saved` | `普通表 [('A',)]` | 普通表已提交，两个连接属于同一实例 |
+
+捕获特定异常后调用 `rollback()`，结束出错的事务。`saved` 保存了两个人的数据，换连接后仍需授权过滤。关闭并清理本次临时实例后，普通表也随目录消失。[PostgreSQL 的 ON COMMIT 选项](https://www.postgresql.org/docs/current/sql-createtable.html)还包括保留行和只删行。把 `DROP` 改成 `DELETE ROWS` 并重写第二个断言，应得到空列表而非 42P01。
+:::
+
+## 再用 512 维向量做精确检索
 
 先按[环境说明](../reference#rag)安装选修包并准备两个模型。运行 `verify_pg.py`，它只在本机启动临时 PostgreSQL，建扩展、写入 12 条合成记录，再验证身份和时间窗口。退出时停止实例并清理临时目录。不要把此教学实例作为可共享服务。
 

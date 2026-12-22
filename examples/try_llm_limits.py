@@ -25,7 +25,7 @@ async def read_batch(calls, allowed, read):
     ids = [cid for cid, _ in calls]
     if not 1 <= len(ids) <= 4 or any(not cid for cid in ids) or len(set(ids)) != len(ids):
         raise ValueError("调用批次无效")
-    if any(doc not in allowed for _, doc in calls):
+    if any(type(doc) is not int or doc not in allowed for _, doc in calls):
         raise PermissionError("整批取消，尚未查询")
     async with asyncio.TaskGroup() as group:
         jobs = {cid: group.create_task(read(doc)) for cid, doc in calls}

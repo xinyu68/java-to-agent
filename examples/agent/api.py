@@ -57,6 +57,7 @@ def make_app(path):
     app = FastAPI(lifespan=lifespan, title="异常排查课堂")
     prefix = "/agent/tasks"
 
+    # region tasks
     def lookup(task, owner):
         snap = app.state.graph.get_state(config(task))
         if not snap.values or snap.values["owner"] != owner:
@@ -86,6 +87,7 @@ def make_app(path):
     @app.post(prefix + "/{task}/resume")
     def resume(task: str, data: Decision, owner: User):
         return decide(task, owner, data.decision)
+    # endregion tasks
 
     @app.post(prefix + "/{task}/cancel")
     def cancel(task: str, owner: User):

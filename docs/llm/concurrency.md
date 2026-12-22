@@ -44,6 +44,25 @@ Java 服务里会区分线程池、HTTP 连接池和下游限额。这里也一�
 
 **容易忽略的释放点。** 消费者从异步循环里直接 return，外层生成器可能仍停在 yield。用 `async with aclosing(source)` 显式包住消费范围。它会在当前任务退出上下文时等待 `aclose()`。这与 Java 的 try-with-resources 类似，但清理本身也可能需要异步等待。[综合实战](./workshop)有一个能看见任务身份差异的回归测试。
 
+## 已经返回第一段，许可归还了吗
+
+普通函数执行 `return` 会退出当前上下文。异步生成器执行 `yield` 时只是暂停，信号量仍然被它占着。想象 Java 里拿到一个连接，交给调用者一个能分批读取的游标，游标还没有关。若一收到首段就释放许可，后续生成仍在运行，真实并发会超过设定值。
+
+在空文件里用一个 `BoundedSemaphore(1)` 模拟仅允许一个模型流。让 A 先产出一段后停住，再让 B 开始申请。用 `Event` 确认 B 已经启动，避免靠 `sleep` 猜测先后顺序。先猜 `await task` 应放在 A 的 `async with` 里面还是外面。
+
+::: details 单许可实验 · 在 PyCharm 逐步执行
+<<< @/../examples/labs/l16_lease.py [lease.py]
+
+```text
+首段
+(['A进入', 'B等待', 'A退出', 'B进入', 'B退出'], 0)
+```
+
+在 `trace.append("B等待")` 暂停，`active == 1`，B 已经尝试获取许可。继续单步退出 `aclosing`，它会等待 `a.aclose()`，在消费 A 的同一个任务中执行 `finally`，离开信号量后 B 才能继续。若提前在 A 内部等待 B，A 等 B 完成，B 等 A 退出，两者都无法推进。不要靠垃圾回收决定退出时机。
+:::
+
+在综合服务中找到两层对应关系。`qa/service.py` 的路由负责关闭 `events`，`events` 又负责关闭 `answer`。上游 SDK 流在 `qa/answer.py` 的 `async with stream` 内消费。分别运行 `test_return_releases_slot_in_request_task` 和 `test_missing_done_fails_closed`，正常提前返回和意外结束都必须归还许可。客户端主动取消时也要让取消信号向外传播。
+
 ## 自己动手
 
 在 PyCharm 中运行 `labs/l16_concurrency.py`。先改成一个许可，再把 sleep 增大到 0.1、总时限改为 0.02。捕获超时后检查 active。
@@ -54,4 +73,4 @@ Java 服务里会区分线程池、HTTP 连接池和下游限额。这里也一�
 
 **流式输出与异步处理** · [本篇目录](../catalog#llm) · [环境与验证说明](../reference#versions)
 
-延伸阅读 · [Python 3.12 协程与任务](https://docs.python.org/zh-cn/3.12/library/asyncio-task.html) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [延迟优化](https://developers.openai.com/api/docs/guides/latency-optimization)
+延伸阅读 · [Python 3.12 协程与任务](https://docs.python.org/zh-cn/3.12/library/asyncio-task.html) · [Python 3.12 aclosing](https://docs.python.org/zh-cn/3.12/library/contextlib.html#contextlib.aclosing) · [OpenAI Python SDK](https://github.com/openai/openai-python) · [延迟优化](https://developers.openai.com/api/docs/guides/latency-optimization)

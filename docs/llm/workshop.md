@@ -15,7 +15,66 @@ Alice 创建《接口规范》，正文只有一行“接口查询支持分页�
 
 **运行范围**　配套服务将真实的 FastAPI、SQLite、Pydantic 和 Python SDK 接在一起。SDK 的网络出口由本地替身接管。替身只会识别“分页”与指定原句，其余情况返回“资料不足。”。用量也由测试数据提供。这项实验检验的是调用流程和权限。若要验证自然语言理解，请另做[真实模型实验](./first)。
 
-## 第一次运行只需要一个文件
+## 主线作业 · 从空路由接通两次模型调用
+
+先把两个接口写出来。后面的许可回收实验和多协议迁移各自独立，可以第二次阅读时再做。在 PyCharm 里另开一份[配套工程](/workshop.zip)作为练习副本。保留第三篇 `shelf` 文档服务、`qa/offline.py` 离线传输和 `qa/protocol.py` 契约。只在副本中重写 `qa/answer.py` 和 `qa/service.py`，这样原来的验收程序无需改导入路径。选择 Python 3.12 项目解释器，右键运行测试函数，不直接运行包里的模块。
+
+**第一步，写一个能产出事件的问答函数。** 在 `qa/answer.py` 写下导入与签名。先把下面的占位异常留着，让你能区分“模块可以导入”和“调用已经完成”。
+
+```python
+from time import perf_counter
+
+from .protocol import READ, RULE, feedback, refused, select_call
+
+
+async def answer(client, model, question, lookup):
+    raise NotImplementedError("接通首轮、读取与次轮")
+    yield "chunk", {"text": ""}
+```
+
+替换函数体，从[回填实验](./loop)接入前两轮请求。`select_call` 通过后才执行 `await lookup(question.doc_id)`，正文超过 2000 字符按本课限制失败。第二轮用 `async with stream` 消费响应。收到非空文字增量就产出 `("chunk", {"text": ...})`。只有 `response.completed`、状态完成、没有拒答且最终正文与已发片段拼接一致时，才产出一次 `done` 并返回。拒答、中止、流提前结束都抛出 `ValueError`。给成功结果带上 `doc_id`、两轮总用量和首段、总时长。
+
+**第二步，在文档柜上挂空路由。** 在 `qa/service.py` 先写下面的起始代码。客户端跟随应用生命周期，每次查库独立创建和关闭会话。`User` 从文档柜现有依赖注入取得，禁止把它变成模型参数。
+
+<<< @/../examples/qa/service.py#starter [qa/service.py · 起点]
+
+在 `build` 内部依次补上 `events`、`ask` 和 `stream`。最后仍在 `build` 内，缩进四个空格，写 `app.include_router(router)` 和 `return app`。不要在注册装饰器之前就把空路由挂载到应用上。可以先只写空路由和最后两行，运行第一个测试，观察未接通时的失败。
+
+| 要写的函数 | 输入与职责 | 容易漏掉的退出路径 |
+|---|---|---|
+| `events(q, request, user)` | 从 `request.app.state` 取引擎与模型，在线程池调用 `read_body`，消费 `answer` | 权限异常保留 404，模型协议错误转 `failed` 502，超时 504 |
+| `ask` | POST `/ask`，积累片段，收到 done 才返回全文和元数据 | 收到 failed 转为对应 HTTP 错误，无完成事件不交半份答案 |
+| `stream` | POST `/ask/stream`，将同一事件转换为 `ServerSentEvent` | 已开流后以 failed 结束，不补 done |
+
+**第三步，先验收失败，再补重试和指标。** 两条路由共用 `events`，相当于 Java 的两个 Controller 方法复用同一个 Service。只在这个共享层加[并发与清理](./concurrency)、[限流重试](./retry)和[整次请求计时](./metrics)。不要给两个入口各写一次工具调用。两层异步生成器都要在消费方使用 `aclosing`。
+
+::: details 对照实现 · 共享事件层与两条路由
+这两段都在 `build` 内。网页可能去掉公共缩进，粘贴后检查 `async def events` 与 `router = ...` 对齐。`answer` 的完整实现放在下面“沿着一次请求读源码”处。
+
+<<< @/../examples/qa/service.py#events [qa/service.py · events]
+
+<<< @/../examples/qa/service.py#routes [qa/service.py · routes]
+
+```python
+    app.include_router(router)
+    return app
+```
+:::
+
+## 用四个测试检查自己写的服务
+
+在 `tests/test_qa.py` 逐项运行。每次由临时数据库创建文档，使用创建响应中的编号。先猜模型会收到几次请求、正文会被读取几次，再看断点。
+
+| PyCharm 测试 | 要观察到什么 | 失败优先查哪里 |
+|---|---|---|
+| `test_question_and_history` | 普通回答带实际来源编号，流式两段文字、一次完成 | 回填的编号和文档原句 |
+| `test_invalid_tool` 中编号为字符串的用例 | 普通接口 502，首轮之后零读取 | `ReadArgs` 和 `select_call` 是否先于查库 |
+| `test_owner_and_conversation` | Bob 得到 404 或 failed，出站请求里无 `NOTE77` | 用户来源和读取条件 |
+| `test_partial_is_not_success` 的 eof 用例 | 一段后 failed，没有 done，普通接口 502，下一次请求成功 | 是否误把流结束当成完成，许可是否释放 |
+
+再运行 `try_qa_trace.py`，保留[同一问题的一次成功和一次中断](./metrics)。暂时没有电脑时，按上表逐步写出请求顺序，尤其注意流开始后 HTTP 状态可能仍然为 200。
+
+## 整体验收 · 一次跑通普通问答和流式问答
 
 在 PyCharm 打开解压后的工程根目录，选择安装好依赖的 Python 3.12 解释器。右键 `verify_llm.py` 运行。它通过 TestClient 调用同一套接口，创建临时库，结束后自动清理，无需提前启动服务器。
 
@@ -50,7 +109,7 @@ Alice 创建《接口规范》，正文只有一行“接口查询支持分页�
 {"doc_id": 1, "previous": ["查询支持分页吗？"], "question": "再确认一下？"}
 ```
 
-普通接口的 JSON 中，`answer` 是全文，`mock=true` 表示模拟，`doc_id` 标识本次读取来源，`tokens` 汇总两轮用量。`first_ms` 和 `total_ms` 会随本机环境变化。`previous` 最多携带三条历史问题，服务端不自动保存整个对话。每次都要用当前身份重查原文。
+普通接口的 JSON 中，`answer` 是全文，`mock=true` 表示模拟，`doc_id` 标识本次读取来源，`tokens` 汇总成功尝试的两轮用量。`first_ms` 和 `total_ms` 记录本次尝试，`request_first_ms` 和 `request_ms` 包含排队及重试，`request_tokens` 在失败尝试用量未知时为空。`previous` 最多携带三条历史问题，服务端不自动保存整个对话。每次都要用当前身份重查原文。
 
 ## 沿着一次请求读源码
 
@@ -102,7 +161,7 @@ Alice 创建《接口规范》，正文只有一行“接口查询支持分页�
 Java 端从可信身份上下文重新鉴权，约定查不到、无权限、超时的错误语义。Python 端传递请求编号和剩余时限，限制重试次数。用同一组测试验证切换前后可见范围和故障处理一致。
 :::
 
-## 复现一次提前返回引起的资源延迟释放
+## 选修一 · 复现一次提前返回引起的资源延迟释放
 
 `events` 在持有超时上下文和信号量时逐段产出数据。最后一次 `yield "done"` 仍处在受保护的代码块里。普通 HTTP 路由一拿到 done 就返回，异步循环不会主动再拉取下一项。若依靠垃圾回收，关闭动作可能落到另一个任务，调用方已经无法确定许可证何时归还。
 
@@ -134,7 +193,7 @@ async def collect(source):
 
 **换供应商时的分界。** [多模型实验](./adapters)演示协议和消息归一化。这个 HTTP 服务仍使用 Responses 的完整两轮工具流程。要替换整个服务，还得逐端实现工具回填、流式终态、用量与清理，再重跑这里的权限和中断用例。
 
-## 让三个适配器回答同一道文档题
+## 选修二 · 让三个适配器回答同一道文档题
 
 在 PyCharm 运行 `try_qa_providers.py`。它是可单独运行的两轮协议回放，固定走内存 HTTP。Alice 能读文档 7，Bob 只能读 8。双方都问“查文档 7，原样引用是否支持分页的句子”。先猜哪一步分叉，再展开实现。
 

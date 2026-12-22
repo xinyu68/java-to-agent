@@ -144,6 +144,8 @@ outline: [2, 2]
 | [图像字段](./llm/vision) | `try_vision.py` | 票号前导零、金额不符进入复核 |
 | [温度](./llm/parameters)、[并行回填](./llm/loop)、[费用](./llm/metrics) | `try_llm_limits.py` | 先完成的读取不会改变关联编号 |
 | [问答回放](./llm/workshop) | `try_qa_providers.py` | 同一批合成数据，Alice 可读，Bob 不可见 |
+| [按事件读取](./llm/sse)与[并发控制](./llm/concurrency) | `labs/l15_reader.py`、`labs/l16_lease.py` | 验证多行事件边界、取消和许可释放 |
+| [正常回答和中途断流](./llm/workshop) | `try_qa_trace.py` | 同一文档保留两份记录，核对 `call_id`、末事件和用量是否完整 |
 | [完整服务](./llm/workshop) | `verify_llm.py` 或 `main_llm.py` | 前者用临时库，后者复用第三篇文档柜 |
 
 只有在对应脚本的运行配置中显式设置真实调用开关，才会发送合成材料并可能产生费用。`try_providers.py` 用 `TUTORIAL_PROVIDER` 指定 responses、chat 或 anthropic。`try_vision.py` 用 `TUTORIAL_VISION=1`。原有 `try_model.py` 使用独立的 `TUTORIAL_LIVE=1`。模型和密钥按章节在本机配置。退出实验时移除开关，不要在整个项目共享配置。
@@ -157,6 +159,7 @@ outline: [2, 2]
 | 追问丢失上下文 | 核对最近完整轮次、当前身份和历史预算。[多轮对话](./llm/context) |
 | JSON 格式正确，内容却对不上文档 | 分开检查 Schema、字段关系与原句。[业务校验](./llm/validation) |
 | 提示工具结果缺失 | 检查 `call_id`、首轮输出项和回填类型。[执行与回填](./llm/loop) |
+| 模型拒答仍触发查询 | 在[协议解析](./llm/protocol)检查整份响应，在[工具分派](./llm/tools)检查实际读取次数 |
 | 已显示文字，末尾却断了 | 区分文本结束与响应完成，查失败事件。[流式事件](./llm/stream) |
 | 请求越来越慢或反复 429 | 检查排队、总时限、重试层数和限流原因。[并发控制](./llm/concurrency) · [重试](./llm/retry) |
 | 更换模型后怎样验证效果 | 在同一批题上分别比较任务成功率、权限、费用和耗时。[评测](./llm/evaluation) |
@@ -195,6 +198,8 @@ outline: [2, 2]
 | 编号正常、口语问法查不到 | [中文分词](./rag/inverted) · [混合检索](./rag/hybrid) |
 | 余弦排序与数据库相反 | [度量方向](./rag/distance) · [pgvector SQL](./rag/pgvector) |
 | 相似度高却答错 | [上下文](./rag/context) · [检查引用](./rag/citations) |
+| 空向量、维度不一致 | 在[嵌入实验](./rag/embedding)拦截无效向量，再查[模型与索引](./rag/models)是否匹配 |
+| 检索总分正常，换身份却查错 | [按身份构造题集](./rag/dataset) · [检查授权时点](./rag/access) · [双来源删除实验](./rag/workshop) |
 | 换模型后旧向量仍在 | [发布与增量更新](./rag/updates) |
 | 看不出重排有没有帮助 | [真实指标](./rag/metrics) · [错题对照](./rag/diagnose) |
 
@@ -208,11 +213,17 @@ outline: [2, 2]
 
 | 要验证的行为 | 对应入口 | 验收点 |
 |---|---|---|
+| [哪里需要模型选择](./agent/intro) | `try_order_paths.py` | 同一时刻比较 A17 和 T30，再把 U50 的支付和发放换序 |
+| [手写回填](./agent/loop)与[独立选路](./agent/retrieval) | `try_order_messages.py` | 同一 SDK 下检查 1、3、5 条输入，再检查非法参数后的读取次数 |
 | [固定和自适应检索](./agent/agentic-rag) | `try_agentic_rag.py` | 缺少商品类型时追问，超时不冒充查空 |
+| [编号正确，回答却错了](./agent/langchain) | `agent_labs/a09_langchain.py`、`agent_labs/a09_verified.py` | 对照 B01 和 A17。选修 `a09_provider.py` 另装 `langchain-openai==1.8.11`，仍使用本地 HTTP 回放 |
 | [中间件与运行上下文](./agent/middleware) | `try_middleware.py` | 实际运行 LangChain，模型消息回放 |
 | [并发状态归并](./agent/state) | `try_graph_merge.py` | 多分支结果与冲突处理 |
 | [旧偏好重放](./agent/memory) | `try_agent_memory.py` | 跨店隔离，撤回后旧版本不能复活 |
 | [在途取消和重试](./agent/trace) | `try_agent_runtime.py` | 先清理资源，取消后不再读下一项 |
+| [恢复审批](./agent/approval) | `agent_labs/a17_checkpoint.py`、`agent_labs/a18_approval.py` | 重新打开检查点，复查发放状态改变时是否仍会写入 |
+| [提交后中断](./agent/service) | `tests/test_agent.py` 的 `test_crash_after_commit` | 用 PyCharm 的 pytest 运行这一项，检查待核对状态、重复批准和单张工单 |
+| [四次排查](./agent/workshop) | `verify_agent.py` | 对比 A17、T30、X60，重启后再次审批，最后仅一张工单 |
 | [SDK 异常回放](./agent/debug) | `try_agent_failures.py` | 未完成响应和非法参数都停止执行 |
 | [Dify 对照](./agent/dify) | `try_dify.py` | HTTPX 本地回放，不依赖 Dify 账号 |
 

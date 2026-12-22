@@ -30,6 +30,35 @@
 
 第一行说明本次推理完成，应用仍欠一次工具执行。第二行跳过了推理项目，读取消息里的正文。第四行哪怕有文字，也没有通过状态检查。真实系统中还要区分 `failed`、`cancelled`、进行中等状态，保存服务提供的错误分类。
 
+## 收到合法工具和拒答，哪一步必须停下
+
+先在上一段脚本的末尾追加这个合成回包。把 `call_id` 看成工具请求的流水号，`doc_id` 是要查询的业务主键。二者都合法，决定能否继续的还有同批次的其他内容。
+
+```python
+read = {"type": "function_call", "name": "read_document",
+        "call_id": "c7", "arguments": '{"doc_id":7}'}
+deny = {"type": "message", "content": [{"type": "refusal", "refusal": "拒绝"}]}
+for status, items in [("completed", [read, deny]), ("completed", [deny, read]),
+                      ("incomplete", [read]), ("completed", [read])]:
+    print(classify({"status": status, "output": items}))
+```
+
+依次为拒答、拒答、未完成、等待工具。若把“遇到合法调用就返回”写在遍历中，第一组会提前放行。就像 Spring 拦截器在进入 Service 之前必须检查整个请求，此处要先确认终态，再扫描全部消息中的拒答，最后才细查工具。拒答与调用并存是人为构造的冲突情形，本服务选择停止。
+
+::: details 从原始字典走到服务里的 SDK 对象
+<<< @/../examples/qa/protocol.py#select [qa/protocol.py · 首轮守卫]
+
+`classify` 用字典读字段，SDK 版 `select_call` 用属性。后者接收本次用户选中的文档号，只有通过检查才会返回调用对象。`ReadArgs` 是[工具参数](./tools)中的严格整数模型。拒答抛出的 `ValueError` 由本教程的问答接口映射为普通请求 502、已开流请求 `failed`，没有查询、回填或第二轮模型调用。应用可以另设拒答提示，需同步更新调用方约定。
+:::
+
+::: details 服务回归 · 如何证明一次库都没读
+在 PyCharm 运行 `tests/test_qa.py` 的 `test_mixed_refusal_stops_before_read`。`connect` 使用临时数据库和本地传输，`write` 先写入一篇允许读取的文档。测试故意让读取函数一被调用就失败，防止“读了但没返回给用户”逃过断言。
+
+<<< @/../examples/tests/test_qa.py#mixed [tests/test_qa.py]
+
+每个接口只发一轮，所以两个接口累计两次。将插入位置从 0 改到 1，结果应保持一致。
+:::
+
 ## 按一条请求定位丢失的内容
 
 假设用户看到了空白页面。先在接入层查 HTTP 状态和自己的请求编号，再在模型客户端记录返回对象的 `id`、`status`、输出类型列表和可取得的 `usage`。最后看前端是否收到业务完成事件。响应对象 ID、HTTP 追踪头和本地请求编号作用不同，排查时让它们能相互关联。

@@ -30,8 +30,12 @@ async def run(order, trace, *, pick=pick_first, observe=read, limits=Limits(), o
             while allowed := choices(facts):
                 if remaining <= 0:
                     return "budget", facts
-                async with asyncio.timeout(limits.step):
-                    name = await pick(tuple(allowed), dict(facts))
+                try:
+                    async with asyncio.timeout(limits.step):
+                        name = await pick(tuple(allowed), dict(facts))
+                except TimeoutError:
+                    trace.append("pick_timeout")
+                    return "unknown", facts
                 if name not in allowed:
                     trace.append("blocked")
                     return "blocked", facts
@@ -95,7 +99,12 @@ async def demo():
     async def wrong(options, facts):
         return "create_ticket"
 
-    for options in ({}, {"pick": wrong}, {"observe": slow, "limits": Limits(step=0.05)}):
+    async def slow_pick(options, facts):
+        await asyncio.Event().wait()
+
+    for options in ({}, {"pick": wrong}, {"observe": slow, "limits": Limits(step=0.05)},
+                    {"observe": slow, "limits": Limits(step=0.05, max_reads=3)},
+                    {"pick": slow_pick, "limits": Limits(step=0.05)}):
         trace = []
         status, _ = await run("A17", trace, **options)
         print(status, trace)

@@ -40,6 +40,13 @@ def test_compare():
     case, runs = rows[0]
     facts = {**runs[0].facts, "search_rules": {"id": "B1"}}
     assert not grade(Run("wait", facts, runs[0].calls), case)
+    case, runs = next(row for row in rows if row[0][1] == "T30")
+    original = runs[2]
+    for incorrect in ("empty", "sent"):
+        changed = {**original.facts, "query_delivery": incorrect}
+        assert not grade(Run("unknown", changed, original.calls), case)
+    assert grade(Run("unknown", original.facts, ["query_order", "query_delivery", "query_payment"]), case)
+    assert not grade(Run("unknown", original.facts, ["query_delivery", "query_order", "query_payment"]), case)
 
 
 @pytest.mark.parametrize("minute,status", [(14, "wait"), (15, "wait"), (16, "review")])
@@ -123,6 +130,7 @@ def test_concurrent_resume(client):
     assert client.get(task).json()["status"] == "ticketed"
 
 
+# region crash
 def test_crash_after_commit(tmp_path):
     path = str(tmp_path / "replay.db")
     cfg = config("t1")
@@ -136,13 +144,25 @@ def test_crash_after_commit(tmp_path):
         app.invoke(initial("t1", "alice", "A17", 20), cfg)
         with pytest.raises(RuntimeError, match="after commit"):
             app.invoke(Command(resume="approve"), cfg)
+        assert app.get_state(cfg).next == ("ticket",)
+    item = URL + "/t1"
+    with TestClient(make_app(path)) as client:
+        pending = client.get(item)
+        assert pending.status_code == 200 and pending.json()["status"] == "approved"
+        assert "待核对" in pending.json()["answer"]
+        assert client.post(item + "/resume", json=APPROVE).status_code == 409
+        assert client.get(item, headers={"X-Demo-Key": "demo-b"}).status_code == 404
     with SqliteSaver.from_conn_string(path) as saver:
         app = build(saver, path)
         assert app.get_state(cfg).next == ("ticket",)
         assert app.invoke(None, cfg)["status"] == "ticketed"
+    with TestClient(make_app(path)) as client:
+        result = client.get(item)
+        assert result.status_code == 200 and result.json()["status"] == "ticketed"
     db = sqlite3.connect(path)
     assert db.execute("SELECT * FROM tickets").fetchall() == [("t1",)]
     db.close()
+# endregion crash
 
 
 def test_native_observations():

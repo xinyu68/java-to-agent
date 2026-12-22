@@ -8,7 +8,7 @@
 |---|---|---|
 | TXT、Markdown | `Path.read_text(encoding="utf-8-sig")`，保留标题标记 | 相对文件名、行号、标题 |
 | HTML | 定位正文容器，去掉导航、脚本和页脚 | 来源地址、标题层级 |
-| Word 的 DOCX | 分别读取段落与表格，按出现顺序处理 | 标题、段落号、行列 |
+| Word 的 DOCX | 按正文顺序依次读取段落或表格 | 标题、段落号、行列 |
 | 文本 PDF | 逐页提取，人工检查多列顺序和页眉 | PDF 页序号、原文片段 |
 | 扫描 PDF | 检查是否仅有图像，必要时独立 OCR | 页码、识别置信度与图片区域 |
 
@@ -16,7 +16,7 @@
 
 以下脚本直接在内存中构造样本。HTML 只收集 p 标签内的文字，适合观察开始标签、结束标签和文字回调。真实站点需要按结构确定正文选择器。
 
-<<< @/../examples/rag_labs/r05_loaders.py [rag_labs/r05_loaders.py]
+<<< @/../examples/rag_labs/r05_loaders.py#basic [rag_labs/r05_loaders.py]
 
 ```text
 审核通过后三个工作日内退回。
@@ -25,6 +25,27 @@
 ```
 
 如果只遍历 `doc.paragraphs`，第三份资料就会漏掉。一般的 DOCX 可用 `iter_inner_content()` 按正文顺序处理段落与表格，嵌套表格还需额外遍历。
+
+## 让读者能从 30 找回原来的单元格
+
+在 PyCharm 打开 `rag_labs/r05_loaders.py`。先只看 `sample`，在纸上排好标题、15、30、附注。若把 `doc.paragraphs` 接上 `doc.tables`，附注就会跑到数字前面。先不展开下面的代码，试写一个生成器，让每次 `yield` 返回位置和文字。
+
+::: details 顺序读取的参考实现
+<<< @/../examples/rag_labs/r05_loaders.py#order [rag_labs/r05_loaders.py]
+
+`BytesIO` 让样本经历一次真实 DOCX 写入和读取，不需准备本地文件。用 [iter_inner_content](https://python-docx.readthedocs.io/en/latest/api/document.html#docx.document.Document.iter_inner_content) 逐项判断类型。段落和表格分别计数，每张表的行列号从 1 重置。标题在 Word 中也是段落。
+:::
+
+运行脚本，前三行是上面的相同句子。最后一行展开后应是下表。看到 30 时，段落计数仍为 1。
+
+| 位置 | 文字 |
+|---|---|
+| 段1 | 到账时限（分钟） |
+| 表1行1列1 | 15 |
+| 表1行2列1 | 30 |
+| 段2 | 预售除外 |
+
+运行 `tests/test_rag_practice.py` 的 `test_coordinates`。把标题改成两段，预期只有段落号变化。实际入库还应绑定文档 ID 和版本，切块时保留标题与适用条件。只拿到「30」无法判断单位，也不能把它用于预售。合并单元格、嵌套表格和修订内容不在本例覆盖范围。
 
 ## 有 PDF 文件时这样试
 

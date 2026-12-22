@@ -11,6 +11,7 @@ ROWS = {
     "T30": ("alice", "普通", "paid", "timeout"),
     "P40": ("alice", "预售", "paid", "empty"),
     "U50": ("alice", "普通", "unpaid", "empty"),
+    "X60": ("alice", "普通", "unknown", "empty"),
     "B01": ("bob", "普通", "paid", "empty"),
 }
 READS = ("query_order", "query_payment", "query_delivery", "search_rules")
@@ -50,7 +51,7 @@ def choices(facts):
         return ["query_order"]
     if facts["query_order"] == "not_found":
         return []
-    if facts.get("query_payment") == "unpaid":
+    if "query_payment" in facts and facts["query_payment"] != "paid":
         return []
     missing = [key for key in READS[1:3] if key not in facts]
     if missing:
@@ -67,6 +68,8 @@ def verdict(facts, minute):
         return "not_found"
     if facts["query_payment"] == "unpaid":
         return "unpaid"
+    if facts["query_payment"] != "paid":
+        return "payment_unknown"
     match facts["query_delivery"]:
         case "timeout":
             return "unknown"
@@ -82,6 +85,10 @@ def verdict(facts, minute):
 
 
 ANSWERS = {
+    "running": "正在排查，请稍后查询。",
+    "approved": "审批已通过，工单结果待核对，请勿重复批准。",
+    "stale": "发放证据已变化或无法确认，旧审批失效，未建单。",
+    "payment_unknown": "付款状态未知，核实前不能登记到账异常。",
     "not_found": "没有可见订单。",
     "unpaid": "尚未支付成功。",
     "delivered": "已查到发放记录。",
@@ -117,6 +124,6 @@ def baseline(owner, order, minute, *, dynamic=False):
             name = fixed
         calls.append(name)
         facts[name] = execute(owner, order, name)
-        if facts["query_order"] == "not_found":
+        if facts["query_order"] == "not_found" or facts.get("query_payment") == "unknown":
             break
     return Run(verdict(facts, minute), facts, calls)

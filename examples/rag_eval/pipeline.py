@@ -54,8 +54,8 @@ def answer(question, history, candidates):
 
 
 # region predict
-def predict(question, history, search: Search, rewrite):
-    records = visible(DOCS, "alice", DAY)
+def predict(question, history, search: Search, rewrite, *, owner="alice", day=DAY):
+    records = visible(DOCS, owner, day)
     allowed = {c.key: c for c in records}
     query = expand(question, history) if rewrite else question
     keys = list(search(query, records, 3))

@@ -5,8 +5,11 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from openai import OpenAI
-from pydantic import BaseModel, ConfigDict
+from pydantic import ValidationError
 
+from labs.l09_schema import Finding
+from qa import answer as pipeline
+from qa import service
 from qa.offline import envelope, event, offline_client, simulate
 from qa.service import build
 
@@ -30,18 +33,25 @@ def write(c, body="接口查询支持分页。"):
 
 def test_question_and_history(connect):
     with connect() as c:
-        write(c)
-        result = c.post("/ask", json=QUESTION).json()
+        write(c, "与问题无关")
+        doc_id = write(c)
+        question = {**QUESTION, "doc_id": doc_id}
+        result = c.post("/ask", json=question).json()
+        assert result["doc_id"] == doc_id
         assert result["tokens"] == 218 and result["mock"]
         assert result["answer"] == "接口查询支持分页。"
         assert result["total_ms"] >= result["first_ms"] >= 0
-        assert c.post("/ask", json={**QUESTION, "question": "速率？"}).json()["answer"] == "资料不足。"
-        follow = {**QUESTION, "question": "再确认一次", "previous": [QUESTION["question"]]}
+        assert result["request_ms"] >= result["request_first_ms"] >= result["first_ms"]
+        assert result["attempts"] == 1 and result["request_tokens"] == 218
+        assert c.post("/ask", json={**question, "question": "速率？"}).json()["answer"] == "资料不足。"
+        follow = {**question, "question": "再确认一次", "previous": [question["question"]]}
         assert c.post("/ask", json=follow).json()["answer"] == result["answer"]
-        body = c.post("/ask/stream", json=QUESTION).text
+        body = c.post("/ask/stream", json=question).text
         assert [s for s in body.splitlines() if s.startswith("event:")] == [
             "event: chunk", "event: chunk", "event: done"
         ]
+        a, b, done = [json.loads(s[5:]) for s in body.splitlines() if s.startswith("data:")]
+        assert done["doc_id"] == doc_id and a["text"] + b["text"] == result["answer"]
 
 
 def test_owner_and_conversation(connect):
@@ -52,11 +62,12 @@ def test_owner_and_conversation(connect):
         return simulate(req)
 
     with connect(capture) as c:
-        write(c, "private-example")
-        assert c.post("/ask", json=QUESTION, headers=BOB).status_code == 404
-        r = c.post("/ask/stream", json=QUESTION, headers=BOB)
+        doc_id = write(c, "NOTE77")
+        question = {**QUESTION, "doc_id": doc_id}
+        assert c.post("/ask", json=question, headers=BOB).status_code == 404
+        r = c.post("/ask/stream", json=question, headers=BOB)
         assert "event: failed" in r.text and "event: done" not in r.text
-        assert all("private-example" not in text for text in seen)
+        assert all("NOTE77" not in text for text in seen)
         assert c.post("/ask", json={**QUESTION, "owner": "alice"}).status_code == 422
         assert c.post("/ask", json={**QUESTION, "previous": ["a"] * 4}).status_code == 422
         assert c.post("/ask", json={**QUESTION, "doc_id": "1"}).status_code == 422
@@ -65,18 +76,124 @@ def test_owner_and_conversation(connect):
 
 @pytest.mark.parametrize("field,value", [
     ("name", "erase"), ("arguments", '{"doc_id":2}'), ("arguments", '{"doc_id":"1"}'),
+    ("arguments", '{"doc_id":true}'), ("call_id", " "), ("status", "incomplete"),
     ("arguments", '{"doc_id":1,"owner":"bob"}'), ("arguments", "{"),
 ])
-def test_invalid_tool(connect, field, value):
+def test_invalid_tool(connect, field, value, monkeypatch):
+    calls = []
+    monkeypatch.setattr(service, "read_body", lambda *_: pytest.fail("不应读取"))
+
     def changed(req):
+        calls.append(req)
         response = simulate(req).json()
         response["output"][0][field] = value
         return httpx2.Response(200, json=response)
 
     with connect(changed) as c:
+        doc_id = write(c)
         write(c)
+        assert c.post("/ask", json={**QUESTION, "doc_id": doc_id}).status_code == 502
+        assert len(calls) == 1
+
+
+# region mixed
+@pytest.mark.parametrize("position", [0, 1])
+def test_mixed_refusal_stops_before_read(connect, monkeypatch, position):
+    calls = []
+    monkeypatch.setattr(service, "read_body", lambda *_: pytest.fail("拒答不应读取"))
+
+    def mixed(req):
+        calls.append(req)
+        body = simulate(req).json()
+        body["output"].insert(position, {
+            "type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+            "content": [{"type": "refusal", "refusal": "拒绝"}],
+        })
+        return httpx2.Response(200, json=body)
+
+    with connect(mixed) as c:
         write(c)
         assert c.post("/ask", json=QUESTION).status_code == 502
+        assert len(calls) == 1
+        stream = c.post("/ask/stream", json=QUESTION)
+        assert "event: failed" in stream.text and "event: done" not in stream.text
+        assert len(calls) == 2
+# endregion mixed
+
+
+# region capture
+def test_reasoning_and_feedback(connect):
+    seen = []
+
+    def capture(req):
+        seen.append(json.loads(req.content))
+        if len(seen) == 1:
+            body = simulate(req).json()
+            body["output"][0]["call_id"] = "c9"
+            body["output"].insert(0, {"type": "reasoning", "id": "rs_1", "summary": []})
+            return httpx2.Response(200, json=body)
+        return simulate(req)
+
+    with connect(capture) as c:
+        doc_id = write(c)
+        assert c.post("/ask", json={**QUESTION, "doc_id": doc_id}).status_code == 200
+        first, second = seen
+        user, reasoning, call, result = second["input"]
+        assert user == first["input"][0]
+        assert reasoning["type"] == "reasoning" and reasoning["id"] == "rs_1"
+        assert call["type"] == "function_call" and call["id"] == "fc_demo"
+        assert result["type"] == "function_call_output"
+        assert call["call_id"] == result["call_id"] == "c9"
+        assert second["tool_choice"] == "none"
+# endregion capture
+
+
+# region limit
+def test_second_rate_limit_then_ok(connect, monkeypatch):
+    calls, reads = [], []
+    original = service.read_body
+
+    def counted(engine, user, doc_id):
+        reads.append(doc_id)
+        return original(engine, user, doc_id)
+
+    def limited(req):
+        calls.append(json.loads(req.content).get("stream", False))
+        return httpx2.Response(429, json={"error": "busy"}) if len(calls) == 2 else simulate(req)
+
+    monkeypatch.setattr(service, "read_body", counted)
+    with connect(limited) as c:
+        doc_id = write(c)
+        text = c.post("/ask/stream", json={**QUESTION, "doc_id": doc_id}).text
+        assert calls == [False, True, False, True] and reads == [doc_id, doc_id]
+        assert text.count("event: done") == 1 and text.count("event: chunk") == 2
+        done = json.loads([s[5:] for s in text.splitlines() if s.startswith("data:")][-1])
+        assert done["attempts"] == 2 and done["request_tokens"] is None
+        assert done["tokens"] == 218 and done["request_first_ms"] >= done["first_ms"]
+# endregion limit
+
+
+def test_two_clock_origins(connect, monkeypatch):
+    """用固定时间点验证计时口径，不对真实进程调度耗时做脆弱断言。"""
+    # 整次请求入口、第一段、第二段、完成。独立计时的尝试在 0.2 和 0.6 秒启动。
+    request_ticks = iter([0, 1.0, 1.25, 1.6])
+    attempt_ticks = iter([0.2, 0.6, 1.0, 1.6])
+    monkeypatch.setattr(service, "perf_counter", lambda: next(request_ticks))
+    monkeypatch.setattr(pipeline, "perf_counter", lambda: next(attempt_ticks))
+    sent = []
+
+    def limited(req):
+        sent.append(req)
+        if len(sent) == 2:
+            return httpx2.Response(429, json={"error": "busy"})
+        return simulate(req)
+
+    with connect(limited) as c:
+        doc_id = write(c)
+        result = c.post("/ask", json={**QUESTION, "doc_id": doc_id}).json()
+        assert result["request_first_ms"] == 1000 and result["first_ms"] == 400
+        assert result["request_ms"] == 1600 and result["total_ms"] == 1000
+        assert result["request_tokens"] is None
 
 
 def test_rate_limit_then_ok(connect):
@@ -110,7 +227,7 @@ def test_partial_is_not_success(connect, end):
 
     def interrupted(req):
         calls.append(req)
-        if not json.loads(req.content).get("stream"):
+        if not json.loads(req.content).get("stream") or len(calls) > 4:
             return simulate(req)
         body = event("output_text.delta", 0, delta="暂", output_index=0, content_index=0,
                      item_id="msg_demo", logprobs=[])
@@ -123,11 +240,15 @@ def test_partial_is_not_success(connect, end):
                                content=body.encode())
 
     with connect(interrupted) as c:
-        write(c)
-        text = c.post("/ask/stream", json=QUESTION).text
+        c.app.state.slots = asyncio.BoundedSemaphore(1)
+        doc_id = write(c)
+        question = {**QUESTION, "doc_id": doc_id}
+        text = c.post("/ask/stream", json=question).text
         assert "event: chunk" in text and "event: failed" in text and "event: done" not in text
         assert len(calls) == 2
-        assert c.post("/ask", json=QUESTION).status_code == 502
+        assert c.post("/ask", json=question).status_code == 502
+        assert len(calls) == 4 and not c.app.state.slots.locked()
+        assert c.post("/ask", json=question).status_code == 200
 
 
 def test_timeout(connect):
@@ -141,8 +262,6 @@ def test_timeout(connect):
 
 def test_return_releases_slot_in_request_task(connect, monkeypatch):
     """验证上游流在请求任务中收尾，不能依赖 GC 在别的任务里关闭它。"""
-    from qa import service
-
     started, closed = [], []
 
     async def controlled(*_):
@@ -162,8 +281,6 @@ def test_return_releases_slot_in_request_task(connect, monkeypatch):
 
 
 def test_missing_done_fails_closed(connect, monkeypatch):
-    from qa import service
-
     async def partial(*_):
         yield "chunk", {"text": "未完成"}
 
@@ -182,22 +299,24 @@ def test_prompt_is_data(connect):
 
 
 def test_sdk_parse():
-    class Finding(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        quote: str | None
-
     def response(req):
         fmt = json.loads(req.content)["text"]["format"]
         assert fmt["type"] == "json_schema" and fmt["strict"]
-        part = {"type": "output_text", "text": '{"quote":null}', "annotations": []}
+        assert fmt["schema"]["required"] == ["found", "quote"]
+        part = {"type": "output_text", "text": value, "annotations": []}
         msg = {"type": "message", "id": "msg_1", "status": "completed",
                "role": "assistant", "content": [part]}
         return httpx2.Response(200, json=envelope([msg], (24, 5)))
 
     with OpenAI(api_key="offline", base_url="https://demo.invalid/v1",
                 http_client=httpx2.Client(transport=httpx2.MockTransport(response))) as sdk:
+        value = '{"found":false,"quote":null}'
         parsed = sdk.responses.parse(model="demo", input="查询", text_format=Finding)
-        assert parsed.output_parsed == Finding(quote=None)
+        assert parsed.output_parsed == Finding(found=False, quote=None)
+        value = '{"quote":null}'
+        with pytest.raises(ValidationError) as error:
+            sdk.responses.parse(model="demo", input="查询", text_format=Finding)
+        assert error.value.errors()[0]["type"] == "missing"
 
 
 def test_optional_model_with_local_transport(tmp_path, monkeypatch, capsys):

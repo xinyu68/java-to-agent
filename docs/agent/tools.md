@@ -10,17 +10,40 @@
 
 ## 只允许通过注册表调用
 
-`registry` 相当于允许执行的处理器映射。`visible` 来自已认证的服务端上下文。本例让同一个工具接收三份不同参数。
+`registry` 是工具名到函数的映射。假设 Alice 同时拥有 A17 和 D20，页面上点的是“查 A17”。即使她有权查看 D20，也不能拿 D20 的扣款记录来回答 A17。`visible` 和本次绑定的 `order` 要分别校验。
 
-<<< @/../examples/agent_labs/a06_tools.py [agent_labs/a06_tools.py]
+<<< @/../examples/agent_labs/a06_tools.py#dispatch [a06_tools.py · 参数和分派]
+
+先把这一段单独放到 PyCharm 的 `a06_tools.py`，解释器要有 Pydantic 2。用下列探针代替真实订单库。`calls` 只在处理器内部追加，能区分“拦在门口”和“查完再丢弃”。
+
+```python [接上段 · 四次请求只应读一次]
+calls = []
+
+
+def read_payment(order):
+    calls.append(order)
+    return "paid"
+
+
+grants = {"payment"}
+context = dict(order="A17", visible={"A17", "D20"}, grants=grants,
+               needed={"payment"}, registry={"payment": read_payment})
+for data in ({"order": "A17"}, {"order": "A17", "owner": "alice"}, {"order": "D20"}):
+    print(dispatch("payment", data, **context))
+grants.clear()
+print(dispatch("payment", {"order": "A17"}, **context))
+print(calls)
+```
 
 ```text
 paid
 invalid
 unavailable
+unavailable
+['A17']
 ```
 
-第二次请求多传了 `owner`，还没进入业务查询就被拒绝。第三次编号合法，但不在可见集合里。实际查询应同时带上服务端租户与资源条件，避免先查出别人数据再做内存过滤。
+第二次即使猜对身份也多传了 `owner`。第三次编号合法且可见，却与当前任务不符。第四次参数完全正确，但授权已撤回。最后三次合计新增读取为零。真实查询还要把服务端租户和资源约束带进数据库，避免先查出别人数据再做内存过滤。
 
 ## 让失败可以被处理
 
@@ -61,6 +84,36 @@ for needed in [{"query_order"}, {"query_payment", "query_delivery"}, {"search_ru
 最后一步仍缺条款，但当前角色没有权限。给上层返回“缺少必要权限”或转交授权人员。另一个也会得到空列表的情况是证据已经齐全，应该正常结束。**没有工具可选时，先判断是否已经满足目标。**
 
 模型可能沿用上轮的旧选择。即使当前请求只公布查询订单，也要在分派时重新检查业务条件。到[中间件实验](./middleware)看一次真实拦截，并用调用计数验证非法请求没有到达处理器。
+
+## 接回上一章，模拟模型选完后权限改变
+
+保留第一段的 `dispatch`。把[上一章](./loop)的 `a05_loop.py` 放在同一目录，接着写下两段。也可以直接打开配套的 `agent_labs/a06_tools.py`。这里的 `needed` 从支付开始，只有确实扣款才需要查发放。`available` 在选择前算候选，`invoke` 在执行前读取当前授权。同一份 `grants` 对象的内容可以改变。
+
+<<< @/../examples/agent_labs/a06_tools.py#integrate [a06_tools.py · 为 run 提供两个函数]
+
+<<< @/../examples/agent_labs/a06_tools.py#demo [a06_tools.py · 本地选择器和入口]
+
+在 `needed.remove(name)` 和 `return registry[name](order)` 下断点。正常运行配套文件的前三行是 `paid / invalid / unavailable`。末行是 `状态未知 ['paid', 'timeout']`。第一次 `needed` 从 payment 切换到 delivery，第二次变为空，第三轮交给选择器结束。示例编号按消息长度生成，所以第二次是 c3，配对只要求唯一且一致。
+
+```python [追加到文件末尾 · 选择时还有权限，执行时已经撤销]
+seen = []
+grants = {"payment"}
+
+
+def revoked(messages, offered):
+    assert offered == ("payment",)
+    grants.clear()
+    return choose(messages, offered)
+
+
+try:
+    investigate("A17", revoked, {"payment": lambda code: seen.append(code) or "paid"},
+                {"A17", "D20"}, grants)
+except PermissionError as error:
+    print(error, seen)
+```
+
+应打印 `工具或订单不可用 []`。若只在构造候选时检查一次，`seen` 会多出 A17。这里用可变集合模拟授权变更。真实服务需要在执行边界读取有效授权，并在实际数据访问层约束范围。这个执行器只管**能否查**。若模型提前结束并声称扣款，仍须像[LangChain 实验](./langchain)那样核对**能否回答**。
 
 ## 自己动手
 

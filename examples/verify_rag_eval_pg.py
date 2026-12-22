@@ -30,6 +30,19 @@ def load(conn, models):
 
 
 # region switch
+def activate(conn):
+    # 本例是等值复制，两个版本应含有完全相同的行。
+    mismatch = conn.execute("""
+        (SELECT * FROM chunks_v1 EXCEPT SELECT * FROM chunks_v2)
+        UNION ALL
+        (SELECT * FROM chunks_v2 EXCEPT SELECT * FROM chunks_v1)
+        LIMIT 1
+    """).fetchone()
+    if mismatch:
+        raise ValueError("两版清单不一致")
+    conn.execute("CREATE OR REPLACE VIEW current_chunks AS SELECT * FROM chunks_v2")
+
+
 def switch(conn):
     conn.execute("CREATE TABLE chunks_v2 (LIKE chunks_v1 INCLUDING ALL)")
     conn.execute("INSERT INTO chunks_v2 SELECT * FROM chunks_v1")
@@ -38,8 +51,27 @@ def switch(conn):
         conn.execute("CREATE OR REPLACE VIEW current_chunks AS SELECT * FROM chunks_v2")
         assert conn.execute("SELECT count(*) FROM current_chunks WHERE owner='alice'").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM current_chunks").fetchone()[0] == len(DOCS)
-    assert not conn.execute("SELECT * FROM chunks_v1 EXCEPT SELECT * FROM chunks_v2").fetchone()
-    conn.execute("CREATE OR REPLACE VIEW current_chunks AS SELECT * FROM chunks_v2")
+    try:
+        with conn.transaction():
+            conn.execute("""
+                INSERT INTO chunks_v2
+                SELECT owner, 'stale', starts, ends, vec FROM chunks_v1 WHERE owner='bob' LIMIT 1
+            """)
+            activate(conn)
+    except ValueError:
+        view = conn.execute("SELECT pg_get_viewdef('current_chunks'::regclass)").fetchone()[0]
+        assert "chunks_v1" in view
+        assert not conn.execute("SELECT 1 FROM chunks_v2 WHERE id='stale'").fetchone()
+        print("多余片段已回滚，仍读 v1")
+    else:
+        raise AssertionError("多出旧片段时不应通过校验")
+    for owner in ("alice", "bob"):
+        counts = conn.execute("""
+            SELECT (SELECT count(*) FROM chunks_v1 WHERE owner=%s),
+                   (SELECT count(*) FROM chunks_v2 WHERE owner=%s)
+        """, (owner, owner)).fetchone()
+        assert counts[0] == counts[1] > 0
+    activate(conn)
 # endregion switch
 
 

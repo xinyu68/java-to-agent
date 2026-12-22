@@ -4,82 +4,124 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 
 # 手写第一个 Agent
 
-[第四篇的工具调用](../llm/loop)把一次查询结果交还给模型。现在调用次数事先未知，付款结果会决定下一轮的动作。我们把原来的两次请求放进循环，再给循环设出口。
+用户问“T30 到账了吗”。支付服务返回 `paid`，你现在能回答“到账了”吗？还不能。你需要再查发放。如果下一次读取超时，继续猜测、重复查询、结束并说明未知，三种处理的成本和风险都不同。
 
-## 读懂这份最小消息协议
+[第四篇的工具调用](../llm/loop)有一次查询和一次回填。这里把请求次数交给循环控制。先独立写出三次决策、两次读取的程序，再用同一组数据观察真实 SDK 发出的请求。只需要 Python 3.12 就能做完前四节。
 
-| 字段 | 由谁产生 | 用途 |
+## 第一步，约定模型能提出哪两种建议
+
+在 PyCharm 新建 `a05_loop.py`，依次放进前三段代码。先把模型写成普通函数，方便每次重复同一个故障。它只看末条消息，后面可以替换为读取整段历史的实现。
+
+<<< @/../examples/agent_labs/a05_loop.py#protocol [a05_loop.py · 先写策略和校验]
+
+| 收到的数据 | 用途 | 谁负责解释 |
 |---|---|---|
-| `role` | 程序 | 标识用户、助手或工具 |
-| `tool` | 模型替身 | 提议的工具名 |
-| `call_id` | 模型替身 | 让结果匹配到这一次请求 |
-| `content` | 用户或工具 | 问题或观察值 |
-| `answer` | 模型替身 | 提议结束 |
+| `{"tool":"payment","call_id":"c1"}` | 请求读取付款状态 | 执行器检查这个动作能否执行 |
+| `{"role":"tool","call_id":"c1","content":"paid"}` | c1 查到了扣款 | `accept` 先配对，策略再看内容 |
+| `{"answer":"状态未知"}` | 建议结束 | 循环返回，上层决定是否可展示 |
 
-这是一套自定义字典，方便观察循环。真实 Responses 接口的调用项和 `function_call_output` 有自己的结构，不能把本例字典直接发送给供应商。
+`call_id` 标记一次提议。即使同一工具调用两次，编号也要区分。它与订单号、一次 HTTP 请求的追踪号、工单幂等键各有用途。这里的 `c1`、`c2` 只要求在本次循环内唯一。
 
-## 独立跑完三轮
+试着口算 `model([{"role": "tool", "content": "empty"}], ())`。它会提示还要查规则。为便于看清回填，本节只提供支付和发放两个动作。[接入知识库](./retrieval)再实现第三个动作。
 
-第一次传入问题后，脚本返回 `c1`。执行器把支付结果追加到消息末尾。第二次只因末条内容为 `paid`，才发出 `c2`。
+## 第二步，把策略、授权和执行分开
 
-<<< @/../examples/agent_labs/a05_loop.py [agent_labs/a05_loop.py]
+<<< @/../examples/agent_labs/a05_loop.py#run [a05_loop.py · 继续写循环]
+
+这段代码相当于给一个 Java 服务传入三个接口实现。`available` 返回这一轮开放的操作，`choose` 根据消息提出建议，`invoke` 才去访问数据。`order` 从入口传给执行器，模型选择工具时无法另换订单。三个函数都是本地可信的适配层，模型只产生数据。
+
+沿着循环找三个容易写错的位置。
+
+1. **请求前**重新计算 `offered`。即使选择器根本不看它，程序也会拒绝未开放的动作。`used` 拦截重复编号，不能用它判断两次不同编号的读取是否重复。
+2. **读取前**保存助手提议。末尾两次 `append` 中间有一次执行。校验失败就抛异常，未配对结果不会进入下一轮。这里允许最多一个动作，混合回答和动作的自定义字典会失败。
+3. **返回时**把回答和历史分开。这里的 `messages` 是末次决策的输入，尚未包含最终回答。`limit` 限制进入循环的次数，收尾也消耗一次。下一章会进一步校验工具参数和当前权限。
+
+## 第三步，喂给它会超时的订单
+
+<<< @/../examples/agent_labs/a05_loop.py#demo [a05_loop.py · 最后放入两条数据和入口]
+
+右键运行该文件。`timeout` 在这里是模拟下游返回的状态码。要观察真正等待中的超时，见[执行控制](./limits)。
 
 ```text
+{'role': 'user', 'content': 'T30 到账了吗'}
+{'call_id': 'c1', 'tool': 'payment', 'role': 'assistant'}
 {'role': 'tool', 'call_id': 'c1', 'content': 'paid'}
+{'call_id': 'c2', 'tool': 'delivery', 'role': 'assistant'}
 {'role': 'tool', 'call_id': 'c2', 'content': 'timeout'}
 状态未知
 ```
 
-第三轮读到 `timeout` 直接返回。`messages.append` 有两处，先保留助手的调用，再追加工具响应。只拼一段“已扣款”会丢掉调用关联。同一工具查两笔订单时，按名字匹配也会混淆结果。
+把断点放在 `proposal = choose(...)`。第一次只看到输出的第 1 行。第二次看到第 1–3 行。第三次才看到第 1–5 行。每轮的输入由相同的前缀和新增的一对消息组成。
 
-## 如何从脚本升级到模型
+| 第几次决策 | 本轮最后看到什么 | 这轮做什么 | 累计执行工具 |
+|---|---|---|---|
+| 1 | 用户问题 | 申请 c1，追加扣款回执 | 1 |
+| 2 | c1 为 paid | 申请 c2，追加发放回执 | 2 |
+| 3 | c2 为 timeout | 结束，状态未知 | 2 |
 
-保留循环，把 `model(messages)` 改为一个适配器。把模型返回的结构化调用翻译成内部动作，记录供应商的原始编号，再把执行结果按对应协议回填。若同时出现文本和未完成的调用，应先处理协议中的调用。对拒绝、输出截断和非法参数分别设置终态。
+将 `limit` 改成 2，支付和发放照样都查过，最后却得到“达到上限”。还差一次模型读取观察的机会。如果产品规定发放超时必须转人工，可以直接由程序结束，省去第三次请求。
 
-下面把小例子扩展到完整应用。选择 T30 观察为什么没有检索规则，再切换 A17 看看多了哪两步。
+## 第四步，故意把第二次回执贴错
 
-<AgentLab mode="loop" />
+先预测第三轮能不能进入。把这段加在同一个文件末尾，已有的正常输出会先打印一遍。
 
-::: details 自测 · 删掉第二个 append 会怎样？
-策略再次读到的是助手提议，示例没有 content 字段，会触发 KeyError。真实模型也没有拿到工具结果，无法据此选择下一步。
-:::
+```python [追加 · 记录每次进入选择器时的历史长度]
+sizes, reads = [], []
 
-::: details 面试追问 · 工具内部重试需要新的 call_id 吗？
-同一次提议的重试仍关联原始编号。把每次执行尝试记作独立 attempt。模型重新提出调用时按新收到的编号处理。
-:::
 
-## 在消息进入下一轮之前做一次核对
+def watch(messages, offered):
+    sizes.append(len(messages))
+    return model(messages, offered)
 
-模型一次只提出一个工具的情况下，可以把一次请求和一次结果配成一对。成功和失败都沿用同一个关联编号。若下一轮错误地收到上一次的支付结果，模型可能把 paid 当作发放状态继续查询。
 
-```python [独立运行 · 在回填之前检查编号]
-def accept(proposal, reply):
-    key = proposal.get("call_id")
-    if not key or reply.get("role") != "tool" or reply.get("call_id") != key:
-        raise ValueError("结果与当前调用不匹配")
-    return reply["content"]
+def corrupt(order, call):
+    reads.append(call["tool"])
+    reply = observe(order, call)
+    if call["call_id"] == "c2":
+        reply["call_id"] = "c1"
+    return reply
 
-call = {"call_id": "c2", "tool": "delivery"}
-for key in ("c2", "c1"):
-    try:
-        print(accept(call, {"role": "tool", "call_id": key, "content": "timeout"}))
-    except ValueError as error:
-        print(error)
+
+try:
+    run("T30", watch, lambda _: ("payment", "delivery"), corrupt)
+except ValueError as error:
+    print(error, sizes, reads)
 ```
 
 ```text
-timeout
-结果与当前调用不匹配
+回执编号不匹配 [1, 3] ['payment', 'delivery']
 ```
 
-这里只验证配对。实际接收模型消息时，还要分别校验提议结构与响应状态。同一条消息既包含文字又含工具调用时，不能仅凭文字宣布结束。若工具操作需要继续，先处理动作并回填。若该服务只支持单一调用，就明确拒绝多调用，避免漏掉其中一项。并行场景见[按编号回填](../llm/loop)。
+工具已经读了两次。错误发生在 `accept`，所以模型只见过长度 1 和 3 的消息。若把校验移到循环结束后，第三次决策可能已引用错误证据。这里直接失败，外层可以记录关联号和原因，向用户说明无法确认。不要把异常当作“没有发放”。
 
-## 自己动手
+::: details 自己修复 · 如何证明第三次确实进来了？
+把 `corrupt` 中的赋值改回 `"c2"`，在 `try` 内接住 `answer, history = run(...)` 并打印 `answer, sizes, reads`。重新运行应得到 `状态未知 [1, 3, 5] ['payment', 'delivery']`。再从 `lambda` 的返回值中删掉 `"delivery"`，这次是 `PermissionError`，第二次读取都不能发生。
+:::
 
-在 PyCharm 中运行 `agent_labs/a05_loop.py`。在调用处移除 `delivery`，保留 `payment`，观察输出。再将发放工具恢复。
+## 换成 Responses 协议，哪些代码要变
 
-::: details 展开参考解法与验收结果
-第一次打印 `c1` 的结果后返回“未知工具”。恢复后可以看到 `c2` 和“状态未知”。可为这两个出口分别加断言。
+前面是课堂协议。现在打开配套的 `try_order_messages.py`，运行时使用第四篇的本地 HTTP 替身，不用配置密钥。先看 `with_history`，在 `items.append` 停一次。`items` 保存待发给供应商的输入。`response.output` 中可能有多个不同类型的项目。
+
+<<< @/../examples/try_order_messages.py#history [try_order_messages.py · 同一段对话]
+
+- `select_read` 是本篇的零参数工具检查器，只接受一个已开放的调用和空参数对象。拒答、未完成、未知工具与不支持的输出都不会触发读取。
+- 发回的是完整的输出项目与一条 `function_call_output`。关联字段用 `call_id`，不能填输出项目自身的 `id`。保留同轮的其他必要项目，例如推理项目。不同模型对无状态续传的要求可能不同，这个回放仅生成调用项目和最终文本。
+- 收到文字与工具并存的完整响应时，先处理调用。只有没有调用且通过状态检查时才取文本。这里验证传输和配对，[LangChain 实验](./langchain)会再验证文本能否由事实推出。
+
+::: details 展开本地 HTTP 回放，看看它实际检查了哪些字段
+<<< @/../examples/try_order_messages.py#replay [try_order_messages.py · 合成响应]
+
+`client_for` 用 `httpx2.MockTransport` 把序列化后的请求交给 `reply`。`action` 构造空参数的调用项，`envelope` 来自第四篇，负责包装成 SDK 可解析的响应。这里的断言是对教学样本的检查。运行时对不可信输入的校验写在上面的程序里。
+:::
+
+控制台首行应为 `状态未知 [1, 3, 5]`。后面的 `wait` 和 `blocked` 来自[另一组实验](./retrieval)。那里每次都把已确认的事实整理成一份新问题，模型只选一个动作，最后由程序作结论。它没有继续上一段对话，不能把这种独立选路和需要原编号回填的会话混写。
+
+下面切换到完整应用。选择 T30，找出它比本页多出的订单可见性检查。再切到 A17，看看什么情况下才需要读条款。
+
+<AgentLab mode="loop" />
+
+::: details 自测 · 同一请求内工具重试需要新的 call_id 吗？
+同一次提议沿用原编号，每次执行尝试单独记录 attempt。模型重新提出调用时才处理新编号。写操作要另做业务幂等。
 :::
 
 **从零实现一个 Agent** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)

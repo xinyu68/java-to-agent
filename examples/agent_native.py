@@ -13,6 +13,7 @@ PURPOSE = {
 }
 
 
+# region investigate
 def investigate(pick, order="A17", minute=5):
     facts = {}
     for _ in range(len(READS)):
@@ -24,12 +25,14 @@ def investigate(pick, order="A17", minute=5):
             return "blocked", facts
         facts[name] = execute("alice", order, name)
     return verdict(facts, minute), facts
+# endregion investigate
 
 
+# region policy
 def model_policy(client, model):
     def pick(allowed, facts):
         # 每轮重新构造当前观察，避免把不可信文本拼进系统指令。
-        prompt = {"question": "A17 已扣款，为什么还没到账？", "evidence": facts}
+        prompt = {"question": "这笔订单为什么还没到账？", "evidence": facts}
         tools = [{"type": "function", "name": name, "description": PURPOSE[name],
                   "parameters": {"type": "object", "properties": {},
                                  "additionalProperties": False, "required": []},
@@ -42,6 +45,7 @@ def model_policy(client, model):
         return select_read(response, allowed)
 
     return pick
+# endregion policy
 
 
 if __name__ == "__main__":

@@ -132,7 +132,10 @@ def ask(raw, *, scope=ALICE, previous=None, rows=RULES, at=TODAY, budget=40):
 if __name__ == "__main__":
     state, result = ask(QUESTION)
     print(*result, sep="\n")
-    print(*ask("预售商品，退款要多久？", previous=state)[1])
+    state, result = ask("预售商品，退款要多久？", previous=state)
+    print(*result)
+    state, result = ask("那退款呢？", previous=state)
+    print(*result)
     revoked = replace(ALICE, revision=2, roles=frozenset({"reader"}))
     print(*ask("那退款呢？", previous=state, scope=revoked)[1])
     print(*ask("普通商品，退款要多久？", scope=revoked)[1])

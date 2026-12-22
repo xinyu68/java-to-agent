@@ -69,6 +69,7 @@ def counts(api, body):
 # endregion result
 
 
+# region parse
 def parse(api, body, expected_id=7):
     """一次请求只接受一个候选、至多一个工具。未完成或拒答时丢弃全部候选。"""
     usage = counts(api, body)
@@ -80,6 +81,9 @@ def parse(api, body, expected_id=7):
         parts = [p for item in items if item["type"] == "message" for p in item["content"]]
         if any(p["type"] == "refusal" for p in parts):
             return Result("refusal", usage)
+        if any(c.get("status") not in (None, "completed")
+               for c in items if c["type"] == "function_call"):
+            return Result("incomplete", usage)
         text = "".join(p["text"] for p in parts if p["type"] == "output_text")
         calls = [(c["call_id"], c["name"], c["arguments"])
                  for c in items if c["type"] == "function_call"]
@@ -109,6 +113,7 @@ def parse(api, body, expected_id=7):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("空文本")
     return Result("text", usage, text)
+# endregion parse
 
 
 # region read
@@ -126,6 +131,7 @@ def single_read(calls, api, expected_id):
 # endregion read
 
 
+# region probe
 def text_probe(api, lines):
     """仅探测单行 data 的文字流，必须见到正常终态。生产端用 SDK 解码完整 SSE。"""
     chunks, stopped = [], False
@@ -166,6 +172,7 @@ def text_probe(api, lines):
     if stopped and "".join(chunks).strip():
         return Result("text", text="".join(chunks))
     return Result("incomplete")
+# endregion probe
 
 
 def ask(client, api, key, model, question, *, stream=False):

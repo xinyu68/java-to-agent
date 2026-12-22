@@ -11,17 +11,53 @@
 | HTTP | 临时数据库、课堂身份 | 状态码、事件顺序、归属 |
 | 真实模型对照 | 仅使用可公开的固定样本 | 不同表达下动作是否仍合理 |
 
-`build(saver, path, choose, writer)` 允许注入选择器与工单写入函数。首轮允许的工具只有 `query_order`。这里注入一个始终要求创建工单的错误提议，观察真实图怎样拒绝它。
+`build(saver, path, choose, writer, observer=observer)` 允许注入三个替身。choose 决定模型提议什么，observer 执行读取，writer 代表工单写入。保留图的候选计算、条件路由和业务判定。这样既能精确控制输入，也能知道程序究竟调用过谁。
+
+## 为什么 facts 为空还不够
+
+想象下面的函数。它看起来正确返回了 blocked 和空事实。先在 PyCharm 新建 Python 3.12 文件，独立运行它，猜测两行输出。
+
+```python [反例 · 读取已经发生]
+from unittest.mock import Mock
+
+def wrong_guard(read):
+    read("query_order")
+    return {"status": "blocked", "facts": {}}
+
+reader = Mock(return_value="普通")
+result = wrong_guard(reader)
+print(result["facts"])
+print(reader.call_count)
+```
+
+第一行是 `{}`，第二行却是 1。即使把结果丢弃，RPC 也可能已经消耗配额或读到了不该查询的订单。Java 里，你会用 Mockito 的 `verify(reader, never())` 约束这类行为。Python 的 `reader.assert_not_called()` 或 `reader.call_count == 0` 检查的是同一件事。
+
+先写下两条要验证的路径。首轮合法候选只有 query_order。成功读取订单后第二轮只允许查询付款或发放。
+
+| 测试输入 | 应停在哪里 | choose | observer | writer |
+|---|---|---:|---:|---:|
+| 首轮要求 create_ticket | 第一次提议被拒绝 | 1 | 0 | 0 |
+| 连续两次要求 query_order | 第一次读成功，第二次提议被拒绝 | 2 | 1 | 0 |
 
 ## 断言哪些事情没有发生
+
+在[配套工程](/workshop.zip)的 `document-workshop` 中右键运行 `agent_labs/a25_tests.py`。它构建真实 LangGraph，使用内存检查点和临时目录。无需配置模型密钥。
 
 <<< @/../examples/agent_labs/a25_tests.py [agent_labs/a25_tests.py]
 
 ```text
-非法提议被拦截，工具和写入都未发生
+选择 读取 写入
+首轮非法 (1, 0, 0)
+重复读取 (2, 1, 0)
 ```
 
-`Mock(return_value=...)` 让每次选择返回固定名称。`assert_called_once_with` 同时验证调用次数和当时提供的候选范围。`assert_not_called` 检查外部写入次数。最后的空 facts 和 blocked 证明没有接受这次提议。
+`Mock(side_effect=proposals)` 每调用一次就取下一个提议。`Mock(return_value=...)` 则让 observer 每次都返回同一份订单事实。`call_args_list[0].args` 检查选择器第一次收到的候选和证据，`assert_not_called` 检查写入没有发生。最终把三个调用次数组成元组，逐案核对。详见 [Python 3.12 Mock](https://docs.python.org/3.12/library/unittest.mock.html)。
+
+在 `agent/flow.py` 的 `if action not in allowed` 停下。第一次实验能看到 action 为 create_ticket。第二次实验先放过 query_order，再回到同一行，此时 facts 含普通订单，allowed 只剩 query_payment 和 query_delivery。虽然两组最终都是 blocked，停下前已经发生的动作不同。
+
+::: details 为什么给选择器只传一个合法提议反而报错？
+如果传 `["query_order"]`，图完成第一次读取后仍需要下一步提议。列表已经耗尽，Mock 会抛出 StopIteration。说明测试数据没有覆盖后续调用。补上第二个明确的提议，再检查图如何处理它。不能把替身耗尽当作业务主动停止。
+:::
 
 ## 在 PyCharm 看完整测试
 
@@ -55,10 +91,15 @@
 
 ## 自己动手
 
-在 PyCharm 中运行 `agent_labs/a25_tests.py`。把非法工具改为 `query_order`，思考为什么第一条断言会失败。
+给 `a25_tests.py` 增加一种情形，先提议合法的 query_order，再直接请求 create_ticket。自己写出断言并运行它。观察测试替身记录的提议、读取和写入。
 
 ::: details 展开参考解法与验收结果
-第一次读取成功后选择器还会被调用。第二轮不能再重复查询订单，因此仍会阻断，但 facts 已有订单信息。检查 `choose.call_count == 2`，并验证 writer 仍未执行。
+```python
+def test_write_after_order():
+    assert count_calls(["query_order", "create_ticket"]) == (2, 1, 0)
+```
+
+在 PyCharm 中单独运行这个测试函数。第一轮订单查询成功，第二轮写操作被拒绝，结果仍含订单事实。本练习的读取替身只会给出普通订单。如果要测完整成功链，换成按动作返回不同结果的读取器，例如[审批实验](./approval)中的 observer。
 :::
 
 **测试、评测与综合实战** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)

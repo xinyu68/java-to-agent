@@ -17,24 +17,32 @@
 
 ## 放回实际的 Responses 调用
 
-下面是综合项目的核心调用顺序。为看清输入输出，省略了客户端创建与错误分支。这里的 `first` 是响应对象，`items` 从最初的输入重新开始。
+把 `items` 看成即将交给下游的一个有序列表。模型首轮先返回一个 `reasoning` 项，然后给出 `id=fc_demo`、`call_id=c9` 的读取。为了追踪列表，先在空文件写出这四步，第三步之前不要访问数据库。
 
-```python
-first = await client.responses.create(
-    **common, input=items, include=["reasoning.encrypted_content"],
-    tool_choice={"type": "function", "name": "read_document"},
-    parallel_tool_calls=False,
-)
-call = select_call(first, question.doc_id)
-body = await lookup(question.doc_id)
-items.extend(first.output)
-items.append(feedback(call, body))
-stream = await client.responses.create(
-    **common, input=items, tool_choice="none", stream=True,
-)
-```
+| 执行位置 | 此时的 items | 允许发生的操作 |
+|---|---|---|
+| 发第一轮 | 用户输入 | 等待结果，暂不查库 |
+| 通过 `select_call` | 用户输入 | 按请求身份读取选定文档 |
+| `extend(first.output)` | 用户、原推理项、原调用项 | 组织带 `c9` 的回填 |
+| `append(feedback(...))` | 用户、原推理项、原调用项、回填 | 发第二轮，关闭工具 |
+
+下方是 `answer` 异步生成器内部的真实调用片段。`question` 是用户请求 DTO，`lookup` 是绑定当前身份的异步读取函数，`client` 由应用生命周期提供。完整的流式消费在[综合实战](./workshop)里，以下片段用于对照调用顺序。
+
+<<< @/../examples/qa/answer.py#two_calls [qa/answer.py · 两轮请求]
+
+<<< @/../examples/qa/protocol.py#feedback [qa/protocol.py · 回填结构]
+
+`feedback` 用 `json.dumps` 把正文对象编码为一个字符串，放到 `output` 字段中。HTTP 客户端随后才序列化整个请求。若在调试器里看到 `"output": "{\"body\": ...}"`，先检查反序列化一次能否拿到正文对象。对字符串再做一次 `dumps` 会迫使对方多解一层。
 
 `common` 每轮都含模型、指令、工具定义和 `store=False`。本例手动传回完整输出列表。对于需要保留推理项的模型，按接口要求携带相应的加密内容，保留原项，不要自己构造或展示内部推理。第二轮禁用工具，最多查一次，再生成结果。
+
+::: details 在 PyCharm 检查实际发出的两份 JSON
+运行 `tests/test_qa.py` 中的 `test_reasoning_and_feedback`。第一轮只调整离线回包中的项目和调用号，第二轮完全使用 SDK 实际发出的请求。把断点放在 `user, reasoning, call, result`，逐项核对，不要只看最后一句回答。
+
+<<< @/../examples/tests/test_qa.py#capture [tests/test_qa.py · 出站请求断言]
+
+如果 `seen` 只剩一次，先查第一轮终态、调用编号和权限。再运行 `test_invalid_tool` 的编号 2 用例。即使 Alice 同时拥有 1 和 2，问题只选了 1，也应在读取前停止。此时一轮请求、零读取才算通过。
+:::
 
 ## 如果卡在第二次请求
 

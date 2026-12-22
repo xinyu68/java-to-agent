@@ -1,10 +1,11 @@
 """固定一次工具调用，再流式接收答案。"""
 from time import perf_counter
 
-from .protocol import READ, RULE, feedback, select_call
+from .protocol import READ, RULE, feedback, refused, select_call
 
 
 async def answer(client, model, question, lookup):
+    # region two_calls
     start = perf_counter()
     items = [{"role": "user", "content": question.model_dump_json()}]
     common = dict(model=model, instructions=RULE, store=False, tools=[READ],
@@ -23,6 +24,7 @@ async def answer(client, model, question, lookup):
     stream = await client.responses.create(
         **common, input=items, tool_choice="none", stream=True,
     )
+    # endregion two_calls
     parts = []
     first_ms = None
     async with stream:
@@ -34,9 +36,7 @@ async def answer(client, model, question, lookup):
                 yield "chunk", {"text": event.delta}
             elif event.type == "response.completed":
                 final = event.response
-                refused = any(p.type == "refusal" for item in final.output
-                              if item.type == "message" for p in item.content)
-                if (refused or final.status != "completed" or not parts
+                if (final.status != "completed" or refused(final) or not parts
                         or final.output_text != "".join(parts)):
                     raise ValueError("输出不完整")
                 usages = [first.usage, final.usage]

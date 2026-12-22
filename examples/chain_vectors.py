@@ -22,9 +22,11 @@ class LocalEmbeddings(Embeddings):
 def top_three(models):
     rows = visible(DOCS, "alice", DAY)
     store = InMemoryVectorStore(LocalEmbeddings(models))
-    store.add_documents([Document(page_content=c.text, metadata={"key": c.key}) for c in rows])
+    store.add_documents([Document(page_content=c.text,
+                                  metadata={"id": c.key, "title": c.title, "start_index": 0})
+                         for c in rows])
     retriever = store.as_retriever(search_kwargs={"k": 3})
-    return [doc.metadata["key"] for doc in retriever.invoke(CASES[2][0])]
+    return [doc.metadata["id"] for doc in retriever.invoke(CASES[2][0])]
 
 
 if __name__ == "__main__":

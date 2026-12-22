@@ -17,16 +17,22 @@ class LocalRetriever(BaseRetriever):
         return [self.docs[int(key)] for key in ordered(bm25(query, chunks), 3)]
 
 
-def lookup(query):
-    rows = visible(DOCS, "alice", DAY)
+def fragments(query, records, owner):
+    rows = visible(records, owner, DAY)
     docs = [Document(page_content=c.body, metadata={"id": c.key, "title": c.title})
             for c in rows]
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=100, chunk_overlap=10, separators=["\n", "。", "，", ""],
+        chunk_size=100, chunk_overlap=10, add_start_index=True,
+        separators=["\n", "。", "，", ""],
     )
     search = LocalRetriever(docs=splitter.split_documents(docs))
-    chain = search | RunnableLambda(lambda ds: [d.metadata["id"] for d in ds])
-    return chain.invoke(query)
+    return search.invoke(query)
+
+
+def lookup(query):
+    search = RunnableLambda(lambda q: fragments(q, DOCS, "alice"))
+    ids = RunnableLambda(lambda ds: [d.metadata["id"] for d in ds])
+    return (search | ids).invoke(query)
 
 
 if __name__ == "__main__":

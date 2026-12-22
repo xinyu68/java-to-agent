@@ -15,17 +15,47 @@ ReAct 把推理与行动交替进行。排查时最有用的是还原每一步�
 
 ## 把循环展开
 
-这里用一个确定性策略模拟决策。工具结果预设为扣款成功、发放查询超时。运行前想一想，第三次进循环还需要读哪张表？
+这里用一个确定性策略模拟决策。先假定已经确认是普通订单，从付款开始算。比较两种发放结果，再只改一次轮数上限。先预测第三轮会读取规则还是直接退出。
 
 <<< @/../examples/agent_labs/a04_react.py [agent_labs/a04_react.py]
 
 ```text
 1 payment paid
 2 delivery timeout
-3 finish 仅汇总已知证据 {'payment': 'paid', 'delivery': 'timeout'}
+finish 读取 2
+1 payment paid
+2 delivery empty
+3 rule A1
+limit 读取 3
+1 payment paid
+2 delivery empty
+3 rule A1
+finish 读取 3
 ```
 
-第三次循环只收尾，工具实际只调用了两次。`for ... else` 的 `else` 在循环自然耗尽时运行，走 `break` 就跳过它。把上限改成 2 会让两条证据都查完，却没有机会执行收尾分支。
+第一组在第三轮只收尾，实际读取两次。第二组在第三轮拿到 A1，轮数用完，`for ... else` 的 `else` 生效。第三组多给一轮，第四次进入 `policy` 才返回 `finish`，走 `break` 跳过 `else`。同样三次读取，两次运行的退出原因不同。
+
+### 用断点看一次“行动改变下一轮”
+
+在 `action = policy(facts)` 暂停。下表对应最后一组。先写出本轮进入时已有的事实，再单步执行，别把本轮结束时才知道的内容提前交给选择器。
+
+| 决策轮次 | 进入时的 facts | 动作 | 本轮新增 |
+|---|---|---|---|
+| 1 | 空 | payment | paid |
+| 2 | payment=paid | delivery | empty |
+| 3 | 加上 delivery=empty | rule | A1 |
+| 4 | 加上 rule=A1 | finish | 无 |
+
+`len(seen)` 能作为读取数，依赖本例每种工具最多读取一次。加重试后同一个键会被覆盖，要为每次尝试单独计数。这里只确认“决策器主动结束”，`finish` 本身不代表业务已成功。超时那一组应保留未知。
+
+::: details 从状态表换成消息 · 第 2 轮应该写几条
+```python
+proposal = {"role": "assistant", "call_id": "c2", "tool": "delivery"}
+observation = {"role": "tool", "call_id": "c2", "content": "empty"}
+```
+
+一条记录建议执行什么，另一条记录实际发生了什么。`facts` 适合查询当前状态，消息保留先后顺序和调用编号。[下一章](./loop)将把错配的编号挡在下一次模型请求之前。
+:::
 
 ## 失败的观察也很重要
 
@@ -59,7 +89,7 @@ ReAct 把推理与行动交替进行。排查时最有用的是还原每一步�
 
 ## 自己动手
 
-在 PyCharm 中运行 `agent_labs/a04_react.py`。把 `"paid"` 改成 `"unpaid"`，再将上限缩到只允许一轮。
+在 PyCharm 中运行 `agent_labs/a04_react.py`。追加 `print(replay("empty", 4, payment="unpaid"))`，再将上限缩到只允许一轮。
 
 ::: details 展开参考解法与验收结果
 正常上限下第二轮应直接收尾，facts 只有 payment。一轮上限下打印达到步数上限。对照两种输出，确认都没有读取发放。

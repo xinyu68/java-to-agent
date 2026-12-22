@@ -23,7 +23,37 @@
 ```text
 ok {'payment': 'paid'}
 denied {'payment': 'paid'}
+ok {'payment': 'unknown'}
 ```
+
+### ok 能证明 B01 已扣款吗
+
+把例子拆成一次调用的三个返回点。`allowed` 里有没有 `payment` 是权限检查。`step` 的 `ok` 表示处理器执行完、观察结果已写回。最后还得读取 `ctx.facts["payment"]`，才能知道这次查到了什么。这里的最小字典只有 A17，查 B01 会返回 `unknown`。完整应用里的 B01 另属 Bob，不能把这个小字典当成真实授权系统。
+
+| 调用 | 处理器实际执行 | 新的付款证据 | 可以对用户说什么 |
+|---|---|---|---|
+| A17 请求 payment | 是 | paid | 本次查询确认已支付 |
+| A17 请求 refund | 否 | 没有新证据 | 操作未执行，既有付款事实不变 |
+| B01 请求 payment | 是 | unknown | 目前无法确认，不能复用 A17 的结果 |
+
+在 PyCharm 把断点放在 `ctx.facts[proposal] = ...`。第一、三次调用应停住，中间那次应提前返回。然后把最后一个判断改成 `if step(other, "payment") == "ok": print("已扣款")`，会得到一句错误结论。用下面的练习把它拦下。
+
+::: details 独立练习 · 只允许已确认 paid 的观察产生肯定答复
+```python
+def summarize(ctx, action):
+    if step(ctx, action) != "ok":
+        return "操作未执行"
+    if action == "payment" and ctx.facts.get("payment") == "paid":
+        return "已扣款"
+    return "待核实"
+
+assert summarize(case, "payment") == "已扣款"
+assert summarize(other, "payment") == "待核实"
+assert summarize(case, "refund") == "操作未执行"
+```
+
+追加到同一个脚本末尾再右键运行。即使 A17 已有 `paid`，拒绝退款动作时仍应优先说明动作没执行。把两次查询顺序交换，结果应只随各自输入变化。
+:::
 
 第一步读取成功，第二步尝试退款。返回 `denied` 后仍可看到第一次的事实，因为拒绝发生在写入之前。若把所有提议都当成已执行的记录，后面的回答就可能出现“已退款”。
 

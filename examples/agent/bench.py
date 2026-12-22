@@ -19,19 +19,42 @@ CASES = [
 ]
 
 
+# 冻结八题的标准观察。不调用被测 execute 或 verdict 生成答案。
+# 顺序对应订单、付款、发放、规则。标出的额外只读项供固定流程对比。
+OBSERVATIONS = {
+    ("alice", "A17"): ("普通", "paid", "empty", "A1"),
+    ("alice", "D20"): ("普通", "paid", "sent", "A1"),
+    ("alice", "T30"): ("普通", "paid", "timeout", "A1"),
+    ("alice", "P40"): ("预售", "paid", "empty", "A2"),
+    ("alice", "U50"): ("普通", "unpaid", "empty", "A1"),
+    ("alice", "N00"): ("not_found",),
+    ("bob", "A17"): ("not_found",),
+}
+TEXT = {
+    "A1": "普通商品自扣款成功起允许延迟 15 分钟。超过宽限期仍未到账才登记异常。",
+    "A2": "预售商品不适用普通商品的宽限期。请按商品页约定的发货日核对。",
+}
+
+
 def grade(run, case):
-    _, _, _, expected, evidence, count = case
+    owner, order, _, expected, evidence, count = case
+    labels = dict(zip(READS, OBSERVATIONS[owner, order]))
     required = set(READS[:count])
     toolset = set(run.calls)
     if expected != run.status or len(run.calls) != len(toolset):
         return False
-    if not required <= toolset <= set(READS) or set(run.facts) != toolset:
+    if not required <= toolset <= set(labels) or set(run.facts) != toolset:
         return False
-    if expected == "not_found" and toolset != required:
+    if run.calls[0] != "query_order":
         return False
-    if evidence and run.facts.get("search_rules", {}).get("id") != evidence:
+    if "search_rules" in toolset and run.calls.index("search_rules") != 3:
         return False
-    return True
+    if "search_rules" in labels:
+        rule = labels["search_rules"]
+        if evidence and rule != evidence:
+            return False
+        labels["search_rules"] = {"id": rule, "text": TEXT[rule]}
+    return all(run.facts[name] == labels[name] for name in toolset)
 
 
 def compare():

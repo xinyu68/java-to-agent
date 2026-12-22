@@ -56,10 +56,17 @@ class Models:
         self.encoder = Network("bge-small-zh-v1.5")
         self.ranker = Network("bge-reranker-base")
 
+    # region encode
     def encode(self, texts, query=False):
         prefix = "为这个句子生成表示以用于检索相关文章：" if query else ""
         rows = np.stack([self.encoder.run(prefix + text)[0, 0] for text in texts])
-        return rows / np.linalg.norm(rows, axis=1, keepdims=True)
+        if rows.ndim != 2 or rows.shape[1] != 512 or not np.isfinite(rows).all():
+            raise ValueError("编码维度或数值异常")
+        norms = np.linalg.norm(rows, axis=1, keepdims=True)
+        if not np.isfinite(norms).all() or (norms == 0).any():
+            raise ValueError("存在非法范数或零向量")
+        return rows / norms
+    # endregion encode
 
     def rank(self, query, texts):
         return [float(self.ranker.run(query, t).item()) for t in texts]

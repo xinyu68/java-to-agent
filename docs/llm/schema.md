@@ -12,7 +12,7 @@
 
 ## 必须出现的字段也可以为空
 
-<<< @/../examples/labs/l09_schema.py [labs/l09_schema.py]
+<<< @/../examples/labs/l09_schema.py#basic [labs/l09_schema.py]
 
 ```text
 ['found', 'quote'] False
@@ -33,7 +33,12 @@ def extract(client, model, body):
         instructions="提取明确写出分页能力的一句原文。缺少依据时 found 为假，quote 为空。",
         input=body, text_format=Finding,
     )
-    if response.status != "completed" or response.output_parsed is None:
+    if response.status != "completed":
+        raise ValueError("未完成")
+    if any(p.type == "refusal" for m in response.output
+           if m.type == "message" for p in m.content):
+        raise ValueError("拒答")
+    if response.output_parsed is None:
         raise ValueError("未得到完整结构")
     return response.output_parsed
 ```
@@ -60,18 +65,17 @@ Java 里的 `Optional<String>` 只能表达有值或无值。若一个接口把�
 | 消息里有 `refusal` 内容块 | 模型拒答 | 不解析为业务对象，按产品规则提示 |
 | `status=incomplete`，原因是输出预算不足 | 结果不完整 | 不拼接 JSON，检查上限和输入规模 |
 
-在 Responses 原始 JSON 中先检查状态，再遍历消息内容。下面的函数只判断能否进入结构解析。SDK 对象改用属性读取，最终结果仍须做类型和语义校验。
+现在从原始字典复现三条分支。在 PyCharm 新建 `finding.py`，复制本章第一段的导入和 `Finding` 定义，自己写 `decode`。本题只支持一个 JSON 文本块。遇到拒答或未完成必须返回“状态与 None”，通过状态检查后才进入 `model_validate_json`。
 
-```python
-def classify(reply):
-    if reply.get("status") != "completed":
-        return "unfinished"
-    parts = [part for item in reply.get("output", []) if item["type"] == "message"
-             for part in item.get("content", [])]
-    if any(p["type"] == "refusal" for p in parts):
-        return "refused"
-    return "parse" if any(p["type"] == "output_text" for p in parts) else "no_text"
-```
+::: details 参考实现 · 观察构造对象前后的分界线
+<<< @/../examples/labs/l09_schema.py#gate [finding.py · 接在 Finding 后]
+
+依次得到 `('无依据', Finding(found=False, quote=None))`、`('未完成', None)`、`('拒答', None)`。在 `item = Finding...` 上加断点，三种输入仅第一种到达。第三种虽然还保留着合法 JSON，也必须先停止。
+:::
+
+再把第一条 `text` 中的字符串改成 `'{"quote":null}'`。程序会在第一次解码抛出 `ValidationError`，查看 `exc.errors()[0]`，`loc` 为 `('found',)`，`type` 为 `missing`。恢复字段再继续。`false` 是一个合法的业务值，缺键说明服务没有履行契约。
+
+回到 SDK 版，`responses.parse` 可能在返回之前已经做了解析。上面调用后的判断只能阻止把失败当作业务成功。必须在构造任何业务对象之前就分流时，取原始响应按上述顺序检查。工程中的 `test_sdk_parse` 使用同一个 `Finding` 验证正常输入和缺字段，过程无网络请求。
 
 **兼容性练习。** 把一个选填字段改成必填但可为 null，打印两版 `model_json_schema()` 中的 required 数组。严格模式要求对象明确关闭额外字段，嵌套对象也要检查。供应商可能只支持 JSON Schema 子集。用一个最小请求单独验证功能，遇到不支持的约束，保留应用侧校验并显式记录差异。
 
@@ -80,7 +84,9 @@ def classify(reply):
 在 PyCharm 中运行 `labs/l09_schema.py`。增加 `source_id: int | None`，依次输入缺字段、字符串编号和整数编号。
 
 ::: details 展开参考解法与验收结果
-缺字段产生 `missing`，字符串编号在当前严格模式下产生 `int_type`。输入 `{"found":true,"quote":"支持分页。","source_id":7}` 才能通过。编号是否属于当前用户，还得回数据库检查。
+缺字段产生 `missing`，字符串编号在当前严格模式下产生 `int_type`。输入 `{"found":true,"quote":"支持分页。","source_id":7}` 可以通过。编号是否属于当前用户，还得回数据库检查。
+
+这里的 `int | None` 允许显式传空，字段仍为必填。把文件里两处正常的无依据样本都改成 `{"found":false,"quote":null,"source_id":null}`，包括 `decode` 下方 `text` 中的 JSON。故意缺字段的反例保留。否则还没走到拒答样本，正常样本就会先抛出 `ValidationError`。
 :::
 
 **结构化输出与工具调用** · [本篇目录](../catalog#llm) · [环境与验证说明](../reference#versions)

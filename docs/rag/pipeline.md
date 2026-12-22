@@ -59,19 +59,19 @@
 
 <<< @/../examples/page_lab/snapshot.py#publish [page_lab/snapshot.py]
 
-```python
-snapshot = (1, ())  # 此练习省略 v1 的数据
-try:
-    snapshot = publish(1, {"A1", "A2"}, [])
-except ValueError as error:
-    print(error, snapshot[0])  # 片段清单不符 1
-```
+## 用两份回读清单决定能否发布
 
-这个函数检查单份清单，只演示交接条件。实际发布时，每个待切换的索引都要通过校验。多实例可在数据库中用 `WHERE active_version = 1` 条件更新唯一的活动版本，检查受影响行数，再让两条查询路径按同一版本读取。并发导入时也要给每次构建单独的批次 ID，防止两个 v2 的分片互相覆盖。
+把故障改得隐蔽一些。任务按 A1、A2 各发一条消息，第二条超时重试时错误地重放了 A1。向量库回读 `[A1,A2]`，倒排库回读 `[A1,A1]`。在纸上分别算 `len(rows)` 和 `{r.key for r in rows}`。两份长度都是 2，第二个集合却只有 A1。直接把集合大小当作预期条数还会放过 `[A1,A2,A2]`，所以要同时核对行数和集合。
 
-::: details 在 PyCharm 如何验证失败后还能查询旧版本？
-运行 `tests/test_page_lab.py` 里的 `test_publish_all_or_keep_previous`，在调用 `publish` 前后观察快照。示例断言只覆盖指针未变。在自己的实现里补一条旧记录，分别测试旧版仍有效和已撤回两种情况。
+在 PyCharm 打开 `tests/test_rag_practice.py`，先自己写 `publish_pair`。让两份清单分别通过上面的函数，再比较同一个 ID 的来源元数据。索引里的向量和词项无需相等，本例只抽出两路都应保存的 `Block`。运行 `test_release`，在第二次 `publish` 时暂停。预测异常后还能查到什么，再单步走过旧版撤回。
+
+::: details 对照实现与四个验收点
+<<< @/../examples/tests/test_rag_practice.py#publish [tests/test_rag_practice.py]
+
+`replace` 在旧记录上替换指定字段，原对象保持不变。`expand` 按指定的租户、角色和时间读快照。重复 A1 时活动版本仍为 1，可读「旧规则」。撤回后保留版本号，移除材料，结果变成 `[]`。两个 A2 的角色不同也要失败。只交换写入顺序则可以发布 v2。
 :::
+
+这里是单进程模拟。多实例可在数据库中用 `WHERE active_version = 1` 条件更新唯一的活动版本，检查受影响行数，再让两条查询路径按同一版本读取。并发导入时给每次构建单独的批次 ID，防止两个 v2 互相覆盖。撤权需在读路径立即生效，不能等新版构建成功。后面在[增量索引实验](./updates)里用 PostgreSQL 视图验证切换失败的结果。
 
 ## 自己动手
 

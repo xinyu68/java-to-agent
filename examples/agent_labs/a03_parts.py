@@ -16,6 +16,11 @@ def step(ctx, proposal):
     return "ok"
 
 
-case = Context("A17", {"payment"})
-print(step(case, "payment"), case.facts)
-print(step(case, "refund"), case.facts)
+if __name__ == "__main__":
+    case = Context("A17", {"payment"})
+    other = Context("B01", {"payment"})
+    print(step(case, "payment"), case.facts)
+    print(step(case, "refund"), case.facts)
+    print(step(other, "payment"), other.facts)
+    assert other.facts == {"payment": "unknown"}
+    assert case.facts == {"payment": "paid"} and case.facts is not other.facts

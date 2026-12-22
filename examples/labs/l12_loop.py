@@ -16,6 +16,8 @@ def lookup(owner, doc_id):
 def execute(call, owner, selected):
     if call["type"] != "function_call" or call["name"] != "read_document":
         raise ValueError("未知工具")
+    if not isinstance(call["call_id"], str) or not call["call_id"].strip():
+        raise ValueError("缺少关联编号")
     args = Args.model_validate_json(call["arguments"])
     if args.doc_id != selected:
         raise ValueError("超出本次范围")
