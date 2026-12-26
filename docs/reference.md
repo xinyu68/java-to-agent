@@ -17,7 +17,9 @@ outline: [2, 2]
 | 已经熟悉的写法 | 这里该用什么 | 最容易弄混的地方 |
 |---|---|---|
 | `String.equals`、引用比较 | [`==` 与 `is`](./basics/objects) | 内容相等用 `==`，检查空值用 `is None` |
-| `ArrayList`、`HashMap`、`HashSet` | [list、dict、set](./basics/collections) | `{}` 是空字典，空集合要用 `set()` |
+| `String.substring`、`trim` | [索引和切片](./basics/strings) · [清理和格式化](./basics/string-methods) | 切片不含右端点，`strip()` 返回清理后的字符串 |
+| `ArrayList`、`HashMap`、`HashSet` | [列表](./basics/lists) · [字典](./basics/dicts) · [集合](./basics/sets) | `{}` 是空字典，空集合要用 `set()` |
+| 按位置取一组值 | [元组与解包](./basics/tuples) · [拆分文本](./basics/encoding) | `partition` 总是返回三项，`split` 的结果长度取决于内容和参数 |
 | `Stream.filter().map()` | [推导式](./basics/comprehensions) | 临时结果太多时换[生成器](./basics/generators) |
 | 构造函数和 Lombok | [`__init__` 与 dataclass](./basics/classes) | 同一个类的多个实例应各有自己的标签列表 |
 | try-with-resources | [with](./basics/context) | 退出代码块时会执行清理逻辑 |
@@ -46,9 +48,9 @@ outline: [2, 2]
 
 | 现象 | 如何判断 |
 |---|---|
-| UnicodeDecodeError 或标题前多出不可见字符 | 先用 `repr` 查看开头。带 BOM 的 UTF-8 可用 `utf-8-sig`，真正损坏的字节需要单独报告。[断点实验](./engineering/debug) |
+| UnicodeDecodeError 或标题前多出不可见字符 | 先用 `repr` 查看开头。带 BOM 的 UTF-8 可用 `utf-8-sig`，真正损坏的字节需要单独报告。[字符与字节](./basics/encoding#bytes) · [断点实验](./engineering/debug) |
 | JSONDecodeError | 先确认输入是 JSON 文本。文件用 `json.load`，字符串用 `json.loads`。记录错误行和列。[JSON 读写](./basics/files) |
-| KeyError、字段值是 None | `get(key, default)` 仅对不存在的键使用默认值。核对字段是否允许 null。[字典](./basics/collections) |
+| KeyError、字段值是 None | `get(key, default)` 仅对不存在的键使用默认值。核对字段是否允许 null。[字典](./basics/dicts) |
 | 修改一个对象却改变另一个对象 | 检查是否复用了可变默认值或嵌套容器。[拷贝与索引](./basics/copies) |
 | ValidationError、字段未提交和 null 混淆 | 查看 `exc.errors()` 的 loc、type，并比较 `model_dump(exclude_unset=True)`。[模型校验](./engineering/validation) |
 
@@ -96,8 +98,8 @@ outline: [2, 2]
 
 | 想验证什么 | 打开文件 | 观察点 |
 |---|---|---|
-| [标题缺少标记却入库](./basics/strings) | `basics/b06_rules.py` | 分开检查标题标记、标题内容和空白正文 |
-| [相同编号覆盖他人的标题](./basics/collections) | `basics/b07_index.py` | 以读者和编号做键，区分缺失标签与显式空值 |
+| [标题缺少标记却入库](./basics/collections#rule) | `basics/b06_rules.py` | 分开检查标题标记、标题内容和空白正文 |
+| [相同编号覆盖他人的标题](./basics/collections#index) | `basics/b07_index.py` | 以读者和编号做键，区分缺失标签与显式空值 |
 | [保存失败后旧文件变空](./basics/files) | `basics/b12_replace.py` | 新文件写完并关闭后再替换 |
 | [直接调用有日志，走路由却没有](./basics/decorators) | `basics/b14_registration.py` | 比较注册表中保存的对象和最终函数名 |
 | [旧记录有来源，单独公开仍失败](./engineering/validation) | `engineering/e05a_patch.py` | 取显式字段，合并后校验完整对象 |

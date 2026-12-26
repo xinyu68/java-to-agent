@@ -238,6 +238,6 @@ else:
 | 还有剩余页就继续，什么时候结束由当前状态决定 | `while` 重复检查条件 |
 | 已经知道要处理哪些页码 | `for` 逐个处理 |
 
-接下来，页码可以从 1 数到 3，一行文字也可以按位置取出其中的字符。[字符串、编码与切片](./strings)会介绍怎样从正文里截取一段预览。
+页码可以从 1 数到 3，一行文字也可以按位置取出其中的字符。[字符串、索引与切片](./strings)会介绍怎样从正文里截取一段预览。
 
 延伸阅读 · [Python 3.12 控制流](https://docs.python.org/zh-cn/3.12/tutorial/controlflow.html) · [真值与逻辑运算](https://docs.python.org/zh-cn/3.12/library/stdtypes.html#truth-value-testing)
