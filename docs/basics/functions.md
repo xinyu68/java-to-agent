@@ -1,8 +1,37 @@
 # 函数签名与参数传递
 
-为查询函数加两个选项，分别控制返回条数和是否区分大小写。半年后回来看 `search(rows, "api", 3, False)`，最后一位很难一眼认出含义。Python 可以把这个要求写进签名。
+## 从一个标题看参数和返回值 {#title-of}
+
+`print` 能直接显示文字。假如网页和导出文件都要先把空白标题替换成“未命名”，可以把这几行处理逻辑放进一个**函数**，给它取名 `title_of`。两处代码都能把原始标题交给它，再各自使用处理结果。
+
+`def` 表示定义函数。`raw` 是接收输入的名字，叫作**参数**。冒号后缩进的几行是函数体，调用时才会执行。`return` 把结果交还给调用它的地方，并结束这次调用。
+
+<<< @/../examples/basics/b08_title.py [basics/b08_title.py]
+
+```text
+部署手册
+未命名
+```
+
+读第一条 `print` 时，从括号里面往外看。`title_of("  部署手册  ")` 先执行，`strip()` 去掉两端空白。`title` 有内容，`not title` 为假，跳过空标题分支，最后返回 `"部署手册"`。外面的 `print` 才把它显示出来。第二次传入三个空格，清理后得到空字符串，函数提前返回“未命名”。
+
+::: details 同一段逻辑在 Java 里怎么写？
+```java [Java 8 类中的方法]
+static String titleOf(String raw) {
+    String title = raw.trim();
+    if (title.isEmpty()) {
+        return "未命名";
+    }
+    return title;
+}
+```
+
+两种写法对本例的普通空格结果一致。Java 的 `trim()` 和 Python 的 `strip()` 对部分 Unicode 空白的处理有差异。原来带类型说明的 `def title_of(raw: str) -> str:` 表示期望传入字符串、返回字符串。注解不会在调用前自动转换实参，详见[类型注解](./typing)。
+:::
 
 ## 读懂星号和默认值
+
+为查询函数加两个选项，分别控制返回条数和是否区分大小写。半年后回来看 `search(rows, "api", 3, False)`，最后一位很难一眼认出含义。Python 可以把这个要求写进签名。
 
 <<< @/../examples/basics/b08_functions.py [basics/b08_functions.py]
 
