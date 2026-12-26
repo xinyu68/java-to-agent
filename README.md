@@ -6,7 +6,7 @@ VitePress 教程，面向熟悉 Java、希望独立编写 Python 服务的后端
 
 第四篇可用 `try_qa_providers.py` 离线对比三种工具回填协议。第五篇可用 `try_rag_eval.py` 跑 100 道合成题，保留逐题证据和失败样本。新入口、单独开启的真实模型调用和可选依赖见[模型问答](https://xinyu68.github.io/java-to-agent/reference.html#llm)与[检索实验](https://xinyu68.github.io/java-to-agent/reference.html#rag)。
 
-教程包括 Python 基础 26 章、Python 工程化 17 章、FastAPI 实战 23 章、[大模型应用开发基础](https://xinyu68.github.io/java-to-agent/llm/architecture.html) 23 章、[RAG 与企业知识库开发](https://xinyu68.github.io/java-to-agent/rag/intro.html) 36 章、 [Agent 与智能体应用开发](https://xinyu68.github.io/java-to-agent/agent/intro.html) 31 章、[MCP 与工具服务开发](https://xinyu68.github.io/java-to-agent/mcp/intro.html) 26 章、[Agent 进阶与多智能体系统](https://xinyu68.github.io/java-to-agent/multi/intro.html) 27 章、[AI 应用生产级工程化](https://xinyu68.github.io/java-to-agent/production/intro.html) 24 章、[Java 与 Python 混合 AI 应用架构](https://xinyu68.github.io/java-to-agent/hybrid/intro.html) 28 章、[AI Coding 与 Agent 辅助软件工程](https://xinyu68.github.io/java-to-agent/coding/intro.html) 32 章、[企业级 AI 综合项目实战](https://xinyu68.github.io/java-to-agent/capstone/intro.html) 32 章。共 325 章，配有中文搜索、Java 对照、PyCharm 操作步骤、练习与答案。
+教程包括 Python 基础 27 章、Python 工程化 17 章、FastAPI 实战 23 章、[大模型应用开发基础](https://xinyu68.github.io/java-to-agent/llm/architecture.html) 23 章、[RAG 与企业知识库开发](https://xinyu68.github.io/java-to-agent/rag/intro.html) 36 章、 [Agent 与智能体应用开发](https://xinyu68.github.io/java-to-agent/agent/intro.html) 31 章、[MCP 与工具服务开发](https://xinyu68.github.io/java-to-agent/mcp/intro.html) 26 章、[Agent 进阶与多智能体系统](https://xinyu68.github.io/java-to-agent/multi/intro.html) 27 章、[AI 应用生产级工程化](https://xinyu68.github.io/java-to-agent/production/intro.html) 24 章、[Java 与 Python 混合 AI 应用架构](https://xinyu68.github.io/java-to-agent/hybrid/intro.html) 28 章、[AI Coding 与 Agent 辅助软件工程](https://xinyu68.github.io/java-to-agent/coding/intro.html) 32 章、[企业级 AI 综合项目实战](https://xinyu68.github.io/java-to-agent/capstone/intro.html) 32 章。共 326 章，配有中文搜索、Java 对照、PyCharm 操作步骤、练习与答案。
 
 推送到 main 后，GitHub Actions 会验证示例、构建并更新 Pages。线上使用 /java-to-agent/ 基础路径，本地构建仍使用根路径。学习进度和收藏保存在当前设备的浏览器里。
 
@@ -18,7 +18,7 @@ VitePress 教程，面向熟悉 Java、希望独立编写 Python 服务的后端
 
 ## 维护教程
 
-前三篇共 60 章。新增练习的入口与依赖说明见[问题速查](https://xinyu68.github.io/java-to-agent/reference.html#extension)。PyCharm 运行 `try_async_orm.py`、`try_migrations.py` 和 `verify_extension.py` 可在临时 SQLite 库完成基础验收。`main_extension.py` 仅监听本机 8023，使用公开的合成客户端身份。Windows 可选 `verify_extension_pg.py`，完整容器实验使用 `verify_extension_stack.py`。原有 `main.py` 和 `verify_service.py` 保留。
+前三篇共 67 章。新增练习的入口与依赖说明见[问题速查](https://xinyu68.github.io/java-to-agent/reference.html#extension)。PyCharm 运行 `try_async_orm.py`、`try_migrations.py` 和 `verify_extension.py` 可在临时 SQLite 库完成基础验收。`main_extension.py` 仅监听本机 8023，使用公开的合成客户端身份。Windows 可选 `verify_extension_pg.py`，完整容器实验使用 `verify_extension_stack.py`。原有 `main.py` 和 `verify_service.py` 保留。
 
 - 正文放在 `docs/basics`、`docs/engineering`、`docs/fastapi`、`docs/llm`、`docs/rag`、`docs/agent`、`docs/mcp`、`docs/multi`、`docs/production`、`docs/hybrid`、`docs/coding`、`docs/capstone`。新增或改名时同步修改 `docs/.vitepress/catalog.mjs`，首页、侧栏和进度记录都读取这份目录。尽量保留已有文章的地址。
 - 教程通过 `<<< @/../examples/…` 引用示例源文件。更新示例后，先用 PyCharm 在 `examples` 项目根目录运行 pytest，再重新构建。个人练习及私有资料请放在配套工程之外，构建时会从这个目录收集源码和 Markdown 样本。

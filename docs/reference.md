@@ -20,8 +20,12 @@ outline: [2, 2]
 | `String.substring`、`trim` | [索引和切片](./basics/strings) · [清理和格式化](./basics/string-methods) | 切片不含右端点，`strip()` 返回清理后的字符串 |
 | `ArrayList`、`HashMap`、`HashSet` | [列表](./basics/lists) · [字典](./basics/dicts) · [集合](./basics/sets) | `{}` 是空字典，空集合要用 `set()` |
 | 按位置取一组值 | [元组与解包](./basics/tuples) · [拆分文本](./basics/encoding) | `partition` 总是返回三项，`split` 的结果长度取决于内容和参数 |
+| 方法定义与返回值 | [定义函数](./basics/functions) · [标题处理与 Java 对照](./basics/functions#title-of) | `print` 会显示结果。需要交给调用方继续用的值由 `return` 返回 |
+| 可变参数、传递配置 | [函数签名与参数展开](./basics/arguments) | 在定义里收集参数，在调用时展开数据。单独的 `*` 要求后续参数写出名字 |
+| `main` 方法与包 | [模块入口](./basics/modules) · [包和导入](./basics/imports) | 导入也会执行模块顶层语句，入口判断决定哪些调用只在直接运行时发生 |
 | `Stream.filter().map()` | [推导式](./basics/comprehensions) | 临时结果太多时换[生成器](./basics/generators) |
 | 构造函数和 Lombok | [`__init__` 与 dataclass](./basics/classes) | 同一个类的多个实例应各有自己的标签列表 |
+| `try/catch` 与异常原因 | [异常处理与定位](./basics/errors) | `except` 只捕获匹配的异常，`raise ... from ...` 可以保留原始原因 |
 | try-with-resources | [with](./basics/context) | 退出代码块时会执行清理逻辑 |
 | Maven 依赖与 Project SDK | [pyproject.toml、锁文件和解释器](./engineering/environment) | 先确认 PyCharm 选中了安装过依赖的环境 |
 | `CompletableFuture` | [asyncio.Task](./engineering/asyncio) | 拿到协程对象后需要等待或调度 |
@@ -39,7 +43,9 @@ outline: [2, 2]
 | 现象 | 先做一次检查 |
 |---|---|
 | ModuleNotFoundError，明明安装过包 | 在报错配置中打印 `sys.executable`，与 Settings → Python Interpreter 的路径比较。[检查环境](./basics/pycharm) |
-| ImportError 或 partially initialized module | 看 traceback 指向的第一个同名文件，打印 `模块名.__file__`，检查 `json.py` 之类的重名。[导入路径](./basics/imports) |
+| ImportError 或 partially initialized module | 从报错里的文件路径确认有没有同名模块。若两个文件在加载时互相取值，检查所需的名字是否已经定义。[导入路径和循环导入](./basics/imports) |
+| 第二次调用带上了第一次的标签 | 列表默认值在定义函数时创建。省略参数会复用同一个列表。[可变默认值](./basics/functions#mutable-default) |
+| TypeError，参数重复或不接受这个名字 | 对照签名检查位置参数、关键字和 `**` 展开的字典有没有给同一个参数传两次值。[参数绑定](./basics/arguments#binding) |
 | FileNotFoundError，换入口后读不到数据 | 比较 `Path.cwd()` 与 `Path(__file__).resolve().parent`。随代码分发的资源以模块目录定位。[文件与 JSON](./basics/files) |
 | TestClient 有依赖弃用提示 | 课程环境同时提供 HTTPX 和新版 Starlette 测试客户端依赖 httpx2，检查完整安装清单。[版本检查](./engineering/dependencies) |
 | pytest 没收集到测试 | 右键 `test_e12_parser.py`，选 Run pytest。确认文件和函数都有 `test_` 前缀，测试运行器指向同一解释器。[pytest](./engineering/pytest) |

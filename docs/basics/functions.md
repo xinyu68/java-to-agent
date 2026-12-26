@@ -1,10 +1,84 @@
-# 函数签名与参数传递
+# 定义函数、参数与返回值
+
+上一章有两段很相似的代码。一段处理一份文档，另一段在循环里处理八份。它们都要拆出标题和正文。如果标题规则变了，两段代码就要一起改。能不能把处理过程写在一个地方，让不同的代码都来用它？
+
+前面用过 `len("目录")`。我们交给 `len` 一段文字，它就把长度 `2` 交回来。现在从一个比 `len` 更简单的例子开始，看看自己的函数是怎么运行的。
+
+## 定义一次，什么时候执行
+
+**函数**是一段有名字、可以被调用的代码。`def` 表示定义函数，后面是自己取的名字。`show_notice` 后面的空括号表示这次不需要传入数据。冒号下面缩进的部分叫作**函数体**。
+
+<<< @/../examples/basics/b08_calls.py#start [basics/b08_calls.py]
+
+```text
+开始
+正在读取目录
+结束
+```
+
+虽然“正在读取目录”出现在源代码的第一条 `print` 里，它却是第二行输出。按实际执行顺序看就很清楚了。
+
+| 读到的代码 | 发生的事 |
+|---|---|
+| `def show_notice():` | 创建函数，把它记在 `show_notice` 这个名字下，暂时不执行函数体 |
+| `print("开始")` | 这行已经没有缩进，属于函数外面的代码，打印“开始” |
+| `show_notice()` | 调用刚才定义的函数，进入缩进部分，打印“正在读取目录” |
+| `print("结束")` | 函数执行完毕，回到调用处的下一行，打印“结束” |
+
+这里两处圆括号长得一样。带 `def` 的那一行在说明这个函数怎么用。单独写 `show_notice()` 才会调用它。只写名字 `show_notice` 可以拿到函数本身，后面会看到这个区别有什么用。
+
+## 把不同的标题交给同一个函数
+
+目录里每个标题都要加书名号。书名号总是一样的，里面的文字每次都可能变。把会变化的部分放进定义时的括号，给它取名 `title`。
+
+<<< @/../examples/basics/b08_calls.py#pass_title [basics/b08_calls.py]
+
+```text
+《接口设计》
+《部署手册》
+```
+
+定义里的 `title` 叫作**形参**，相当于接收输入的名字。调用时实际传进去的 `"接口设计"` 叫作**实参**。平常说“给函数传一个参数”指的就是这件事。
+
+第一次调用时，函数体里的 `title` 指向 `"接口设计"`。第二次调用时，`title` 指向 `"部署手册"`。两次执行的是同一行 `print`，使用的输入不同。
+
+## return 把结果交给谁
+
+有时还要用清理后的标题计算长度。函数可以用 `return` 把处理结果交回调用它的地方，外面的代码再决定如何使用。
+
+<<< @/../examples/basics/b08_calls.py#returned [basics/b08_calls.py]
+
+```text
+部署手册
+4
+```
+
+读 `title = clean_title("  部署手册  ")` 时，先看等号右边。`raw` 收到带空格的文字，`raw.strip()` 得到 `"部署手册"`，`return` 把它交回来。这次调用完成以后，赋值的效果就和 `title = "部署手册"` 一样。
+
+### 明明已经打印出了标题，为什么还多出一个 None
+
+下面把同样的清理结果直接交给了 `print`。外面仍然用一个变量接住函数的返回值。
+
+<<< @/../examples/basics/b08_calls.py#printed [basics/b08_calls.py]
+
+```text
+部署手册
+None
+```
+
+第一行来自函数里面的 `print`。第二行来自函数外面的 `print(result)`。函数运行到末尾也没有执行带值的 `return`，所以这次调用的结果是 `None`。
+
+| 函数体最后做的事 | 执行时屏幕上能看到什么 | 调用方接到什么 |
+|---|---|---|
+| `return raw.strip()` | 没有输出 | 清理后的字符串 |
+| `print(raw.strip())`，然后结束 | 清理后的标题 | `None` |
+| 单独写 `return` | 没有输出 | `None` |
+
+前面遇到的 `list.append` 也可以这样理解。它把元素加进原列表，调用的返回值是 `None`。
 
 ## 从一个标题看参数和返回值 {#title-of}
 
-`print` 能直接显示文字。假如网页和导出文件都要先把空白标题替换成“未命名”，可以把这几行处理逻辑放进一个**函数**，给它取名 `title_of`。两处代码都能把原始标题交给它，再各自使用处理结果。
-
-`def` 表示定义函数。`raw` 是接收输入的名字，叫作**参数**。冒号后缩进的几行是函数体，调用时才会执行。`return` 把结果交还给调用它的地方，并结束这次调用。
+网页和导出文件都要用标题。如果内容只有空格，就统一显示“未命名”。这里需要知道 `return` 的另一个作用，**它会立即结束本次函数调用**。
 
 <<< @/../examples/basics/b08_title.py [basics/b08_title.py]
 
@@ -13,9 +87,14 @@
 未命名
 ```
 
-读第一条 `print` 时，从括号里面往外看。`title_of("  部署手册  ")` 先执行，`strip()` 去掉两端空白。`title` 有内容，`not title` 为假，跳过空标题分支，最后返回 `"部署手册"`。外面的 `print` 才把它显示出来。第二次传入三个空格，清理后得到空字符串，函数提前返回“未命名”。
+| `raw` 收到的值 | `title = raw.strip()` | `if not title` | 从哪一行返回 |
+|---|---|---|---|
+| `"  部署手册  "` | `"部署手册"` | 不成立 | 最后的 `return title` |
+| `"   "` | `""` | 成立 | 缩进更深的 `return "未命名"` |
 
-::: details 同一段逻辑在 Java 里怎么写？
+第二次调用里，返回“未命名”后就回到了外层的 `print`。函数末尾的 `return title` 没有机会再执行，所以也不会把结果换回空字符串。
+
+::: details 同一段标题处理用 Java 怎么写？
 ```java [Java 8 类中的方法]
 static String titleOf(String raw) {
     String title = raw.trim();
@@ -26,29 +105,111 @@ static String titleOf(String raw) {
 }
 ```
 
-两种写法对本例的普通空格结果一致。Java 的 `trim()` 和 Python 的 `strip()` 对部分 Unicode 空白的处理有差异。原来带类型说明的 `def title_of(raw: str) -> str:` 表示期望传入字符串、返回字符串。注解不会在调用前自动转换实参，详见[类型注解](./typing)。
+两种写法对这里的普通空格处理一致。Java 的 `trim()` 和 Python 的 `strip()` 对部分 Unicode 空白的处理有差异。
+
+Java 用 `String` 声明输入和返回值的类型。Python 也可以写类型提示，参数名后面的 `: str` 表示期望接收字符串，括号后面的 `-> str` 表示期望返回字符串。原示例的写法 `def title_of(raw: str) -> str:` 就是这个意思。类型提示本身不会把数字自动转成字符串，详见[类型注解](./typing)。
 :::
 
-## 读懂星号和默认值
+## 函数里面改了值，外面会跟着变吗
 
-为查询函数加两个选项，分别控制返回条数和是否区分大小写。半年后回来看 `search(rows, "api", 3, False)`，最后一位很难一眼认出含义。Python 可以把这个要求写进签名。
+函数每次执行都有自己的一组名字。参数和函数里面新赋值的名字，通常都只在这次调用里使用，叫作**局部变量**。下面函数里面和外面都用了 `page` 这个名字。
 
-<<< @/../examples/basics/b08_functions.py [basics/b08_functions.py]
+<<< @/../examples/basics/b08_calls.py#local [basics/b08_calls.py]
 
 ```text
-['API 规范']
-['api 指南']
+2
+3
 ```
 
-第一行把 `{"limit": 1}` 展开成 `limit=1`，两个标题都能匹配，切片只保留第一个。第二行指定 `match_case=True`，大写 API 被排除，只剩小写 api。
+进入函数时，里面的 `page` 也拿到了整数 `2`。`page = page + 1` 计算出 `3`，只让里面的名字指向这个新值。外面的 `page` 仍然是 `2`，`following` 接住了返回的 `3`。
 
-`*` 左侧的参数允许按位置传，右侧的参数必须写出名字。`limit=3` 表示调用方省略时使用 3。显式传入 `None` 会覆盖默认值，本例在 `limit < 1` 处会出现 `TypeError`。`casefold()` 生成便于比较的字符串，原始标题仍保留大小写。返回值是一个新列表。
+再看一个列表。这次在函数里调用 `append`，直接把元素加进传来的列表。
 
-`**options` 将字典展开为命名实参。不要把任意用户输入原样展开给内部函数，未知键会触发 `TypeError`，还可能开放本来不该由用户控制的选项。
+<<< @/../examples/basics/b08_calls.py#modify [basics/b08_calls.py]
 
-## 为什么第二次调用带上了上次的标签
+```text
+['教程', '已读']
+```
 
-下面这段代码里，两次调用都只传了一个标签。先猜第二行会打印几个元素。
+外面的 `tags` 和里面的 `labels` 指向**同一份列表**。函数结束后，`labels` 这个局部名字用完了，但 `tags` 仍能看到那份列表新增的内容。这和[列表的共享与拷贝](./lists)是同一个道理。
+
+区分两种操作就够了。`page = ...` 让局部名字指向另一个值，`labels.append(...)` 改动了两个名字共同指向的对象。
+
+## 标题和正文怎么一起返回
+
+回到开头的文档。这次先假定格式已经合格，只处理拆分和清理。`return title.strip(), body.strip()` 中间的逗号把两个值组成一个[元组](./tuples)。函数返回的是这一个元组。
+
+<<< @/../examples/basics/b08_calls.py#pair [basics/b08_calls.py]
+
+```text
+('目录', '正文')
+目录
+正文
+```
+
+第一行打印了整个结果。后面用 `title, body = doc` 把它按位置拆开。也可以一步写成 `title, body = split_doc("# 目录\n 正文 ")`。
+
+### 如果原文可能不合格
+
+[上一章的规则](./collections#rule)要求标题行从井号和空格开始，标题和正文都要有内容。遇到不合格的输入，函数可以提前返回 `None`。下面这个版本也给出了调用方如何处理这两种结果。
+
+```python
+def parse_rule(text):
+    parts = text.partition("\n")
+    heading, separator, body = parts
+    if not heading.startswith("# "):
+        return None
+    title = heading[2:].strip()
+    body = body.strip()
+    if not title or not body:
+        return None
+    return title, body
+
+
+texts = ["说明\n正文", "# 说明\n正文"]
+for text in texts:
+    result = parse_rule(text)
+    if result is None:
+        print("文档格式不完整")
+        continue
+    title, body = result
+    print(title, body)
+```
+
+```text
+文档格式不完整
+说明 正文
+```
+
+第一份文档缺少标题标记，`return None` 只结束这次函数调用。外面的循环还在，`continue` 让它继续读下一份。第二份拿到元组，才执行解包。直接把 `None` 拆给两个变量会引发 `TypeError`。
+
+## 位置参数、关键字参数和默认值
+
+给标题加上页码。通常从第 1 页开始，偶尔也要指定第 3 页。在定义里写 `page=1`，就为 `page` 指定了**默认值**。调用时省略它，函数会使用 1。
+
+<<< @/../examples/basics/b08_calls.py#named [basics/b08_calls.py]
+
+```text
+《接口》第 1 页
+《接口》第 3 页
+《接口》第 3 页
+《接口》第 3 页
+```
+
+| 调用方式 | Python 怎样找到对应的参数 |
+|---|---|
+| `page_label("接口")` | 第一个值交给 `title`，`page` 用默认值 |
+| `page_label("接口", 3)` | 两个值按位置依次交给 `title`、`page` |
+| `page_label("接口", page=3)` | 第一个值按位置，第二个值按名字 |
+| `page_label(page=3, title="接口")` | 都写明了名字，顺序可以调整 |
+
+调用时写出 `page=3` 叫作传**关键字参数**。定义里的 `page=1` 表示“没传时用什么”，调用里的 `page=3` 表示“这次传什么”。显式传入 `page=None` 也算传了值，这个例子就会显示“第 None 页”。
+
+<a id="为什么第二次调用带上了上次的标签"></a>
+
+## 为什么第二次调用带上了上次的标签 {#mutable-default}
+
+如果默认值换成空列表，情况会变得有点意外。下面两次调用都只传了一个标签。
 
 ```python
 def add_tag(tag, tags=[]):
@@ -58,105 +219,39 @@ def add_tag(tag, tags=[]):
 
 print(add_tag("Java"))
 print(add_tag("Python"))
+print(add_tag("API", []))
 ```
 
 ```text
 ['Java']
 ['Java', 'Python']
+['API']
 ```
 
-| 时刻 | 默认列表的内容 |
-|---|---|
-| 执行 `def`，计算默认值 | `[]` |
-| 第一次进入函数 | `[]` |
-| 第一次追加并返回 | `["Java"]` |
-| 第二次进入函数 | `["Java"]` |
-| 第二次追加并返回 | `["Java", "Python"]` |
+默认值会在执行到 `def` 时计算一次。这个函数只定义了一次，所以默认的 `[]` 也只创建了一次。
 
-默认表达式在定义函数时求值一次。多次省略 `tags` 就取到同一个列表。它的共享效果类似 Java 中多个调用修改同一份静态集合。若这两次调用来自不同用户，第二个用户就会看见第一个人的标签。
+| 调用 | 实际用到的列表 | 追加后的内容 |
+|---|---|---|
+| 第一次 | 默认列表，原来为空 | `['Java']` |
+| 第二次 | 仍是默认列表，已有 `'Java'` | `['Java', 'Python']` |
+| 第三次 | 调用时明确提供了一个新的空列表 | `['API']` |
 
-让每次调用在函数体内创建自己的列表。下面还对传入的列表做了浅拷贝，保证调用者原有的数据不变。
+如果每次都需要独立的结果，可以用 `None` 表示没有提供标签，在函数里面创建列表。调用方给了一个列表时，先用 `copy()` 复制它，再往副本里添加标签。
 
-```python
-def add_tag(tag: str, tags: list[str] | None = None) -> list[str]:
-    result = [] if tags is None else tags.copy()
-    result.append(tag)
-    return result
-
-
-print(add_tag("Java"))
-print(add_tag("Python"))
-```
+<<< @/../examples/basics/b08_calls.py#isolated [basics/b08_calls.py]
 
 ```text
 ['Java']
 ['Python']
+['后端', 'API']
+['后端']
 ```
 
-`None` 表示调用者没有提供列表，显式传入的空列表也属于有效输入。用 `is None` 能保留这两种情况的区别。当没有传值时才需要新建集合的规则同样适用于字典。
+前两次调用各自创建了空列表。第三次有一个原始列表，结果里新增了“API”，原始列表里仍然只有“后端”。这里列表里装的是字符串，浅拷贝已经够用。
 
-`*args` 收集额外的位置实参，函数内部看到元组。`**kwargs` 收集额外的命名实参，内部看到字典。包装现有调用时很有用，普通业务函数尽量保留清晰签名。
+<a id="读懂星号和默认值"></a>
+<a id="先绑定参数-再进入函数体"></a>
 
-## 先绑定参数，再进入函数体
+函数参数多了，`search(rows, "api", 3, False)` 里的 `3` 和 `False` 各自表示什么就不容易看出来。下一章会讲[怎样让某些参数必须写名字](./arguments)，以及 `*args` 和 `**kwargs` 在哪里用。
 
-用同一个签名同时区分位置、普通参数和关键字。这里把“如何清洗标题”也做成一个参数，方便在不同导入任务间切换。
-
-```python
-def normalize(title, /, transform=str.strip, *, prefix=""):
-    return prefix + transform(title)
-
-
-values = ("  API  ",)
-options = {"prefix": "文档-"}
-print(normalize(*values, **options))
-print(normalize("API", transform=str.lower))
-print(normalize("API", str.lower, prefix="导入-"))
-```
-
-```text
-文档-API
-api
-导入-api
-```
-
-`/` 左侧的 `title` 仅限位置传递。中间的 `transform` 可以按位置或名字传递。`*` 后的 `prefix` 仅限关键字。调用时 `*values` 拆成位置实参，`**options` 拆成命名实参，第一行等价于 `normalize("  API  ", prefix="文档-")`。这里的单元素元组必须保留逗号。
-
-函数也能充当值。传入 `str.lower` 时还未处理标题，执行到 `transform(title)` 才真正调用。写成 `str.lower()` 会在组装实参时就因缺少字符串而报错。这个差别在后面的回调、装饰器和依赖注入中都会出现。
-
-| 反例 | 哪一步失败 |
-|---|---|
-| `normalize(title="API")` | 位置专用参数被当成关键字 |
-| `normalize("API", str.lower, "草稿")` | 多给了一个位置实参 |
-| `normalize("API", prefix="A", **options)` | 两处都提供了 `prefix` |
-
-三种情况都会触发 `TypeError`，即使在 `return` 行打断点也进不去。需要覆盖默认配置时，可以先写 `merged = {**options, "prefix": "A"}`，再只展开一次。字典构造允许同名键覆盖，函数实参不能重复绑定。
-
-::: details 自测 · 怎样把输入 "  API  " 变成 "标题-api"，还能沿用原函数？
-传一个普通函数处理两个步骤，先去空格再转小写。
-
-```python
-def clean(value):
-    return value.strip().lower()
-
-
-print(normalize("  API  ", clean, prefix="标题-"))
-```
-
-运行结果应为 `标题-api`。调用处传 `clean`，不要提前调用它。
-:::
-
-::: details 自测 · tags=[] 会让所有参数都共享吗？显式传入 [] 又会怎样？
-共享的是省略参数时复用的默认值。每次执行 `add_tag("A", [])` 时，调用方都会新建一个列表。如果两次都传同一个变量，原版函数仍会修改它，修复版会先复制。
-:::
-
-## 自己动手
-
-在 PyCharm 新文件里分别运行两版 `add_tag`。然后切到 `basics/b08_functions.py`，用查询函数练习传参。
-
-先尝试 `search(rows, "api", 1)`，然后增加一个仅限关键字的 `offset` 参数，从第二条命中记录起取一条。
-
-::: details 展开参考解法与验收结果
-第一次传入三个位置参数会得到 `TypeError`。添加 `offset: int = 0`，拒绝负值，将返回改为 `matches[offset:offset + limit]`。用 `offset=1, limit=1` 调用，应只得到 `['api 指南']`。注意先过滤再分页。
-:::
-
-延伸阅读 · [函数的特殊参数](https://docs.python.org/zh-cn/3.12/tutorial/controlflow.html#special-parameters)
+延伸查阅 · [Python 3.12 定义函数](https://docs.python.org/zh-cn/3.12/tutorial/controlflow.html#defining-functions) · [默认参数值](https://docs.python.org/zh-cn/3.12/tutorial/controlflow.html#default-argument-values) · [作用域和命名空间](https://docs.python.org/zh-cn/3.12/tutorial/classes.html#python-scopes-and-namespaces)
