@@ -8,7 +8,11 @@ def save_index(target: Path, record: dict) -> None:
     pending = None
     try:
         with NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=target.parent, suffix=".tmp", delete=False
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            suffix=".tmp",
+            delete=False,
         ) as stream:
             pending = Path(stream.name)
             json.dump(record, stream, ensure_ascii=False, indent=2)

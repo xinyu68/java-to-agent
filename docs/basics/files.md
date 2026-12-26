@@ -1,195 +1,232 @@
-# 路径、文件与 JSON
+# 文件读写、with 与路径
 
-把 Markdown 里的标题和正文变成一条 JSON 记录，既要处理文件位置，也要处理数据格式。先让输入留在内存里，看清每次转换的结果。
+前面处理文档时，标题和正文都写在引号里。如果文字已经保存在一个文件里，怎样交给 `strip()`、`splitlines()` 这些熟悉的方法处理？
 
-## 从一段原文得到 JSON
+先看打开、读取、关闭三个动作。第一个例子直接读取正在运行的 Python 源文件，后面的写入都发生在临时目录里，不需要准备样本文件。
 
-下面的 `text` 就是后面 `guide.md` 样本的内容。`\n\n` 把标题和段落隔开，最后一个 `\n` 是文件末尾的换行。
+## with 在哪里关闭文件
+
+`open` 是 Python 自带的函数。把文件的位置交给它，默认会以读取文本的方式打开文件，得到一个**文件对象**。文件对象可以读取内容，也能告诉我们它是否已经关闭。
+
+在 PyCharm 中运行一个保存好的 `.py` 文件时，`__file__` 表示这份源文件的路径。下面用它读取程序自己的代码。`encoding="utf-8"` 表示按 [UTF-8](./encoding#bytes) 把字节读成字符串。
+
+把第一行分成三部分读。
+
+- `with` 开始一段使用文件的代码。
+- `open(...) as stream` 打开文件，把得到的文件对象交给名字 `stream`。
+- 冒号后缩进的几行属于这段代码。离开缩进范围时，Python 会让文件对象关闭。
 
 ```python
-import json
+with open(__file__, encoding="utf-8") as stream:
+    print(stream.closed)
+    text = stream.read()
 
-text = "# 接口规范\n\n使用 HTTP 传输 JSON。接口查询支持分页。\n"
-first, _, body = text.partition("\n")
-doc = {
-    "title": first.removeprefix("# ").strip(),
-    "body": body.strip(),
-}
-encoded = json.dumps(doc, ensure_ascii=False, indent=2)
-print(encoded)
-print(json.loads(encoded) == doc)
+print(stream.closed)
+print(len(text) > 0)
 ```
 
 ```text
-{
-  "title": "接口规范",
-  "body": "使用 HTTP 传输 JSON。接口查询支持分页。"
-}
+False
+True
 True
 ```
 
-`partition` 只切开第一个换行，`_` 接收不再使用的分隔符。正文开头还剩一个换行，`strip()` 会把它和结尾换行一起移除。`encoded` 的类型是 `str`，最后一行先把它解析回字典，才能比较内容。
+第一行输出时，文件开着，`stream.closed` 是 `False`。`read()` 把文件里剩余的文字读出来，交给 `text`。第二个 `print(stream.closed)` 已经退回最左边，文件在这条语句执行之前就关好了。
 
-上面约定输入一定有合法标题。要处理用户随手上传的文件，先按[文档标题的解析规则](./collections#rule)校验第一行。下面把输入换成真实文件，并在字典里多保存一个 `source` 字段。
+最后一行仍然能计算长度。文件关闭后不能再用这个 `stream` 读内容，但前面已经读到的字符串仍然可以使用。
+
+这和 Java 的 `try-with-resources` 很像。即使读取期间发生异常，成功进入的文件管理块也会在退出时关闭文件。异常本身仍然会向外传播，[异常处理](./errors)里的 `except` 可以决定怎样处理它。
+
+::: details 为什么在 Python 控制台里会看到 __file__ 没有定义？
+交互式控制台里输入的语句通常没有对应的脚本文件。此时直接使用 `__file__` 可能得到 `NameError`。第一段的运行环境是保存好的 Python 文件，下面的临时文件例子不依赖这个名字。
+:::
+
+## 读一行、读到末尾，再读一次
+
+打开一个文件后，文件对象会记住**下一次从哪里读**。可以把这个位置理解成书签。`readline()` 读一行，通常连同结尾的换行符一起取出。`read()` 不指定长度时，从当前位置读到文件末尾。
+
+为了让下面的输入完全可见，先用标准库 `io` 里的 `StringIO`。它把一段已有的字符串当成一个能读写的内存文本流，支持这些相同的读取方法。`repr` 能把换行和空字符串显示出来。
+
+```python
+from io import StringIO
+
+with StringIO("标题\n甲\n乙") as stream:
+    print(repr(stream.readline()))
+    print(repr(stream.read()))
+    print(repr(stream.read()))
+```
+
+```text
+'标题\n'
+'甲\n乙'
+''
+```
+
+第一次读完，位置已经到了“甲”之前。第二次把剩下的内容全部读完。第三次已经没有文字可读，得到空字符串。`readline()` 读到空白行时可能得到 `'\n'`，读到文件末尾才是 `''`。
+
+### 文件有很多行时
+
+只想看每一行的标题，可以直接用 `for` 遍历文本流。每轮获得下一行，遇到末尾自动结束。`rstrip("\n")` 只去掉行尾的换行符，保留标题前后的空格。
+
+```python
+from io import StringIO
+
+with StringIO("入门\n\n  接口\n") as stream:
+    for number, line in enumerate(stream, 1):
+        title = line.rstrip("\n")
+        print(number, repr(title))
+```
+
+```text
+1 '入门'
+2 ''
+3 '  接口'
+```
+
+第二行确实存在，只是去掉换行后没有文字。第三行前面的两个空格保留了下来。处理磁盘文件时同样可以遍历 `open` 返回的文本流，避免先把整份文件读进一个大字符串。
+
+## 用 Path 表示文件位置
+
+标准库 `pathlib` 里的 `Path` 把路径表示成一个对象。`Path("data")` 表示一个叫作 `data` 的相对路径。在路径对象上写 `/` 表示拼接下一段路径，Python 会按所在系统处理分隔符。
+
+```python
+from pathlib import Path
+
+path = Path("data") / "guide.md"
+print(path.name)
+print(path.stem)
+print(path.suffix)
+print(path.parent.name)
+```
+
+```text
+guide.md
+guide
+.md
+data
+```
+
+这段程序没有在磁盘上创建目录或文件。光看一段路径，就能拆出文件名 `name`、去掉最后一个后缀的名字 `stem`、后缀 `suffix` 和上一级路径 `parent`。
 
 ## 选择文件路径的基准
 
-`Path("data")` 相对于进程的工作目录。`Path(__file__).resolve().parent` 来自当前模块的位置。下方示例用后者寻找随代码分发的样本。`/` 在 Path 对象上负责拼接路径，换盘符和操作系统后仍能使用。
+相对路径有一个容易忽视的问题。`data/guide.md` 要从哪里开始找？这取决于程序的**当前工作目录**。在 PyCharm 的运行配置里，它叫作 `Working directory`。`Path.cwd()` 可以读取这个位置。
 
-<<< @/../examples/basics/b12_files.py [basics/b12_files.py]
+假设项目里的文件按下面的方式摆放。
 
-示例在临时目录写回，离开 `with` 后自动清理。想看实际文件，在 `saved = ...` 处打断点，看 `output` 的值。在两个不同的工作目录运行，应得到完全相同的记录。
+```text [文件位置]
+notes/
+  basics/
+    show.py
+    data/
+      guide.md
+```
 
-## 分清四种转换
+| `show.py` 的写法 | 工作目录为 `notes` | 工作目录为 `notes/basics` |
+|---|---|---|
+| `Path("data") / "guide.md"` | 查找 `notes/data/guide.md`，找不到 | 找得到 |
+| 从 `show.py` 的上一级目录开始拼接 | 找得到 | 找得到 |
 
-| 内存与文件之间 | 内存与文本之间 |
-|---|---|
-| `json.dump(data, file)` 写入已打开的文件 | `json.dumps(data)` 返回字符串 |
-| `json.load(file)` 从文件读取 | `json.loads(text)` 从字符串解析 |
-
-`ensure_ascii=False` 保留可读的中文，`encoding="utf-8"` 控制实际字节编码。二者作用不同。文本文件读不出来先检查 `UnicodeDecodeError`，内容读出但 JSON 格式坏了看 `JSONDecodeError`，路径错误看 `FileNotFoundError`。
-
-## 一个常见的覆盖事故
-
-上面的 `index.json` 是第一次创建。改成更新文件后，假设磁盘里已有标题 A，这次想写入带标签的 B。标签用集合去重，代码里出现了 `{"tags": {"DB"}}`。Python 标准库的 JSON 编码器默认无法处理集合，写入会失败。旧记录还能读出来吗？
-
-### 在临时目录复现
-
-在 PyCharm 新建 `overwrite.py`，只在临时目录做下面的实验。先猜旧文件在哪一行失去内容，再在 `json.dump` 那一行打断点。
+随脚本一起分发的文件适合以脚本自身为基准。`Path(__file__).resolve()` 得到当前脚本解析后的绝对路径，再取 `.parent` 就是所在目录。
 
 ```python
-import json
+from pathlib import Path
+
+script = Path(__file__).resolve()
+source = script.parent / "data" / "guide.md"
+print(source.is_absolute())
+print(source.parent.name)
+print(source.name)
+```
+
+```text
+True
+data
+guide.md
+```
+
+这个例子只计算位置，没有打开文件。`is_absolute()` 的结果为真，只能说明这是绝对路径。文件是否实际存在可以看 `source.is_file()`。真正读取时，文件仍可能已经被移走，`FileNotFoundError` 由读取操作报告。
+
+## 写入、追加，再读回来
+
+写文件需要告诉 `open` 打开模式。`path.open(...)` 是路径对象上的便捷写法，和 `open(path, ...)` 在这里作用相同。
+
+| 模式 | 含义 | 同名文件已经存在时 |
+|---|---|---|
+| `"r"` | 读取，默认模式 | 保留内容，从开头读 |
+| `"w"` | 写入 | **成功打开时就清空旧内容** |
+| `"a"` | 追加 | 把新文字写到末尾 |
+| `"x"` | 只创建新文件 | 报 `FileExistsError`，避免意外覆盖 |
+
+下面引入标准库 `tempfile` 里的 `TemporaryDirectory`。外层 `with` 创建一个临时目录，把目录名交给 `folder`。每个内层 `with` 分别管理一次文件打开和关闭。离开外层后，临时目录及其内容会被清理。
+
+```python
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 with TemporaryDirectory() as folder:
-    path = Path(folder) / "index.json"
-    path.write_text('{"title": "A"}', encoding="utf-8")
-    try:
-        with path.open("w", encoding="utf-8") as stream:
-            json.dump({"title": "B", "tags": {"DB"}}, stream)
-    except TypeError as exc:
-        print(type(exc).__name__, repr(path.read_text(encoding="utf-8")))
-```
+    path = Path(folder) / "notes.txt"
+    with path.open("w", encoding="utf-8") as f:
+        f.write("标题\n")
+    with path.open("a", encoding="utf-8") as f:
+        f.write("正文")
+    with path.open(encoding="utf-8") as f:
+        print(repr(f.read()))
+    print(path.is_file())
 
-在 Python 3.12 上，本例打印的内容如下。
+print(path.exists())
+```
 
 ```text
-TypeError '{"title": "B", "tags": '
+'标题\n正文'
+True
+False
 ```
 
-`path.open("w")` 成功时就清空了旧文件。在断点处还没有执行 `json.dump`，此时文件长度已是零。继续执行，编码器写出一部分内容才遇到集合。`with` 会关闭文件，`except` 能记录错误，这两者都无法还原 A。实际写出了多少内容和编码器有关，验证时要检查旧数据是否完整。
+`write` 只写收到的文字，不会自动换行。标题和正文能分成两行，是因为第一次写入的字符串末尾有 `\n`。`is_file()` 执行时文件已经关闭，仍然存在。最后的 `exists()` 在临时目录清理之后执行，所以得到 `False`。
 
-### 自己动手 · 让失败的保存保留 A
+### 小文件的简写
 
-先写出 `save_index(target, record)`，目标目录已存在。技术要求很具体。
-
-1. 写入期间，原路径仍能读到完整的 A。
-2. 保存失败时，调用方能拿到原来的 `TypeError`，原文件内容不变，目录中没有遗留临时文件。
-3. 把 `{"DB"}` 改成 `["DB"]` 后能更新到 B，第一次写入没有旧文件时也能成功。
-
-做法与 Java 中先在目标目录 `Files.createTempFile`、写好后移动到目标位置相似。可以先试 `json.dumps` 将对象完整序列化后再打开目标文件，这能避开本例的编码错误。再想想，序列化已经通过、真正写文件时才失败该怎么办？
-
-::: details 参考实现 · 写完并关闭后再替换
-<<< @/../examples/basics/b12_replace.py#save [basics/b12_replace.py]
-
-把断点打在 `json.dump` 和 `pending.replace` 两处。向同一目标写入时，先写入一个随机命名的新文件。`dir=target.parent` 让它与目标位于同一目录，避免跨文件系统移动。`delete=False` 让名字在文件关闭后仍可用。离开内层 `with` 再替换，也避免 Windows 上尚未关闭的文件句柄阻止改名。
-
-| 运行到哪一步 | 原路径 | `pending` |
-|---|---|---|
-| 正在写入 B | 仍是 A | 临时文件路径 |
-| 遇到集合，跳到 `finally` | 仍是 A | 用此路径清理半份 JSON |
-| 改成列表，完成替换 | 已是 B | 置为 `None`，无需再次清理 |
-
-`finally` 只做清理，异常会继续向外传递。这个例子假定有权限删除临时文件。若进程被强制终止，清理代码可能不会执行。并发更新的覆盖、突然断电后的持久性也需要另行处理。
-:::
-
-::: details 追加到上面函数后运行，检查完整结果
-<<< @/../examples/basics/b12_replace.py#replay [basics/b12_replace.py]
-
-```text
-标签无法写入 JSON
-{'title': 'A'}
-[]
-{'title': 'B', 'tags': ['DB']}
-```
-
-也可以直接右键运行 `basics/b12_replace.py`。第三行在离开临时目录**之前**检查，这样才能区分保存逻辑主动清理和目录退出时统一清理。
-:::
-
-::: details 自测 · 已经得到 JSON 文本，再调用一次 dumps，随后 loads 一次会得到字典吗？
-会得到字符串。第二次编码给原文加了一层引号并转义内部引号，一次解码只剥去这一层。传给 HTTP 客户端的 `json=` 参数通常应该是原始字典。
-:::
-
-### 再练一次路径定位
-
-在 PyCharm 中打开 `basics/b12_files.py`，从 `source` 跟到 `saved`。若从空目录练习，可以用页首的 `text` 手工创建 `data/guide.md`。读取 `data` 下所有 Markdown，按文件名排序，只打印每篇的标题。再刻意把 `json.loads` 的参数换成 `"{"` 看报错内容。
-
-::: details 展开参考解法与验收结果
-```python
-for path in sorted(source.parent.glob("*.md")):
-    first = path.read_text(encoding="utf-8").partition("\n")[0]
-    print(first.removeprefix("# ").strip())
-```
-
-配套样例按顺序显示“接口规范”和“数据库索引”。捕获 `json.JSONDecodeError as exc` 时可以打印 `exc.lineno` 和 `exc.colno`，帮助定位损坏的位置。
-:::
-
-延伸阅读 · [读写文件和 JSON](https://docs.python.org/zh-cn/3.12/tutorial/inputoutput.html#reading-and-writing-files) · [带名称的临时文件](https://docs.python.org/zh-cn/3.12/library/tempfile.html#tempfile.NamedTemporaryFile) · [替换文件](https://docs.python.org/zh-cn/3.12/library/pathlib.html#pathlib.Path.replace)
-
-## 选修 · 一份带中文、逗号和换行的 CSV
-
-把下面的表格当成另一个系统的导出文件。第一条标题包含逗号，第二条标题跨越两行。表头占第一行，第三条记录的时间有问题。
-
-```text [docs.csv]
-id,title,created
-007,"用户,指南",2026-03-01T10:00:00+08:00
-008,"上篇
-下篇",2026-03-01T03:00:00Z
-009,草稿,待确认
-```
-
-有的工具会在 UTF-8 文件开头加三个标记字节，称为 BOM。用普通 UTF-8 解码时会多出一个不可见字符。先在内存里定位这种表头错位。
+如果目的只是一次写入或读取全部文本，`write_text` 和 `read_text` 会负责打开、操作和关闭。`write_text` 返回写入的字符数，已有内容会被覆盖。`read_bytes` 则直接返回字节。
 
 ```python
-data = "id,title".encode("utf-8-sig")
-print(data[:3])
-print(repr(data.decode("utf-8").split(",")[0]))
-print(repr(data.decode("utf-8-sig").split(",")[0]))
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "note.txt"
+    size = path.write_text("中A", encoding="utf-8")
+    print(size)
+    print(path.read_text(encoding="utf-8"))
+    print(len(path.read_bytes()))
 ```
 
 ```text
-b'\xef\xbb\xbf'
-'\ufeffid'
-'id'
+2
+中A
+4
 ```
 
-`utf-8-sig` 读取时会跳过开头的 UTF-8 BOM，也能读取没有 BOM 的 UTF-8。它不能自动识别其他编码。若来源约定 GB18030，读取时按约定指定编码。随手加上 `errors="ignore"` 会悄悄丢失字节，可能把两个原本不同的编号读成同一个值。
+这里写入了两个字符，文件占四个字节。读写层次不同，和[字符与字节的例子](./encoding#bytes)正好对应。
 
-### 大文件按记录处理
+## 从一个目录依次取出标题
 
-在 PyCharm 运行 `basics/b12_csv.py`。它在临时目录生成上面的完整样本，处理完自动清理。
+`root.glob("*.md")` 选出这一层目录里名字以 `.md` 结尾的路径，星号可以匹配文件名的前半部分。文件系统提供的顺序未必固定，所以用 `sorted` 排好再读。这里的临时目录只有两个格式正确的文件。
 
-<<< @/../examples/basics/b12_csv.py [basics/b12_csv.py]
+<<< @/../examples/basics/b12_notes.py [basics/b12_notes.py]
 
 ```text
-007 '用户,指南' 2026-03-01T02:00:00+00:00
-008 '上篇\n下篇' 2026-03-01T03:00:00+00:00
-检查结束行 5
-(2, 1)
+guide.md 接口规范
+index.md 数据库索引
 ```
 
-- `newline=""` 让 CSV 解析器处理换行。`DictReader` 按表头生成字典，自动识别引号内的逗号与换行。手写 `line.split(",")` 在第一条就会错列。表头按约定检查，避免列名重复时覆盖数据。
-- 列数不足时，缺失的值默认是 `None`。列数过多时，多余字段默认归入键 `None`。本例拒绝这两类记录。空字符串仍是字符串，必填列还需独立的非空规则。
-- 每次只处理一条逻辑记录并更新计数。多行标题通过 `repr` 展示为 `\n`。`reader.line_num` 是已经消耗的物理行数，因而坏记录结束在第 5 行。时间转换细节见[文本清洗与日期时间处理](./clean-time)。
-- 直接迭代文件适用于每行一条记录的纯文本。CSV 应迭代解析器。两者都要避免先调用 `read_text()`、`readlines()` 或 `list(reader)`。若要落库，可累计固定条数再写出，同时限制单条记录大小。
+每轮只读第一行。离开内层 `with` 后，文件已经关闭，`heading` 仍然保存着刚读到的内容。`removeprefix("# ")` 去掉开头的标记，`strip` 去掉多余空白。真实目录里还可能有同名后缀的子目录，读取前可用 `path.is_file()` 筛选。
 
-::: details 自测 · 将最后一条改成未闭合的引号，能继续当成普通坏日期跳过吗？
-本例启用 `strict=True`，未闭合的引号在读取记录时会触发 `csv.Error`，甚至会把后续行当作同一字段。此处循环体还没有拿到 `row`，里面的 `except ValueError` 无法接住。应在文件级别记录解析错误并停止该文件，避免以不确定的边界继续导入。
-:::
+<a id="从一段原文得到-json"></a>
+<a id="分清四种转换"></a>
+<a id="一个常见的覆盖事故"></a>
+<a id="选修-·-一份带中文、逗号和换行的-csv"></a>
 
-::: details 独立验收 · 为什么第二条标题读完后行号是 4？
-在 `moment = ...` 打断点，依次查看 `row["id"]` 和 `reader.line_num`。编号依次为 `007`、`008`、`009`，物理结束行号为 2、4、5。把最后一条的 `待确认` 改成 `2026-03-01T10:00:00+08:00` 后，最后一行应为 `(3, 0)`，没有报错行。若只写 `2026-03-01T10:00:00`，仍会因缺少时区被拒绝。
-:::
+这里打印了标题。若还要把文件名、标题和正文一起交给另一个程序，下一章会把它们组织成 [JSON](./json)。按问题查阅也可以直接看[四种 JSON 转换](./json#four)、[更新失败时保住旧内容](./json#replace)或[CSV 的跨行字段](./csv)。
 
-[CSV 文件读写与换行规则](https://docs.python.org/zh-cn/3.12/library/csv.html)
+延伸查阅 · [Python 3.12 文件读写](https://docs.python.org/zh-cn/3.12/tutorial/inputoutput.html#reading-and-writing-files) · [路径对象](https://docs.python.org/zh-cn/3.12/library/pathlib.html) · [临时目录](https://docs.python.org/zh-cn/3.12/library/tempfile.html#tempfile.TemporaryDirectory)

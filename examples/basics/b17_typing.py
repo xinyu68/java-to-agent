@@ -8,9 +8,12 @@ class Document(TypedDict):
     source: NotRequired[str]
 
 
-def first_match(docs: Iterable[Document],
-                accepts: Callable[[Document], bool]) -> Document | None:
-    return next((doc for doc in docs if accepts(doc)), None)
+def first_match(
+    docs: Iterable[Document],
+    accepts: Callable[[Document], bool],
+) -> Document | None:
+    matches = (doc for doc in docs if accepts(doc))
+    return next(matches, None)
 
 
 rows: list[Document] = [{"id": 7, "title": "排错"}]

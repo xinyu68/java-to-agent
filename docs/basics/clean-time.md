@@ -1,127 +1,192 @@
-# 正则表达式、文本清洗与日期时间处理
+# 正则表达式与文本清洗
 
-旧系统留下一批文档历史记录。导入前要保留编号里的零、清理标题空白、按真实时间决定哪个版本更新。先看这四行。字段用竖线分隔，约定每条占一行，字段内不含竖线。带引号和换行的 CSV 仍要用[上一章的 CSV 解析器](./files)。
+一条历史记录里有编号 `DOC-007`。现在要解决两个很像的问题。
 
-```text [历史导出样本]
- DOC-007 | 操作  指南	FAQ | 2026-03-01T00:30:00+08:00
-DOC-008 | 索引 | 2026-02-29T10:00:00Z
-DOC-009 | 事务 | 2026-03-01T11:00:00
-DOC-010 | 新版 | 2026-03-01T01:00:00Z
-```
+- 一段留言里提到了哪些文档？
+- 用户填写的整个编号合格吗？
 
-第一条在东八区是 3 月 1 日，转成 UTC 却属于 2 月。第二条日期不存在，第三条无法确定时区。第四条应当正常入库。下面分开处理这几个问题。
+`"请看 DOC-007"` 中确实提到了文档，但把这句话填进编号栏，应该判为不合格。两种场景可以用同一条规则，区别在于**到哪里去匹配**。
 
-## 从一段话提取，还是校验整个字段
+## 从固定文字到一条规则
+
+如果只找已经知道的 `"DOC-007"`，用 `in` 就够了。要找所有以 `DOC-` 开头、后面正好三位数字的编号，就需要描述一类文字的共同形状。这样的描述叫作**正则表达式**。Python 标准库里负责处理它的模块叫 `re`。
+
+先读懂 `"DOC-[0-9]{3}"` 的三个部分。
+
+| 写法 | 含义 | `DOC-007` 中对应的部分 |
+|---|---|---|
+| `DOC-` | 四个普通字符，逐个匹配 | `DOC-` |
+| `[0-9]` | 从字符 `0` 到 `9` 中匹配一个 | 第一个 `0` |
+| `{3}` | 紧挨着的前一项恰好出现三次 | 三位连起来是 `007` |
+
+`re.fullmatch(规则, 文字)` 检查整段文字。成功时拿到一个记录了匹配内容的对象，失败时拿到 `None`。所以 `result is not None` 可以回答“整个编号是否合格”。
 
 ```python
 import re
 
-pattern = re.compile(r"DOC-(?P<number>[0-9]{3})")
-note = "见 DOC-007 和 DOC-010"
-print(pattern.match(note))
-print(pattern.search(note)["number"])
-print(pattern.findall(note))
-print(pattern.fullmatch("DOC-007x"))
+pattern = "DOC-[0-9]{3}"
+codes = ["DOC-007", "DOC-7", "DOC-007x", "DOC-0070"]
+for code in codes:
+    result = re.fullmatch(pattern, code)
+    print(code, result is not None)
 ```
 
 ```text
+DOC-007 True
+DOC-7 False
+DOC-007x False
+DOC-0070 False
+```
+
+第二个编号少了两位，第三个多了一个字母，第四个多了一位数字。虽然最后两个的开头都能读出 `DOC-007`，整段匹配仍然失败。
+
+## 从一段话提取，还是校验整个字段
+
+`re.search` 从左到右寻找第一个能匹配的片段。找到之后，`group()` 取出匹配的文字，`span()` 给出它在原文里的起止位置。这里的结束位置和[切片](./strings)一样不包含在结果中。
+
+```python
+import re
+
+note = "见 DOC-007 和 DOC-010"
+pattern = "DOC-[0-9]{3}"
+found = re.search(pattern, note)
+if found is not None:
+    print(found.group())
+    print(found.span())
+    print(note[2:9])
+```
+
+```text
+DOC-007
+(2, 9)
+DOC-007
+```
+
+“见”和后面的空格分别在位置 0、1，第一个编号从位置 2 开始，占 7 个字符。`group()` 和 `note[2:9]` 给出了同一段文字。如果留言里没有编号，`found` 是 `None`，条件分支会跳过，避免在空值上调用方法。
+
+| 需求 | 方法 | 对 `"见 DOC-007 和 DOC-010"` 的结果 |
+|---|---|---|
+| 开头能否匹配 | `re.match` | 开头是“见”，得到 `None` |
+| 第一个匹配在哪里 | `re.search` | 找到 `DOC-007` |
+| 整个字段是否合格 | `re.fullmatch` | 还有别的文字，得到 `None` |
+| 所有不重叠的匹配 | `re.findall` | 这条规则得到 `['DOC-007', 'DOC-010']` |
+
+还有一个值得注意的边界。直接在 `"DOC-0070"` 里搜索同一条规则，前七个字符就能匹配。若业务要求编号必须单独成词，可以约定前后都要有单词边界，下一节就能看到这种写法。
+
+## 为什么反斜杠前常有 r
+
+普通字符串会先处理转义。`"\n"` 里只有一个换行符。引号前写 `r`，表示按原始字符串的方式读取，`r"\n"` 会保留反斜杠和字母 `n`。正则表达式经常需要把反斜杠交给 `re` 处理。
+
+正则里的 `\b` 表示单词边界。在本例中，空格和英文字母之间有边界，连续两个数字之间没有。`findall` 会把符合要求的编号放进列表。
+
+```python
+import re
+
+print(len("\n"), len(r"\n"))
+text = "DOC-0070 DOC-008"
+print(re.findall("DOC-[0-9]{3}", text))
+print(re.findall(r"\bDOC-[0-9]{3}\b", text))
+```
+
+```text
+1 2
+['DOC-007', 'DOC-008']
+['DOC-008']
+```
+
+第一条规则在 `007` 后就完成了匹配。第二条要求第三位数字后面存在边界，下一位仍是数字，因而跳过了它。对 Python 的普通 Unicode 字符串，汉字也属于单词字符，所以紧贴汉字的 `"见DOC-007"` 不符合这里的开头边界。边界规则要符合数据来源。
+
+## 给想取出的部分起名字
+
+现在只想取出 `007`。在正则里用圆括号圈出要保留的部分，叫作**捕获组**。`(?P<number>...)` 给这组取名 `number`，中间的内容仍然是刚才的三位数字规则。
+
+同一条规则要用很多次时，`re.compile` 可以先把它编译成一个可重复使用的模式对象。之后写 `code.search(note)`，就不必每次都传规则了。
+
+<<< @/../examples/basics/b12_codes.py [basics/b12_codes.py]
+
+```text
 None
+DOC-007
 007
 ['007', '010']
 None
 ```
 
-- `match` 从开头尝试，遇到“见”就失败。`search` 会向后找首个符合条件的片段。实际检索可能没有命中，取组前需判断结果是否为 `None`。
-- `[0-9]{3}` 限定三位 ASCII 数字。`(?P<number>...)` 给捕获组取名。`findall` 在只有一个捕获组时返回组内文本，增加捕获组会改变结果形状。
-- 校验整列用 `fullmatch`。换成 `search` 就会从 `DOC-007x` 里捞出看似有效的编号，进而关联错误文档。这里保留 `"007"`，调用 `int` 会丢掉前导零。
+`group(0)` 取整段匹配，`group("number")` 只取那组三位数字。`found["number"]` 也是取同一组的写法。编号需要保留前导零，这里一直把它当成字符串处理。
+
+为什么这次 `findall` 的结果里没有 `DOC-` 了？返回列表里的每一项取决于捕获组的个数。
+
+| 模式 | 对 `"DOC-007"` 的 `findall` 结果 |
+|---|---|
+| `DOC-[0-9]{3}` | `['DOC-007']` |
+| `DOC-([0-9]{3})` | `['007']` |
+| `(DOC)-([0-9]{3})` | `[('DOC', '007')]` |
+
+::: details 全角数字看起来也有三位，为什么用 [0-9]？
+正则里的 `\d` 默认能匹配 Unicode 十进制数字，包括全角数字。这里与旧系统约定只接收半角数字，明确写 `[0-9]` 更准确。
+
+```python
+import re
+
+code = "DOC-００７"
+print(re.fullmatch(r"DOC-\d{3}", code) is not None)
+print(re.fullmatch("DOC-[0-9]{3}", code) is not None)
+```
+
+```text
+True
+False
+```
+:::
 
 ## 只清理允许变化的字段
 
-<<< @/../examples/basics/b12_clean_time.py#parse [basics/b12_clean_time.py]
+一批旧记录用竖线分出编号、标题和日期。标题里可能有连续空格或制表符，希望显示时只留一个空格。`re.sub(规则, 替换文字, 原文)` 会把匹配到的部分替换掉。
 
-`r"\s+"` 的 `r` 让 Python 字符串保留反斜杠。正则引擎再把 `\s` 解释为空白，`+` 表示连续一个或多个。`re.sub` 将每一段空白替换成一个空格，`strip` 去掉两端的空格。第一行标题得到 `操作 指南 FAQ`。纯空白标题会触发 `ValueError`。
-
-如果先对整批输入运行 `re.sub(r"\s+", " ", text)`，记录间的换行也会消失。先分行，再分列，最后只清理标题。用于代码块或合同原文时，要保留原始内容，另存检索用副本。
-
-## 把时间点与日历日期分开
-
-`datetime.fromisoformat` 接受多种 ISO 形式，能检查真实日期。`Z` 表示 UTC，`+08:00` 表示当地钟表比 UTC 快八小时。不带偏移的值缺少确定时间点所需的信息。本例约定拒收这种数据。若接口要求严格的时间格式，还要单独验证格式，解析器本身也接受只有日期的输入。
+`\s` 表示空白字符，`+` 让前面的规则匹配连续的一次或多次。所以 `r"\s+"` 既能处理多个空格，也能处理制表符和换行符。
 
 ```python
-from datetime import UTC, datetime, timedelta
+import re
 
-a = datetime.fromisoformat("2026-03-01T00:30:00+08:00")
-b = datetime.fromisoformat("2026-02-28T16:30:00Z")
-print(a == b, a.date(), a.astimezone(UTC).date())
-print(a.replace(tzinfo=UTC) - b)
-print((b + timedelta(minutes=15)).isoformat())
+title = "  操作  指南\tFAQ "
+merged = re.sub(r"\s+", " ", title)
+print(repr(merged))
+print(merged.strip())
+print(" ".join(title.split()))
 ```
 
 ```text
-True 2026-03-01 2026-02-28
-8:00:00
-2026-02-28T16:45:00+00:00
+' 操作 指南 FAQ '
+操作 指南 FAQ
+操作 指南 FAQ
 ```
 
-`astimezone` 保持同一时刻、换算钟表读数。`replace(tzinfo=UTC)` 保留钟表读数、改掉时区标签，给第一条数据平白增加八小时。统计业务日时先转换到约定时区，再取 `date()`。判断哪个版本更新时直接比较带时区的 `datetime`，混用无时区和带时区的值做大小比较会抛 `TypeError`。
+`sub` 会把首尾的空白也各替换成一个空格，所以还要用 `strip()` 去掉两端的空格。如果只是把单词之间的空白压成一个空格，之前学过的 `split` 和 `join` 就能完成。
 
-假如另一批数据约定固定格式，可以成对使用 `strptime` 和 `strftime`。前者把字符串解析成对象，后者按格式输出字符串。
+### 两条记录为什么变成了一条
 
 ```python
-from datetime import UTC, datetime
+import re
 
-old = datetime.strptime("20260301 003000 +0800", "%Y%m%d %H%M%S %z")
-print(old.astimezone(UTC).strftime("%Y-%m-%d %H:%M %z"))
+text = "DOC-007|操作  指南\nDOC-008|索引"
+print(re.sub(r"\s+", " ", text))
+for line in text.splitlines():
+    code, title = line.split("|")
+    clean = re.sub(r"\s+", " ", title)
+    print(code, clean.strip())
 ```
 
 ```text
-2026-02-28 16:30 +0000
+DOC-007|操作 指南 DOC-008|索引
+DOC-007 操作 指南
+DOC-008 索引
 ```
 
-`%m` 是月份，`%M` 是分钟。固定偏移只能说明这条记录相对于 UTC 的偏移。按有夏令时的地区规则排未来任务，还需要带区域名的 `zoneinfo.ZoneInfo` 和可用的时区数据库。
+第一行直接处理整批文字，把记录之间的换行也吃掉了。后面的循环先按行区分记录，再按竖线拆出两个字段，最后只清理标题。这里假设每条记录恰好有两列，字段内部没有竖线。遇到带引号、逗号和跨行内容的表格，应该按 [CSV 规则](./csv) 读取。
 
-## 保留坏行的位置，继续导入
+<a id="把时间点与日历日期分开"></a>
+<a id="保留坏行的位置-继续导入"></a>
 
-<<< @/../examples/basics/b12_clean_time.py#load [basics/b12_clean_time.py]
+编号和标题已经能处理了。下一章给记录加上保存时间，看看[同一时刻为什么能落在两个不同日期](./dates)，以及怎样[保留出错的行号](./dates#history)。
 
-`enumerate` 从 1 编号后才跳过空行，所以出错的行号能对回原始文件。只捕获预期的 `ValueError`，日期解析失败仍可沿 `__cause__` 查看原因。示例为了演示汇总把两类结果存进列表。大文件应按行读取并分批写出，避免堆积所有结果。
-
-在 PyCharm 右键运行 `basics/b12_clean_time.py`。文件末尾内置了页首样本，逐条打印成功记录，再打印失败行。
-
-<<< @/../examples/basics/b12_clean_time.py#example [basics/b12_clean_time.py]
-
-```text
-007 操作 指南 FAQ 2026-02-28T16:30:00+00:00
-010 新版 2026-03-01T01:00:00+00:00
-[(2, '日期无效'), (3, '缺少时区')]
-```
-
-::: details 自测 · DOC-００７ 可以通过吗？两条时间字符串能直接按字典序比较吗？
-全角数字不在 `[0-9]` 范围内。Python 默认 Unicode 模式的 `\d` 能匹配这类数字。不同偏移的字符串按字典序比较可能给出错误次序。页首东八区的第一条，实际早于 `2026-02-28T17:00:00Z`。
-:::
-
-## 自己动手
-
-在 `history` 末尾另起一行，加入 `DOC-007 | 修订版 | 2026-02-28T17:00:00Z`。同一编号只保留较新的记录，时间相同保留先出现的版本。观察 `007` 的标题和错误列表。
-
-::: details 展开参考解法与验收结果
-把下面代码放在 `accepted, errors = import_history(history)` 后，与它保持相同缩进。
-
-```python
-latest = {}
-for row in accepted:
-    key = row["number"]
-    previous = latest.get(key)
-    if previous is None or (
-        datetime.fromisoformat(row["utc"]) > datetime.fromisoformat(previous["utc"])
-    ):
-        latest[key] = row
-print(len(latest), latest["007"]["title"], errors)
-```
-
-应得到 `2 修订版 [(2, '日期无效'), (3, '缺少时区')]`。把修订时间改成 `16:30:00Z` 后，标题应回到 `操作 指南 FAQ`。
-:::
-
-下一章用[推导式](./comprehensions)整理已经通过校验的记录。
-
-延伸阅读 · [正则表达式](https://docs.python.org/zh-cn/3.12/library/re.html) · [日期与时间](https://docs.python.org/zh-cn/3.12/library/datetime.html)
+延伸查阅 · [Python 3.12 正则表达式](https://docs.python.org/zh-cn/3.12/library/re.html) · [匹配对象](https://docs.python.org/zh-cn/3.12/library/re.html#match-objects)

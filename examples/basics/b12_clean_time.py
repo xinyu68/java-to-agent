@@ -36,7 +36,9 @@ def clean_record(line: str) -> dict[str, str]:
 
 
 # region load
-def import_history(text: str) -> tuple[list[dict], list[tuple[int, str]]]:
+def import_history(
+    text: str,
+) -> tuple[list[dict], list[tuple[int, str]]]:
     rows = []
     rejected = []
     for number, line in enumerate(text.splitlines(), start=1):

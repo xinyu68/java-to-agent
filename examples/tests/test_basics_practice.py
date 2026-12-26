@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from basics import b14_registration, b14_routes
+from basics import b14_registration, b14_routes, b18_lookup, b18_versions
 from basics.b06_rules import parse_rule
 from basics.b07_index import index_docs
 from basics.b10_classes import Document
@@ -215,3 +215,49 @@ def test_equal_times_keep_first_and_different_documents_have_separate_tags():
     assert data["007"]["title"] == "甲"
     assert latest_by_number(rows[::-1])["007"]["title"] == "乙"
     assert data["007"]["tags"] is not data["008"]["tags"]
+
+
+def test_standalone_lookup_keeps_original_tags(tmp_path):
+    path = tmp_path / "guide.md"
+    path.write_text("接口\n正文", encoding="utf-8")
+    with pytest.raises(ValueError, match="guide.md 首行需要一级标题"):
+        b18_lookup.build_index(tmp_path)
+    path.write_text("# 接口\nHTTP 分页", encoding="utf-8")
+    index = b18_lookup.build_index(tmp_path)
+    assert index == build_index(tmp_path)
+    assert b18_lookup.search(index, "分页") == []
+    first = b18_lookup.search(index, " http ", include_body=True)
+    second = b18_lookup.search(index, "分页", include_body=True)
+    first[0]["tags"].append("已读")
+    assert second[0]["tags"] == ["匹配"]
+    assert index["guide.md"]["tags"] == []
+    with pytest.raises(ValueError, match="关键词为空"):
+        b18_lookup.search(index, "  ")
+
+
+def test_standalone_archive_matches_import_and_version_selection():
+    lines = [
+        "DOC-007|旧指南|2026-03-01T00:30:00+08:00",
+        "",
+        "DOC-007|新  指南|2026-02-28T17:00:00Z",
+        "DOC-007|同一时刻|2026-03-01T01:00:00+08:00",
+        "DOC-007|待核对|2026-03-02T10:00:00",
+        "DOC-008|日期错误|2026-02-29T00:00:00Z",
+        "DOC-008|新文档|2026-03-01T10:00:00Z",
+    ]
+    records, rejected = import_history("\n".join(lines))
+    expected = latest_by_number(records)
+    index, errors = b18_versions.archive(lines)
+    assert errors == rejected == [(5, "缺少时区"), (6, "日期无效")]
+    assert index.keys() == expected.keys()
+    assert index["007"]["title"] == expected["007"]["title"] == "新 指南"
+    assert index["007"]["tags"] is not index["008"]["tags"]
+    hit = b18_versions.search(index, "指南")[0]
+    hit["tags"].append("已读")
+    assert b18_versions.search(index, "指南")[0]["tags"] == ["匹配"]
+    assert index["007"]["tags"] == []
+    lines[4] += "Z"
+    corrected, errors = b18_versions.archive(lines)
+    assert errors == [(6, "日期无效")]
+    assert corrected["007"]["title"] == "待核对"
+    assert b18_versions.search(corrected, "指南") == []

@@ -272,6 +272,6 @@ return int(raw)
 第 10 行是最初发生转换错误的地方。这里取的是 `cause.__traceback__`。如果查看外层 `error.__traceback__` 的最后一条记录，得到的会是第 12 行的 `raise RowError(...)`。前面的 `error.line` 是我们自己记录的输入行号，和这里栈帧上的源码完全独立。
 :::
 
-下一章的[路径、文件与 JSON](./files)会把输入换成文件。找不到文件、文件内容读不出来、读出的编号不合格，出错的位置不同，程序能做的处理也不同。
+下一章的[文件读写、with 与路径](./files)会把输入换成文件。找不到文件、文件内容读不出来、读出的编号不合格，出错的位置不同，程序能做的处理也不同。
 
 延伸查阅 · [Python 3.12 错误和异常](https://docs.python.org/zh-cn/3.12/tutorial/errors.html) · [异常上下文](https://docs.python.org/zh-cn/3.12/library/exceptions.html#exception-context) · [回溯与栈帧](https://docs.python.org/zh-cn/3.12/library/traceback.html#traceback.extract_tb)

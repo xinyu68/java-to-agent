@@ -23,7 +23,8 @@ def import_csv(path: Path) -> tuple[int, int]:
                 print("检查结束行", reader.line_num)
                 rejected += 1
                 continue
-            print(row["id"], repr(row["title"]), moment.astimezone(UTC).isoformat())
+            utc_text = moment.astimezone(UTC).isoformat()
+            print(row["id"], repr(row["title"]), utc_text)
             accepted += 1
     return accepted, rejected
 

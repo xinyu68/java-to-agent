@@ -24,6 +24,10 @@ outline: [2, 2]
 | 可变参数、传递配置 | [函数签名与参数展开](./basics/arguments) | 在定义里收集参数，在调用时展开数据。单独的 `*` 要求后续参数写出名字 |
 | `main` 方法与包 | [模块入口](./basics/modules) · [包和导入](./basics/imports) | 导入也会执行模块顶层语句，入口判断决定哪些调用只在直接运行时发生 |
 | `Stream.filter().map()` | [推导式](./basics/comprehensions) | 临时结果太多时换[生成器](./basics/generators) |
+| Lambda、回调与方法增强 | [闭包](./basics/closures) · [装饰器](./basics/decorators) | 定义时包装函数，调用时执行包装逻辑。多个装饰器的先后顺序会影响注册结果 |
+| `Files.readString`、`Path.resolve` | [文件和路径](./basics/files) · [JSON](./basics/json) · [CSV](./basics/csv) | `Path` 对象可以用 `/` 拼接路径。相对路径从当前工作目录出发 |
+| `Pattern`、`OffsetDateTime` | [正则与清洗](./basics/clean-time) · [日期与时区](./basics/dates) | 整列校验用 `fullmatch`。跨时区比较先确认每条记录都有偏移信息 |
+| 接口与泛型 | [类型注解](./basics/typing) · [Protocol 与泛型](./basics/protocols) | 类型提示供检查器分析，运行时仍要检查外来数据 |
 | 构造函数和 Lombok | [`__init__` 与 dataclass](./basics/classes) | 同一个类的多个实例应各有自己的标签列表 |
 | `try/catch` 与异常原因 | [异常处理与定位](./basics/errors) | `except` 只捕获匹配的异常，`raise ... from ...` 可以保留原始原因 |
 | try-with-resources | [with](./basics/context) | 退出代码块时会执行清理逻辑 |
@@ -46,7 +50,7 @@ outline: [2, 2]
 | ImportError 或 partially initialized module | 从报错里的文件路径确认有没有同名模块。若两个文件在加载时互相取值，检查所需的名字是否已经定义。[导入路径和循环导入](./basics/imports) |
 | 第二次调用带上了第一次的标签 | 列表默认值在定义函数时创建。省略参数会复用同一个列表。[可变默认值](./basics/functions#mutable-default) |
 | TypeError，参数重复或不接受这个名字 | 对照签名检查位置参数、关键字和 `**` 展开的字典有没有给同一个参数传两次值。[参数绑定](./basics/arguments#binding) |
-| FileNotFoundError，换入口后读不到数据 | 比较 `Path.cwd()` 与 `Path(__file__).resolve().parent`。随代码分发的资源以模块目录定位。[文件与 JSON](./basics/files) |
+| FileNotFoundError，换入口后读不到数据 | 比较 `Path.cwd()` 与 `Path(__file__).resolve().parent`。随代码分发的资源以模块目录定位。[文件与路径](./basics/files) |
 | TestClient 有依赖弃用提示 | 课程环境同时提供 HTTPX 和新版 Starlette 测试客户端依赖 httpx2，检查完整安装清单。[版本检查](./engineering/dependencies) |
 | pytest 没收集到测试 | 右键 `test_e12_parser.py`，选 Run pytest。确认文件和函数都有 `test_` 前缀，测试运行器指向同一解释器。[pytest](./engineering/pytest) |
 
@@ -55,9 +59,11 @@ outline: [2, 2]
 | 现象 | 如何判断 |
 |---|---|
 | UnicodeDecodeError 或标题前多出不可见字符 | 先用 `repr` 查看开头。带 BOM 的 UTF-8 可用 `utf-8-sig`，真正损坏的字节需要单独报告。[字符与字节](./basics/encoding#bytes) · [断点实验](./engineering/debug) |
-| JSONDecodeError | 先确认输入是 JSON 文本。文件用 `json.load`，字符串用 `json.loads`。记录错误行和列。[JSON 读写](./basics/files) |
+| JSONDecodeError | 先确认输入是 JSON 文本。文件用 `json.load`，字符串用 `json.loads`。记录错误行和列。[JSON 读写](./basics/json) |
+| CSV 表头看似正常，第一列却读不到 | `repr` 能显示隐藏的 BOM。跨行字段要交给 CSV 解析器处理。[按记录读表格](./basics/csv) |
+| 重复搜索让原文多出标签 | 检查命中项是否和索引共用标签列表。[分离查询结果](./basics/document-index#search) |
 | KeyError、字段值是 None | `get(key, default)` 仅对不存在的键使用默认值。核对字段是否允许 null。[字典](./basics/dicts) |
-| 修改一个对象却改变另一个对象 | 检查是否复用了可变默认值或嵌套容器。[拷贝与索引](./basics/copies) |
+| 修改一个对象却改变另一个对象 | 检查是否复用了可变默认值或嵌套容器。[拷贝与共享](./basics/copies) · [文档索引](./basics/document-index) |
 | ValidationError、字段未提交和 null 混淆 | 查看 `exc.errors()` 的 loc、type，并比较 `model_dump(exclude_unset=True)`。[模型校验](./engineering/validation) |
 
 ## HTTP 与 FastAPI
@@ -106,7 +112,7 @@ outline: [2, 2]
 |---|---|---|
 | [标题缺少标记却入库](./basics/collections#rule) | `basics/b06_rules.py` | 分开检查标题标记、标题内容和空白正文 |
 | [相同编号覆盖他人的标题](./basics/collections#index) | `basics/b07_index.py` | 以读者和编号做键，区分缺失标签与显式空值 |
-| [保存失败后旧文件变空](./basics/files) | `basics/b12_replace.py` | 新文件写完并关闭后再替换 |
+| [保存失败后旧文件变空](./basics/json#replace) | `basics/b12_replace.py` | 新文件写完并关闭后再替换 |
 | [直接调用有日志，走路由却没有](./basics/decorators) | `basics/b14_registration.py` | 比较注册表中保存的对象和最终函数名 |
 | [旧记录有来源，单独公开仍失败](./engineering/validation) | `engineering/e05a_patch.py` | 取显式字段，合并后校验完整对象 |
 | [明明有标题，却解析失败](./engineering/debug) | `engineering/e14_debug.py` | 断点对比 BOM、非法字节和真正的标题错误 |
@@ -116,7 +122,7 @@ outline: [2, 2]
 | [流已经断开，结果算完整吗](./fastapi/sse) | `web/f17_reader.py` | 重复片段只显示一次，核对结束标记与总数 |
 | [重试创建出两条任务](./fastapi/tasks) | `web/f18_retry.py` | 同一文档版本复用任务号，重开后再扫不多写 |
 | [新库能跑，旧库却报缺列](./fastapi/deploy) | `web/test_documents.py` | 用 **Run pytest**，新旧两份数据都要在重开后可读 |
-| [清洗与时区](./basics/clean-time) | `basics/b12_clean_time.py` | 跨日转 UTC，拒绝非法日期与缺少时区的记录 |
+| [清洗](./basics/clean-time)与[时区](./basics/dates#history) | `basics/b12_clean_time.py` | 跨日转 UTC，拒绝非法日期与缺少时区的记录 |
 | [接口替身](./basics/protocols) | `basics/b17_protocols.py` | 替换客户端后的业务行为 |
 | [网络读写](./engineering/network) | `engineering/e07a_network.py` | 本机 TCP 与 HTTP 状态 |
 | [控制积压](./engineering/queue) | `engineering/e11a_pipeline.py` | 区分待处理上限和执行上限 |
