@@ -79,6 +79,16 @@ import ProductionLab from '../.vitepress/theme/ProductionLab.vue'
 
 [综合网关](./workshop)在提供方循环里用 Redis 命令计数，部署拥挤可以换下一个，本地额度耗尽会直接停止。这个计数还不能说明最终账单是多少。
 
+## 首段已经发出去，为什么只能显示中断
+
+回到[三笔请求](./gateway)。入口处理 10 毫秒，排队 30 毫秒。主部署 100 毫秒后返回 503，T1 此时已经用掉 140 毫秒。备用再花 300 毫秒，到第 440 毫秒产生唯一的完整文本。如果主请求已经输出了半句，重放会让用户看到两个版本拼接的回答。
+
+<<< @/../examples/try_gateway_trace.py#timeline [try_gateway_trace.py · 按尝试汇总]
+
+`result.delta` 是这个简化模型已经向用户公开的文本。`Reply.status` 为 200 在脚本中约定代表完整结束。实际事件流仅收到 HTTP 200 不能这样判断，还要看到对应协议的完成信号。T2 的第一段发出后中断，代码立即返回，备用模型没有接到请求。
+
+真实监控还要分别记录提供方发首段、网关收到首段、用户收到首段的时刻。这里把网络转发耗时简化为零，一次尝试只有一个输出片段。不能据此假定完整回答时延总与首段时延相同。
+
 **大模型网关与模型治理** · [本篇目录](../catalog#production) · [实验环境与复现](../reference#production)
 
 延伸阅读 · [LiteLLM 备用模型策略](https://docs.litellm.ai/docs/proxy/reliability) · [RFC 6585 的 429 定义](https://www.rfc-editor.org/rfc/rfc6585.html#section-4) · [Retry-After 的形式](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)

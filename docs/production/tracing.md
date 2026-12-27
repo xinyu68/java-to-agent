@@ -90,6 +90,12 @@ Trace 表示一次关联调查，Span 表示其中有起止时间的一段工作
 
 另一条入口 `verify_hybrid_trace.py` 在前面加了真实 Java HTTP 服务。Java 提交得到 202，回查仍能看到同一个追踪编号，T30 是第二次尝试处理的。这里核对了请求头与任务的关联，导出的 Span 来自 Python。Java 服务接入见[下一篇](../catalog#hybrid)。
 
+## 值班记录，用户量没变，调用量却翻了一倍
+
+先选一小段时间，按任务、领取次数和提供方尝试依次分组。假如一百个任务中，新增的请求都出现在同一轮领取之下，就先检查 SDK 的自动重试。如果领取次数也增加，继续查 Worker 退出、租约过期及完成记录有没有写入。某些请求只多了一个分支，还要定位是不是提示或工具版本改变了决策。
+
+在[持续失败样例](./limits)里，`T4` 的外层编号一直是 1、2，只有内层从两次改为一次。再对照[Java 调查链](../hybrid/tracing)，审批重放沿用旧票号，领取次数没有增长。两种事件都可能让日志行数增加，不能用总行数代替真实的模型发送次数。
+
 **AI 可观测性与质量保障** · [本篇目录](../catalog#production) · [实验环境与复现](../reference#production)
 
 延伸阅读 · [OpenTelemetry Python 埋点](https://opentelemetry.io/docs/languages/python/instrumentation/) · [上下文传播](https://opentelemetry.io/docs/languages/python/propagation/) · [Trace 和 Span Link](https://opentelemetry.io/docs/concepts/signals/traces/)

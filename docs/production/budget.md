@@ -84,6 +84,25 @@ import ProductionLab from '../.vitepress/theme/ProductionLab.vue'
 
 如果备用完成时就把主请求的 2400 也全部释放，钱包会显示 3400 可用，但仍有一笔费用未知。这里必须等待对账。相同尝试号收到不同金额时，`settle` 抛出“结算金额冲突”，原始账单保持不变。
 
+## 成功两单，就能用费用除以二了吗
+
+[网关回放](./gateway)沿用输入每单位 1 毫点、输出每单位 4 毫点的教学单价。T1 主请求收到 12 个输入单位的账单，备用请求另有 12 个输入单位和 4 个输出单位。即使主请求失败，已经发生的 12 仍要算上。
+
+```python [配套工程 · 按整批回执对账]
+from try_gateway_trace import BEFORE, CUT, MISSING, invoice, timeline
+
+first = timeline("T1", BEFORE)
+print(invoice([first]))
+print(invoice([first, timeline("T2", CUT), timeline("T3", MISSING)]))
+```
+
+```text
+(40, 0, 1, 40.0)
+(40, 2, 2, None)
+```
+
+四个位置分别是已确认费用、缺失回执数、成功任务数、每个成功任务分摊的整批费用。只看 T1 可以算出 12 + 12 + 4 × 4 = 40。再加上 T2 和 T3，成功任务变为 2，却有两笔尝试未结算。此时 40 只能写在“已知部分”，最终单价保留未知。如果整批都失败，同样没有可用的成功任务单价。
+
 **大模型网关与模型治理** · [本篇目录](../catalog#production) · [实验环境与复现](../reference#production)
 
 延伸阅读 · [模型速率与用量限制](https://developers.openai.com/api/docs/guides/rate-limits) · [Python 线程锁](https://docs.python.org/zh-cn/3.12/library/threading.html#lock-objects) · [第八篇的成本实验](../multi/cost)
