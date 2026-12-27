@@ -24,9 +24,9 @@
 
 **线程**在这里表示一条由 thread_id 标识的执行历史，与 Java 的工作线程无关。多次请求可以落在不同工作线程上，只要它们能找到同一份持久化状态。
 
-## 先预测三个任务，再关闭连接
+## 关闭连接后，怎样区分没开始、已结束和等审批？
 
-在 PyCharm 用 Python 3.12 打开 [配套工程](/workshop.zip)中的 `document-workshop`，按[实验环境](../reference#agent)准备 SQLite 检查点依赖。先只看这张图的业务逻辑。
+下面的[配套示例](../reference#agent)把三个任务存进同一个临时 SQLite 文件，再查询一个从未创建过的编号。四个编号都走同一份图定义。
 
 ```text
 开始 → inc（count 加 1）→ manual 为 False → 结束
@@ -38,7 +38,7 @@
 3. t2 也从 0 开始，进入 review 时执行 `interrupt("是否完成复核？")`。它会留下待回复的问题，这一章只读取，下一章再学习如何回答。
 4. t3 从未发起。猜猜它和 t1 都会在哪个字段上返回空值。
 
-右键运行 `agent_labs/a17_checkpoint.py`。第一段 `with` 写入同一个临时文件，第二段新开连接，重新编译图，只调用 `get_state`。`visits` 记录 Python 节点函数实际进入次数，独立于保存的 count。
+`agent_labs/a17_checkpoint.py` 的第一段 `with` 写入同一个临时文件，第二段新开连接，重新编译图，只调用 `get_state`。`visits` 记录 Python 节点函数实际进入次数，独立于保存的 count。
 
 <<< @/../examples/agent_labs/a17_checkpoint.py [agent_labs/a17_checkpoint.py]
 
@@ -52,17 +52,17 @@ t3 {} () False
 
 每行依次打印线程、values、next、是否有动态中断。t1 和 t3 的 next 都是空元组。t1 有业务字段，t3 没有，因此本例不能只用 `if not snap.next` 认定调查成功。t0 和 t2 都有下一步，仅 t2 在等人的回复。`("review",)` 末尾的逗号表示一个元素的元组。
 
-在 `snap = graph.get_state(config(task))` 打断点。第一次停下时，`visits` 应为 `["inc", "inc", "review"]`。到 t2 时，在调试器求值框输入 `snap.interrupts[0].value`，可以读到那句复核问题。即使再读一遍，列表长度仍为 3。若把读取误写成传初值的 `invoke`，你就请求了新的执行。
+节点进入记录始终是 `["inc", "inc", "review"]`。读取 t2 时，`snap.interrupts[0].value` 保存了等待回复的问题。重复读状态也没有第四次进入节点。若把读取误写成带初始状态的 `invoke`，就会开始新的执行。
 
-::: details 练习 · 能让 t2 直接完成，同时保留 t0 吗？
-只改 t2 的 `manual` 为 False。t2 的 count 仍为 1，next 为空，interrupts 也为空。两次打印的进入次数都变为 2，原脚本末尾的 `== 3` 断言会按预期失败。把断言改为 `before == len(visits) == 2`，确认两次查询之间没有执行节点。恢复练习前的输入与断言。退出临时目录后文件会被清理，下次运行会建立新库。
+::: details t2 如果不需要人工复核，哪些地方会变？
+当 t2 的 `manual=False`，它的 count 仍为 1，`next` 与 `interrupts` 则都为空。t0 依然暂停在计数之前，两个实际执行过计数的任务各进入一次 inc，合计两次。查询前后都会是 2。
 :::
 
-::: details 自测 · 使用相同 thread_id 就一定能恢复吗？
+::: details 使用相同 thread_id 就一定能恢复吗？
 还要使用同一份可访问的存储、对应命名空间和兼容的图定义。内存保存器随进程退出而消失。
 :::
 
-::: details 面试追问 · 状态里可以存任意 Python 实例吗？
+::: details 状态里可以存任意 Python 实例吗？
 优先保存简单可序列化值。数据库连接和模型客户端在运行环境创建。升级状态结构前应验证旧快照可读，并限制对存储的写权限。
 :::
 
@@ -81,7 +81,7 @@ t3 {} () False
 
 ## 选修 · 学完人工介入再换 PostgreSQL
 
-先继续[人工介入](./approval)。理解 `Command(resume=...)` 后再回来，按[实验环境](../reference#agent)准备可选依赖。右键运行 `verify_agent_pg.py`，脚本使用本机临时 PostgreSQL，第一次连接执行 `setup()` 建表并停在复核，第二次连接同一个库、同一个 pg1 线程，读取中断并拒绝建单。
+这里的 `Command(resume=...)` 会在[人工介入](./approval)展开。需要 PostgreSQL 时可参考[选修环境](../reference#agent)。`verify_agent_pg.py` 使用本机临时 PostgreSQL，第一次连接执行 `setup()` 建表并停在复核，第二次连接同一个库、同一个 pg1 线程，读取中断并拒绝建单。
 
 ::: details 查看 PostgreSQL 重连代码与输出
 <<< @/../examples/verify_agent_pg.py [verify_agent_pg.py]

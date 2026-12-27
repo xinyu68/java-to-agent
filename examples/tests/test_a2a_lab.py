@@ -157,3 +157,16 @@ def test_ambiguous_response(tmp_path, monkeypatch):
 
 def test_cancel_local():
     assert asyncio.run(exercise()) == (["读取收尾", "订单冲突"], True, False)
+
+
+def test_task_without_context(servers):
+    lab, http = servers
+    first = send(http, lab.trade, lab.alice, "P40")
+    data = payload("转交", first)
+    del data["message"]["contextId"]
+    reply = http.post(lab.trade + "/message:send", headers=headers(lab.alice), json=data)
+    assert reply.status_code == 200
+    task = reply.json()["task"]
+    assert (task["id"], task["contextId"]) == (first["id"], first["contextId"])
+    assert question(task) == "请补充约定发货日 YYYY-MM-DD"
+    assert cancel(http, lab.trade, lab.alice, task)["status"]["state"] == STOP

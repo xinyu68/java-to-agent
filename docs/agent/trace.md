@@ -23,7 +23,7 @@
 
 ## 手算一笔完整账单
 
-假设每百万输入 token 费用为 2，每百万输出 token 费用为 8。所有价格都是练习数字，不对应任何供应商报价。两次模型请求之间有一次只读工具调用。
+假设每百万输入 token 费用为 2，每百万输出 token 费用为 8。所有价格都是教学假设，不对应任何供应商报价。两次模型请求之间有一次只读工具调用。
 
 | 请求 | 动作 | 尝试 | 毫秒 | 输入 | 输出 | 本次模型费用 |
 |---|---|---:|---:|---:|---:|---:|
@@ -37,32 +37,33 @@
 
 ## 缺用量时怎样保留已知部分
 
-先独立写出 `can_reserve(bill, extra, limit)`。`bill["known"]` 是已确认小计，`bill["total"]` 在任一尝试缺用量时为 None。给它下面三笔数据，预测返回值。
+`bill["known"]` 是能确认的小计。任一模型尝试缺少用量时，`bill["total"]` 为 `None`。只有总额已知且新增的预留不会超过上限，才有足够信息批准下一次调用。
 
-```python [在自己的文件中补全函数]
+```python
 from decimal import Decimal
 
 def can_reserve(bill, extra, limit):
-    raise NotImplementedError
+    return bill["total"] is not None and bill["total"] + extra <= limit
 
 extra, limit = Decimal("0.001"), Decimal("0.003")
-assert can_reserve({"total": Decimal("0.002")}, extra, limit)
-assert not can_reserve({"total": Decimal("0.00226")}, extra, limit)
-assert not can_reserve({"known": Decimal("0.00092"), "total": None}, extra, limit)
+print(can_reserve({"total": Decimal("0.002")}, extra, limit))
+print(can_reserve({"total": Decimal("0.00226")}, extra, limit))
+print(can_reserve({"known": Decimal("0.00092"), "total": None}, extra, limit))
 ```
 
-::: details 对照解法 · 为什么要显式检查 None？
-```python
-def can_reserve(bill, extra, limit):
-    return bill["total"] is not None and bill["total"] + extra <= limit
+```text
+True
+False
+False
 ```
 
-第一笔刚好用完预算，允许预留。第二笔预算不足，第三笔总额未知，都应拒绝。`if bill["total"]` 会把合法的零费用也拦下。费率和额度用字符串构造 Decimal，类似 Java 中按十进制字符串构造 BigDecimal。见 [Python 3.12 Decimal](https://docs.python.org/3.12/library/decimal.html)。
-:::
+第一笔加上预留刚好达到 0.003。第二笔需要 0.00326，已经超出额度。第三笔只知道第一轮花了 0.00092，不能把缺失的第二轮当成免费。
 
-## 在 PyCharm 对比完整与缺失用量
+这里用 `is not None` 明确判断缺失，保留合法的零费用。`and` 会在左侧为假时停止求值，避免把 `None` 与数字相加。费率和额度用字符串构造 [Decimal](https://docs.python.org/3.12/library/decimal.html)，类似 Java 中按十进制字符串构造 BigDecimal。
 
-打开[配套工程](/workshop.zip)中的 `document-workshop`，选择 Python 3.12，运行 `agent_labs/a24_trace.py`。只用标准库，不调用模型。
+## 一份完整记录和一份缺失用量的记录
+
+下面的 `a24_trace.py` 只用标准库，用两份教学记录演算，不调用模型。
 
 <<< @/../examples/agent_labs/a24_trace.py [agent_labs/a24_trace.py]
 
@@ -71,19 +72,15 @@ def can_reserve(bill, extra, limit):
 425 已知 0.00092 缺失 [2] 总费用 未知 能否再预留 0.001 False
 ```
 
-在 `missing.append(attempt)` 打断点，第二组会在第 2 次模型发送处停下。`known` 保留第一笔费用，`ms` 已经累计到 425。第二次缺少任意一项用量，都把整次费用暂列为未知。工具没有 input 和 output 字段很正常，不能当成模型缺用量。
+第二组记录在第 2 次模型尝试处执行 `missing.append(attempt)`。`known` 保留第一笔费用，`ms` 已经累计到 425。第二次缺少任意一项用量，都把整次费用暂列为未知。工具没有 input 和 output 字段很正常，不能当成模型缺用量。
 
 本例还拒绝同一请求下重复的模型尝试号。如果上报系统可能重复投递，生产中应凭可信的事件 ID 去重并核对内容。若一整条尝试记录都丢了，只看最终账单很难发现，发送前还需要保存预留或开始事件，与结束事件核对。
 
-## 动手验收
+## 提高额度能解决缺失用量吗？
 
-把预算改为 0.004，比较两组结果。再把第二次输入从 430 改成 1430。最后复制第一条模型记录，只把 request 改成 r2，观察 r1 的结果是否改变。
+额度提高到 0.004 时，完整账单可以再预留 0.001，缺失账单仍不能放行。如果第二次输入从 430 增至 1430，就多了 1,000 个输入 token，按假设费率增加 0.002，总额变为 0.00426，已经超过新预算。另一请求 r2 的费用不计入 r1，r1 内重复上报同一个尝试编号则会触发异常。
 
-::: details 展开预期结果
-第一次修改只有完整账单能预留。第二次修改多出 1000 输入，完整费用变成 0.00426，已经超过预算。r2 不参与 r1 的累计。把 r2 改回 r1 会触发尝试编号重复。可在 `tests/test_agent_practice.py` 单独运行 `test_cost` 核验缺一项、未知值和预算恰好用完的情况。
-:::
-
-::: details 面试追问 · 两个并发调用同时抢最后一份预算怎么办？
+::: details 两个并发调用同时抢最后一份预算怎么办？
 把“检查余额并占用额度”做成原子操作，成功后再发送。完成后按真实用量结算。超时无用量时保留待核对金额，按请求号对账。这一页的函数只做单次判断，无法提供并发保护。
 :::
 

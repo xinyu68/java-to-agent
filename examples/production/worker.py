@@ -21,12 +21,13 @@ async def perform(store, cache, job, telemetry, *, after_save=None):
         results = list(job["results"])
         done = {r["order"] for r in results}
         async with Client(make_server(job["owner"])) as client:
-            for order in dict.fromkeys(job["body"]["orders"]):
+            for index, order in enumerate(dict.fromkeys(job["body"]["orders"])):
                 if order in done:
                     continue
                 if not store.save(job):
                     return "LOST"
                 with telemetry.start_as_current_span("inspect_order") as child:
+                    child.set_attribute("batch.index", index)
                     # 调用预算小于租期。未保存的只读调用允许重放。
                     async with asyncio.timeout(15):
                         row = await inspect_order(client, order, job["body"]["minute"], "team", pick)

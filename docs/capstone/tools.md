@@ -46,9 +46,9 @@
 
 这里用的是配套工程锁定的 MCP Python SDK。协议报文中的 `isError`、`structuredContent` 在该 SDK 的对象上分别用 `is_error`、`structured_content` 访问。排查字段名差异时，先区分抓到的协议 JSON 和程序正在处理的 Python 对象。
 
-## 在 PyCharm 完整跑一遍
+## 相同订单的两次回执
 
-将下面的脚本放在配套工程根目录。`endpoint` 会在回环地址绑定一个空闲端口，等待服务启动，离开 `async with` 后关闭。两个请求沿用同一客户端连接。
+`endpoint` 在回环地址绑定一个空闲端口，等待服务启动，离开 `async with` 后关闭。两个请求沿用同一客户端连接。
 
 ```python [exercise_18.py]
 import asyncio
@@ -80,26 +80,21 @@ with TemporaryDirectory() as folder:
 10:12 ['BZ-017']
 ```
 
-再运行 `tests/test_reconcile_agent.py` 中的 `test_mcp`。它还会把 `reader(url)` 传给真正的 `investigate`，验证调查图经 MCP 读取业务侧后得到 `matched`。因为调查入口是同步函数，测试用 `asyncio.to_thread` 让它在工作线程执行，主事件循环继续处理本机服务请求。如果把同步阻塞调用放回当前事件循环，可能出现客户端一直等待服务端处理的现象。
+配套测试 `test_mcp` 还会把 `reader(url)` 传给真正的 `investigate`，验证调查图经 MCP 读取业务侧后得到 `matched`。因为调查入口是同步函数，测试用 `asyncio.to_thread` 让它在工作线程执行，主事件循环继续处理本机服务请求。如果把同步阻塞调用放回当前事件循环，可能出现客户端一直等待服务端处理的现象。
 
-::: details 自测 · 工具报错时，为什么不能捕获所有异常后直接返回空列表？
+::: details 工具报错时，为什么不能捕获所有异常后直接返回空列表？
 空列表是一条成功的业务观察。直接返回它会把网络中断、权限拒绝或响应错配误写成“业务侧确认查空”。本例在适配器中把未获得可信业务回执转换成异常，由图标记未知。无权限的订单在图入口先做范围检查。
 :::
 
-::: details 动手题与参考解法 · 验证额外参数不会改变身份
-在 `demo` 函数的客户端连接块里追加下列请求。这里直接调用 SDK，绕过练习中的 `read`，验证服务端自己的检查。
+## 一个只差十五分钟的错误
 
-```python
-bad = await client.call_tool("account", {
-    "order": "REC-099", "at": "10:05", "tenant": "demo-b"
-})
-assert bad.is_error
-hidden = await client.call_tool("account", {"order": "REC-099", "at": "10:05"})
-assert hidden.is_error
-```
+假设要回放 10:05，客户端却收到了 10:20 的回执。即使订单号、工具名都正确，空列表也不能采信。10:20 的“空”没有回答 10:05 的请求。下例让一个很小的替身只改回执时刻，绕开网络直接检验客户端。
 
-第一次额外参数不符合契约，第二次参数格式合法但订单不可见。只测第一种无法证明数据层真的按租户隔离。
-:::
+<<< @/../examples/tests/test_reconcile_agent.py#wrong_time
+
+`dict(args, side=name, at="10:20", records=[])` 先复制请求参数，再用指定值覆盖时刻。`SimpleNamespace` 提供和客户端回执相同的属性访问方式。`pytest.raises` 捕获到预期的 `ValueError("工具回执错配")` 才算通过。如果只比较订单号，这个测试会因为没有异常而失败。
+
+还有两次拒绝发生在服务端。携带额外字段 `tenant="demo-b"` 的调用在参数校验时失败。去掉该字段后，当前身份仍然看不到 REC-099，查询层拒绝。它们分别检查参数契约和数据范围。
 
 延伸阅读 · [MCP 工具契约与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) · [用图编排这些读取动作](./graph)
 

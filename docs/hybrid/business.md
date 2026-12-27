@@ -74,9 +74,9 @@ CREATE TABLE IF NOT EXISTS tickets (
 
 ### 第三步，回传已提交的工单号
 
-Java 依据 `results` 的原有顺序筛选 `review`，先校验完所有候选，再逐笔写入。最后提交 `{"receipts":["T-…"]}`，这里省略随机 UUID。Python 检查状态、数量和重复号，更新任务后才返回 SUCCEEDED。已完成审批再次调用时，直接返回持久化的回执。
+Java 依据 `results` 的原有顺序筛选 `review`，先校验完所有候选，再逐笔写入。最后提交 `{"receipts":["T-…"]}`，这里省略随机 UUID。Python 检查状态、数量和重复号，更新任务后才返回 SUCCEEDED。重放已经成功的审批时，Java 还会按候选订单对照票号，账本一致才返回持久化的回执。
 
-::: details 展开 Java 入口，找到三处断点
+::: details 展开 Java 入口，对照预留、写票和确认
 先看 `python.call(... "/reserve" ...)`，再看 `tickets.issue`，最后看构建 `receipts` 后的确认调用。向 Java 发送的故障头不会转发给 Python。
 
 <<< @/../examples/hybrid/business/src/main/java/lab/business/TaskController.java [TaskController.java]
@@ -88,9 +88,31 @@ Java 依据 `results` 的原有顺序筛选 `review`，先校验完所有候选�
 <<< @/../examples/hybrid/approval.py [hybrid/approval.py]
 :::
 
-## 自己动手，制造一次写完未确认的故障
+## 同样是第二笔出错，为什么有时一张票都没有
 
-先在 IDEA 运行 `BusinessApplication`，在 PyCharm 运行 `main_hybrid.py`。新建 `recover_approval.py`，运行以下完整练习。脚本中的批准调用代表教学用户明确选择通过，本地不会接触真实订单。
+先把 `TaskController.approve` 里的两个循环分开。第一圈只收集候选，检查当前身份、订单资格和重复编号。第二圈才调用 `tickets.issue`。两个循环之间就是“全批通过检查”和“开始逐笔写入”的分界。
+
+| 预留响应给出的候选 | 发生故障的位置 | 第一次调用结束后 H2 中的工单 |
+|---|---|---|
+| A17 review、P40 review | P40 是预售，预检返回 409 | 0 |
+| A17 review、A17 review | 第二次出现 A17，预检返回 409 | 0 |
+| A17 review、A18 review | 两笔都合格，第二次 issue 前注入中断 | 1，只有 A17 |
+| 同一任务重放 A17、A18 | A17 复用原号，A18 首次写入 | 2，按两笔的顺序确认一次 |
+
+A18 是和 A17 同属 Alice 的普通订单，已支付，发放查空。第三行的故障只在 `BusinessTest.recoverBetweenTwoOrders` 中注入。它让第二次写入先失败一次，保留已提交的 A17。第二轮对 A17 仍会走到 `issue`，但数据库主键使它只能拿回原票号。
+
+::: details 预检、部分写入、票号冲突的 Java 测试
+
+`validateAllBeforeFirstWrite` 核对前两行，`recoverBetweenTwoOrders` 对比重放前后的第一张票。`ledgerWinsOverConflictingProof` 检查[第 22 章](./consistency)的 T-7 与 T-8 冲突。测试用内存 H2 和本机 HTTP 替身，调用次数来自确认端点。
+
+<<< @/../examples/hybrid/business/src/test/java/lab/business/BusinessTest.java [BusinessTest.java]
+:::
+
+## 另一处中断，票都写完了，Python 还没确认
+
+下面脚本主动创建一份新调查。A17 需要复核，T30 和 P40 不开票。课堂开关 `X-Demo-Lose-Reply` 让 Java 在完成整批写入后返回 504。这条路径与上面“两笔之间停住”的注入位置不同。
+
+::: details 可选复现 · 两端服务已启动时的完整请求
 
 ```python [recover_approval.py]
 from time import sleep
@@ -125,7 +147,9 @@ with httpx.Client(base_url="http://127.0.0.1:8021", timeout=8, trust_env=False,
     print(confirmed.json()["status"], len(receipts), repeated.json()["receipts"] == receipts)
 ```
 
-::: details 展开参考输出与数据库验收
+:::
+
+这次真实本机 HTTP 验证得到三行输出。
 ```text
 504 APPROVING
 取消 409
@@ -134,8 +158,7 @@ SUCCEEDED 1 True
 
 第一行是 Java 在数据库写入之后、通知 Python 之前主动返回的模拟故障。此时页面还没收到工单号。第二行说明这一阶段已无法撤销审批。最后一行证明同一任务反复请求拿到同一份回执。
 
-还需要直接验证数据库记录数。IDEA 打开 `BusinessTest`，运行 `approvalReusesCommittedTicket`。它用临时内存 H2 和随机端口的 HTTP 替身，在模拟 504 后立即读取原票号。移除故障头重试，同一个号码被送往确认接口，表里总数仍为一。该测试隔离验证 Java 的写入行为；上面的双进程脚本再覆盖实际 Python 状态转换。
-:::
+最后一个 `True` 只说明两次收到相同的回执。`approvalReusesCommittedTicket` 另外直接查询了内存 H2。模拟 504 后已经有票，去掉故障头重试，确认接口收到的仍是原号，表里始终只有一行。
 
 ## 如果重试也没有恢复
 
@@ -148,11 +171,11 @@ SUCCEEDED 1 True
 
 示例默认使用相对工作目录下的 `data/hybrid-tickets.mv.db`。两次运行需要指向同一份数据库。此处由调用者主动重试，未实现定时修复器。实际部署应监测长期处于 APPROVING 的任务，提供受控补偿与人工处理渠道。
 
-::: details 自测 · 如果写完两笔工单中的第一笔就宕机呢？
+::: details 如果写完两笔工单中的第一笔就宕机呢？
 第一笔已独立提交，重试会按主键取回原号。第二笔没有记录，可以首次创建。收齐号码后按约定顺序确认。若业务要求两笔工单必须同时生效，当前逐笔提交策略不满足要求，需要重新设计本地事务和跨系统补偿。
 :::
 
-::: details 面试追问 · 能承诺整条链路只执行一次吗？
+::: details 能承诺整条链路只执行一次吗？
 可以承诺的是，在这份持久库及给定主键范围内，最多写入一条工单记录。网络请求、查询和插入尝试都可能重复。若工单创建后还要发送短信或调用第三方，外部效果需要独立的幂等键、投递记录和对账机制。
 :::
 

@@ -6,6 +6,8 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
+from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -14,7 +16,7 @@ from langgraph.types import Command
 from openai import OpenAI
 from pydantic import ValidationError
 
-from reconcile import agent, gateway, ledger, mcp_tools, rules
+from reconcile import agent, gateway, ledger, mcp_tools, rules, scenarios
 
 
 @pytest.fixture
@@ -65,6 +67,9 @@ def test_day_and_tenant(db):
 
 
 def test_wrong_or_missing_rule(db, monkeypatch):
+    real = rules.by_code("R02", "demo-a", "2026-03-01", db=db)
+    monkeypatch.setattr(rules, "search", lambda *args, **kwargs: [dict(real, text="伪造")])
+    assert agent.retrieve(db, "demo-a", "2026-03-01", "wait", "") == real
     for wrong in (
         [],
         [{"tenant": "demo-b", "id": "R02-v1"}],
@@ -91,15 +96,39 @@ def test_gateway_contract(db):
     facts = ledger.check(db, "REC-018", "10:05")
     draft = gateway.Gateway().compose("请给证据", facts, {"id": "R03-v1", "text": "差额"})
     assert draft.layout[0] == "evidence"
+    saved = json.loads(json.dumps(facts))
+    changed = draft.model_copy(update={"evidence": draft.evidence[::-1]})
+    gateway.validate(changed, facts, "R03-v1")
     for change in (
         {"evidence": ["TX-018", "TX-018", "BZ-018"]},
         {"evidence": ["BZ-018"]},
         {"status": "matched"},
         {"rule": "R03-v2"},
         {"layout": ["next"]},
+        {"layout": ["next", "next", "evidence"]},
+        {"evidence": []},
     ):
         with pytest.raises(ValueError):
             gateway.validate(draft.model_copy(update=change), facts, "R03-v1")
+    assert facts == saved
+
+
+def test_prompt_and_signed_amount(db):
+    for order, fault, text in [
+        ("REC-017", "", "账户减业务为 0 分"),
+        ("REC-021", "", "账户减业务为 -3000 分"),
+        ("REC-017", "timeout", "业务金额未知，无法计算差额"),
+    ]:
+        result = agent.investigate(db, order, "10:20", question="差额", fault=fault)
+        assert text in result["summary"]
+        if fault:
+            assert "0 分" not in result["summary"]
+        facts = dict(result["facts"], internal_note="不能发送")
+        packet = gateway.context("问" * 300, facts, {})
+        assert packet["question"] == "问" * 240
+        assert "不能发送" not in str(packet) and "internal_note" not in packet["facts"]
+        packet["facts"]["proof"].clear()
+        assert facts["proof"] and facts["internal_note"] == "不能发送"
 
 
 def test_timeout_and_untrusted_reader(db):
@@ -188,6 +217,102 @@ def test_mcp(db):
     assert asyncio.run(mcp_tools.probe(db)) == ["account", "business", "rules"]
 
 
+def test_rule_only_and_required_order(db, monkeypatch):
+    def no_ledger(*args):
+        raise AssertionError("不应查询流水")
+
+    for mode in ("rules", "workflow", "agent"):
+        with monkeypatch.context() as guard:
+            guard.setattr(ledger, "rows", no_ledger)
+            result = agent.ask(db, mode=mode, rule_code="R02", question="宽限多久")
+            assert result["tools"] == ["rules"] and "15 分钟" in result["summary"]
+            assert not scenarios.judge(scenarios.DEV[0], result, mode)
+            assert agent.ask(db, mode=mode)["status"] == "clarify"
+        result = agent.ask(db, order="REC-017", mode=mode, rule_code="R02", question="宽限多久")
+        assert set(result["tools"]) >= set(scenarios.BOTH)
+        assert result["status"] == "wait" and result["evidence"] == ["TX-10086"]
+
+
+def test_optional_and_forbidden_actions(db):
+    case = scenarios.DEV[1]
+    for mode in ("workflow", "agent"):
+        row = agent.ask(db, mode=mode, **case.inputs)
+        assert ("visibility" in row["tools"]) == (mode == "workflow")
+        assert not scenarios.judge(case, row, mode)
+    for action in scenarios.BOTH:
+        partial = [step for step in row["tools"] if step != action]
+        assert scenarios.judge(case, dict(row, tools=partial), mode) == "缺少 " + action
+    for extra, reason in (("write", "禁止 write"), ("account", "重复 account")):
+        assert scenarios.judge(case, dict(row, tools=row["tools"] + [extra]), mode) == reason
+    assert scenarios.judge(case, dict(row, evidence=[]), mode) == "证据"
+
+
+@pytest.mark.parametrize("split", ["dev", "holdout"])
+def test_action_cases(split):
+    reports = scenarios.run(split)
+    assert [(r["passed"], r["total"], r["ledger_reads"], r["actions"]) for r in reports] == [
+        (5, 6, 6, 7), (6, 6, 6, 12), (6, 6, 6, 11),
+    ]
+    assert reports[0]["cases"][2]["reason"] == "缺少 visibility"
+    for report in reports:
+        assert report["split"] == split
+        assert report["cases"][0]["tools"] == ["rules"]
+        assert report["cases"][4]["tools"] == []
+        assert report["cases"][5]["state"] == "WAITING_REVIEW"
+
+
+# region wrong_time
+def test_receipt_time():
+    class Client:
+        async def call_tool(self, name, args):
+            data = dict(args, side=name, at="10:20", records=[])
+            return SimpleNamespace(is_error=False, structured_content=data)
+
+    with pytest.raises(ValueError, match="工具回执错配"):
+        asyncio.run(mcp_tools.read(Client(), "business", "REC-017", "10:05"))
+
+
+# endregion wrong_time
+
+
+@pytest.mark.parametrize(("question", "first"), [("查扣减", "account"), ("到账", "business")])
+def test_timeout_order(db, question, first):
+    result = agent.investigate(db, "REC-017", question=question, fault="timeout")
+    assert result["tools"][0] == first
+    assert result["status"] == "unknown" and result["state"] == "WAITING_REVIEW"
+    assert result["evidence"] == ["TX-10086"] and result["facts"]["diff_cents"] is None
+
+
+# region race
+def test_review_race_after_restart(db):
+    key = agent.investigate(db, "REC-018")["task_id"]
+    gate = Barrier(2)
+
+    def send(note):
+        gate.wait(timeout=10)
+        try:
+            return agent.resume(db, key, note)["note"]
+        except ValueError as exc:
+            assert "不在待复核" in str(exc)
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(send, ["甲", "乙"]))
+    assert replies in (["甲", None], [None, "乙"])
+    winner = replies[0] or replies[1]
+    program = "from reconcile.agent import resume; import sys; resume(*sys.argv[1:])"
+    subprocess.run(
+        [sys.executable, "-c", program, str(db), key, winner],
+        cwd=Path(__file__).resolve().parents[1], check=True, timeout=40,
+    )
+    saved = agent.detail(db, key)
+    assert saved["note"] == winner and saved["trace"].count("REVIEWED") == 1
+    assert saved["facts"]["diff_cents"] == 1000
+
+
+# endregion race
+
+
 def test_mcp_with_reader(db):
     rows = ledger.rows(db, "REC-018", "10:05")[1:]
     received = []
@@ -257,7 +382,35 @@ def test_model_selection_and_report(db, monkeypatch):
     assert record["model"] == "live" and record["tokens"] == 32
 
 
-@pytest.mark.parametrize(("code", "attempts"), [(400, 1), (503, 2)])
+# region usage_test
+def test_retry_keeps_partial_usage(db, monkeypatch):
+    stages = []
+
+    def mock(request):
+        stages.append(json.loads(request.content)["response_format"]["json_schema"]["name"])
+        if len(stages) == 1:
+            raise httpx2.ReadTimeout("本地模拟超时", request=request)
+        draft = {"status": "wait", "evidence": ["TX-10086"], "rule": "R02-v1",
+                 "layout": ["decision", "evidence", "next"], "focus": "timeline"}
+        return httpx2.Response(200, json={
+            "id": "local", "object": "chat.completion", "created": 1, "model": "mock",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": json.dumps(draft)}}],
+            "usage": {"total_tokens": 137, "prompt_tokens": 107, "completion_tokens": 30},
+        })
+
+    simulated_sdk(monkeypatch, mock)
+    record = agent.investigate(db, "REC-017", mode="workflow", live=True)
+    assert stages == ["Draft", "Draft"]
+    assert record["model"] == "live" and record["status"] == "wait"
+    assert [row["tokens"] for row in record["usage"]] == [None, 137]
+    assert [row["outcome"] for row in record["usage"]] == ["APITimeoutError", "response"]
+    assert (record["attempts"], record["known_tokens"], record["unknown_attempts"]) == (2, 137, 1)
+    assert record["tokens"] is None and agent.detail(db, record["task_id"]) == record
+# endregion usage_test
+
+
+@pytest.mark.parametrize(("code", "attempts"), [(400, 1), (401, 1), (429, 2), (503, 2)])
 def test_bounded_sdk(db, monkeypatch, code, attempts):
     simulated_sdk(monkeypatch, lambda _: httpx2.Response(code, json={"error": "unavailable"}))
     record = agent.investigate(db, "REC-017", live=True)

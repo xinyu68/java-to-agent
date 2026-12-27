@@ -31,7 +31,7 @@ def publish(db: Path) -> str:
 
 
 # region client
-def reader(url: str, version: str):
+def reader(url: str, version: str, *, task_id="", record=None):
     parent = {}
     TraceContextTextMapPropagator().inject(parent)
 
@@ -39,6 +39,8 @@ def reader(url: str, version: str):
         if tenant != "demo-a":
             raise PermissionError("课堂服务只接受 demo-a")
         headers = {"X-Demo-Key": tenant, "X-Snapshot": version, **parent}
+        if task_id:
+            headers["X-Investigation-Id"] = task_id
         try:
             response = httpx.get(
                 f"{url}/business/{order}",
@@ -48,6 +50,8 @@ def reader(url: str, version: str):
                 trust_env=False,
             )
             response.raise_for_status()
+            if task_id and response.headers.get("X-Investigation-Id") != task_id:
+                raise ValueError("业务回执任务号错配")
             rows = csv.DictReader(StringIO(response.text))
             if rows.fieldnames != ledger.FIELDS:
                 raise ValueError("业务回执列不完整")
@@ -61,8 +65,19 @@ def reader(url: str, version: str):
                     raise ValueError("业务回执范围不匹配")
                 row["cents"] = int(row["cents"])
                 result.append(row)
+            if record:
+                record("java:http_200")
             return result
         except (httpx.HTTPError, ValueError, TypeError, csv.Error) as exc:
+            if record:
+                if isinstance(exc, httpx.HTTPStatusError):
+                    record(f"java:http_{exc.response.status_code}")
+                elif isinstance(exc, httpx.TimeoutException):
+                    record("java:timeout")
+                elif isinstance(exc, httpx.RequestError):
+                    record("java:transport")
+                else:
+                    record("java:invalid_receipt")
             raise TimeoutError("业务服务未返回可信快照") from exc
 
     return business
@@ -71,10 +86,20 @@ def reader(url: str, version: str):
 # endregion client
 
 
-def via_mcp(db, business_reader):
+def via_mcp(db, business_reader, *, record=None):
     from .mcp_tools import read_business
 
     def query(order, at, tenant):
-        return asyncio.run(read_business(db, order, at, tenant, business_reader))
+        if record:
+            record("mcp:business")
+        try:
+            rows = asyncio.run(read_business(db, order, at, tenant, business_reader))
+        except TimeoutError:
+            if record:
+                record("mcp:unavailable")
+            raise
+        if record:
+            record("mcp:ok")
+        return rows
 
     return query

@@ -21,7 +21,7 @@
 
 课堂约定每个租户的流水号跨两侧唯一，账户用 `TX-`，业务用 `BZ-`。另一个租户可以拥有相同的流水号。假如两个上游独立从 1 编号，就必须把来源也纳入主键，查询和报告的证据标识也要同步调整。
 
-::: details 自测 · 把 tenant、order_id、side 设为唯一键会怎样？
+::: details 把 tenant、order_id、side 设为唯一键会怎样？
 同一订单有两次真实扣减时，第二条账户流水会被唯一约束挡住。我们反而失去了最需要分析的一条证据。一个订单允许有多条记录，“一边预期一笔”由对账程序检查。
 :::
 
@@ -35,9 +35,9 @@ SQL 里的 `visible >= occurred` 能按字符串比较，是因为入口会校�
 
 本项目以订单号聚合流水，不再维护第二份可能与流水矛盾的“订单总额”。因此没有可见流水时，只能说当前范围内没查到，不能证明订单从未创建。异常则是一份带排查时点的计算结果，引用原始流水号。后续人工复核修改的是调查记录，保留原始事实。
 
-## 自己推演一次历史回放
+## 倒回 10:05，应该读到什么
 
-在 PyCharm 新建 `visibility.py`。这段只用标准 Python，拿到页面即可运行。
+第一列是流水号，后两列分别是发生时间和可见时间。下面的完整例子中，列表推导式只使用 `seen` 和 `at` 比较。
 
 ```python [visibility.py]
 events = [
@@ -64,26 +64,41 @@ for at in ("10:05", "10:12", "10:20", "10:05"):
 
 这里的 `minute(at)` 先校验时间。`closing` 在离开作用域时关闭连接，`sqlite3.Row` 让每一列都能按字段名读取。单笔查询可利用 `(tenant, order_id, visible)` 索引缩小范围，最终按发生时间和流水号排序，仍可能需要额外排序。
 
-## PyCharm 练习 · 算出两种延迟
+## 从 23:59 跨到第二天
 
-把两条记录的时间换算成分钟。分别求出从扣减发生到业务发生的间隔，以及从业务发生到系统看见业务流水的间隔。接着故意把查询条件改成 `occurred <= at`，看看哪一轮最早出错。
+原订单的扣减到业务发生相隔 1 分钟，业务发生到可见又相隔 11 分钟。若用 `occurred <= at` 过滤，10:05 就会错误地带上 BZ-017。这个错误到午夜后还会叠加日期问题。
 
-::: details 参考解法与验收
-```python
-def minutes(t):
-    hour, minute = map(int, t.split(":"))
-    return hour * 60 + minute
+下面只看一笔延后可见的扣减。发生在 3 月 1 日 23:59，首次可见是 3 月 2 日 00:02。宽限期从发生时算，沿用这个例子固定的 15 分钟。所有时间都以 UTC 表示，`Z` 标记零时区，不能直接拼接不同时区的本地时间。
 
-print(minutes("10:01") - minutes("10:00"))
-print(minutes("10:12") - minutes("10:01"))
+```python [midnight.py]
+from datetime import datetime, timedelta
+
+occurred = datetime.fromisoformat("2026-03-01T23:59:00Z")
+visible = datetime.fromisoformat("2026-03-02T00:02:00Z")
+deadline = occurred + timedelta(minutes=15)
+for text in ("2026-03-02T00:01:00Z", "2026-03-02T00:02:00Z"):
+    print(text, visible <= datetime.fromisoformat(text))
+print(deadline.isoformat())
 ```
 
-依次输出 `1` 和 `11`。前者描述业务处理间隔，后者描述额外的可见延迟。错误条件在第一轮 10:05 就提前看见了 BZ-017。配套工程的 `tests/test_reconcile_ledger.py` 中右键运行 `test_visible_time_tenant_and_cutoff`，进一步检查 10:11、10:12 两个边界和另一个租户同号流水。
-:::
+```text
+2026-03-02T00:01:00Z False
+2026-03-02T00:02:00Z True
+2026-03-02T00:14:00+00:00
+```
 
-::: tip 接入真实系统前
-教学数据的 `visible` 由样本直接给出，便于重现迟到事件。真实历史审计应由可信入口记录首次接收时间，并保留修订历史。允许上传者任意回填这个字段会改变过去的查询结果。
-:::
+`datetime.fromisoformat` 读入日期、时间和时区，`timedelta` 表示一段时长。跨过零点会自动进到下一天。如果从首次可见时刻开始算，就会错误地等到 00:17。这是独立的日期版例子，[第 21 章](./java)将它带到 Java 边界。前面的同日 CSV 仍只接受固定宽度的时分。
+
+## 一张表分开记录时间、身份和退款
+
+| 看到的事件 | 决定结果的字段 | 能得出的结论 |
+|---|---|---|
+| 昨晚 23:59 扣减，今天 00:02 首次可见 | 发生、首次可见、观察三个时刻 | 00:01 还不能引用，00:02 起可以 |
+| 退款 A 已完成 2000 分，再收到相同 A | 同一订单与事件号、金额、状态 | 本次快照只扣一次 |
+| 退款 B 有 500 分仍在处理中 | 状态 | 不计入已确认退款 |
+| 同一快照又说 A 为 2500 分 | 同号但内容冲突 | 拒绝冲突，不能覆盖前一笔 |
+
+后面两类事件用独立的[退款计算](./defense)解释。主表的正向流水约束保持不变。
 
 延伸阅读 · [SQLite 多列索引与排序](https://www.sqlite.org/queryplanner.html) · [Python 3.12 的 sqlite3 行工厂](https://docs.python.org/zh-cn/3.12/library/sqlite3.html#how-to-create-and-use-row-factories)
 

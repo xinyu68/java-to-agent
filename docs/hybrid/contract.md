@@ -23,11 +23,11 @@ Idempotency-Key: lesson13-a
 
 响应为 202 时拿到了任务快照。新提交可见 `task_id`、`status`、`results`、`receipts` 等字段。重放时可能已经有结果了。只看到 202 就直接读取第一条结果，容易在空数组上越界。
 
-## 用浏览器先预测，再用 Python 验证
+## 20 和字符串里的 20 在哪一步分开
 
 <HybridLab mode="contract" />
 
-在 Python 3.12 项目中复制下面的完整程序。用 `model_validate_json` 可以控制输入字面量，不需要启动服务。`strict=True` 限制类型转换，`extra="forbid"` 负责拒绝意外字段，两项各自解决不同的问题。
+先只看 Python 收到请求体后的处理。用 `model_validate_json` 可以控制输入字面量，不需要启动服务。`strict=True` 限制类型转换，`extra="forbid"` 负责拒绝意外字段，两项各自解决不同的问题。
 
 ```python [batch_contract.py]
 from typing import Annotated
@@ -104,31 +104,47 @@ public class BatchRequest {
 | 枚举 | 稳定的字符串代码，约定未知值处理 | 新增 `timeout` 被旧客户端当成 `empty` |
 | `List` / `list` | 分别约定缺字段、`null` 和空数组 | 字段丢失被自动填为默认列表 |
 
-在 FastAPI 服务运行时打开 [本机 OpenAPI 描述](http://127.0.0.1:8020/openapi.json)，定位 `paths → /tasks → post → requestBody`，再按 `$ref` 找到 `components.schemas.Batch`。检查 `required`、`minItems`、`maxItems`、`pattern` 和 `additionalProperties`。OpenAPI 能表达结构，无法替你验证“同键异体返回冲突”这种跨请求行为。严格整数对 `20.0` 的处理也需要拿实际字节测试。
+## 契约文件和实际请求分别能证明什么
 
-::: details 自测 · 给严格请求增加一个可选字段，先升级谁？
+FastAPI 在 [本机 OpenAPI 描述](http://127.0.0.1:8020/openapi.json)中用 `$ref` 指向 `components.schemas.Batch`。沿 `POST /tasks` 的 `requestBody` 找过去，可以确认订单必须是 1 到 8 个字符串、分钟数必须是 0 到 59 的整数，且不收额外字段。
+
+如果有人把上限放宽到 9，而调用侧仍按最多 8 单分批，检查文档结构就能发现分歧。`drift` 在内存里改动一份副本，原文件不变。
+
+::: details 从实际接口的文档中定位这次变化
+
+<<< @/../examples/verify_hybrid_paths.py#schema [verify_hybrid_paths.py · OpenAPI 对照]
+
+```text
+原版 1–8，漂移到 9 已检出
+```
+:::
+
+但 `20.0` 的数学值也是整数。要知道解析后能不能通过严格校验，需要把原始 JSON 真正送过两端。下面是经 Java 8 入口转发给 FastAPI 的记录。每一行都用 Bob 的合法身份和新的提交键，排除了鉴权及重放冲突。
+
+```text
+{"orders":["B01"],"minute":20.0} 422 int_type
+{"orders":["B01"],"minute":"20"} 422 int_type
+{"orders":["B01"],"minute":20} 202 B01
+```
+
+前两行依次解析为浮点数和字符串，失败位置都在 `body → minute`。第三行才是整数。读取实际任务表，订单仍是字符串 `B01`。若 Java 在转发前把三条都转成整数，这个差别就消失了。
+
+::: details 发送原始字节与核对存储结果
+
+<<< @/../examples/verify_hybrid_paths.py#samples [verify_hybrid_paths.py · 三份请求]
+:::
+
+::: details 给严格请求增加一个可选字段，先升级谁？
 先让接收端接受新增字段，确认新旧请求都能处理，再让发送端写入。若旧服务还在接流量，`extra="forbid"` 会拒绝旧版本不认识的字段。还要考虑用旧幂等键重放时，新增字段是否改变了请求含义。
 :::
 
-::: details 面试追问 · 为什么某次请求返回 409，改成随机键后却成功了？
+::: details 为什么某次请求返回 409，改成随机键后却成功了？
 在本例，提交时同一身份和键已经绑定不同请求体，会产生 409。随机键表示另一个业务意图，可能导致重复任务。先核对调用者、原键和请求体，确认确实是新操作才换键。审批阶段的 409 还可能来自任务状态冲突。
 :::
 
-## 自己动手
+## 0、空值和缺字段也有区别
 
-在 PyCharm 运行上面的 `batch_contract.py`，再测试缺字段、`null` 和合法的 `0`。若本机同时运行了 Java 与 Python，也可以在 IDEA 的 HTTP Client 中发送第一段请求，分别把分钟填成字符串和整数。
-
-::: details 展开参考解法与验收结果
-在脚本末尾追加以下输入。
-
-```python
-inspect('{"orders":["A17"]}')
-inspect('{"orders":["A17"],"minute":null}')
-inspect('{"orders":["A17"],"minute":0}')
-```
-
-依次预期 `('minute',) missing`、`('minute',) int_type` 和 `{'orders': ['A17'], 'minute': 0}`。网络实验在身份和请求头均正确且幂等键未被其他请求占用时，字符串输入返回 422，合法整数输入得到 202。
-:::
+第 0 分钟表示刚扣款，满足 `ge=0`。`null` 是显式给了一个空值，严格整数校验返回 `int_type`。整个 `minute` 字段没出现时，没有默认值可用，报的是 `missing`。这也是 Java 示例用 `Integer` 保留缺值信息的原因。
 
 **Java 与 Python 混合 AI 应用架构** · [本篇目录](../catalog#hybrid) · [实验环境与复现](../reference#hybrid)
 

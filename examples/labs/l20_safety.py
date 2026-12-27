@@ -6,7 +6,9 @@ class Read(BaseModel):
     doc_id: int = Field(gt=0)
 
 
-def dispatch(identity, selected, args):
+def dispatch(identity, selected, args, name="read_document"):
+    if name != "read_document":
+        return "未知工具"
     try:
         read = Read.model_validate(args)
     except ValidationError:
@@ -17,6 +19,7 @@ def dispatch(identity, selected, args):
     return docs.get((identity, read.doc_id), "无可见记录")
 
 
+print(dispatch("alice", 7, {"doc_id": 7}, name="delete_document"))
 print(dispatch("alice", 7, {"doc_id": 8, "owner": "bob"}))
 print(dispatch("alice", 7, {"doc_id": 8}))
 print(dispatch("alice", 8, {"doc_id": 8}))

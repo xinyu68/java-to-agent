@@ -57,33 +57,25 @@ Java 对象 Report[orderId=A17, state=EMPTY]
 
 把 Schema 放进提示词属于格式引导。供应商提供的原生结构化输出可能支持更强的生成约束，需要查具体模型和字段支持范围。两种做法都没有把数据库里的真实订单绑定到报告上。
 
-::: details 自测 · 为什么 unknown 不能自动等价成 empty？
+::: details 为什么 unknown 不能自动等价成 empty？
 业务超时意味着证据不足，查空意味着本次成功查询没有记录。两者会触发不同的后续处理。如果都映射成查空，短时服务异常就可能批量制造错误工单。
 :::
 
-::: details 面试追问 · 转换异常可以统一重试三次吗？
+::: details 转换异常可以统一重试三次吗？
 先区分可恢复的截断和固定的契约冲突。重复投递不兼容的类型会持续失败。订单错配还要检查是否存在跨用户问题，不能把它当成普通格式错误吞掉。
 :::
 
-## 自己动手
+## 相同订单号的两次失败，分别停在哪里
 
-在 IntelliJ IDEA 运行 `StructuredTest`，核对正常、错单和缺字段三个分支。再添加 T30 的反例，要求 JSON 合法、订单号正确，但状态和证据冲突。让测试断言失败发生在业务核对阶段。
+假设原始证据是 `A17 / EMPTY`。`StructuredTest` 让下面三份模型文本都走一遍真正的转换器，观察最早失败的那一步。
 
-::: details 展开参考解法与验收结果
-```java
-@Test
-void timeoutCannotBecomeEmpty() {
-    String json = """
-            {"orderId":"T30","state":"EMPTY"}
-            """;
-    var failure = assertThrows(IllegalStateException.class,
-            () -> check("T30", State.UNKNOWN, json));
-    assertEquals("evidence_conflict", failure.getMessage());
-}
-```
+| 文本 | 能构造 Report 吗 | 接下来的判断 |
+|---|---|---|
+| `{"orderId":"A17"}` | 不能 | 状态为 null，最内层异常是 `invalid_report` |
+| `{"orderId":"A17","state":"SENT"}` | 能 | 编号吻合，状态与 EMPTY 冲突，`evidence_conflict` |
+| `{"orderId":"A17","state":"EMPTY"}` | 能 | 编号和状态都与证据相符 |
 
-把 JSON 的 `EMPTY` 换成 `UNKNOWN` 后，调用应成功返回对象。此时要把“预期异常”的断言换成正常的结果断言。
-:::
+第一种错误可能被 JSON 库包装，所以测试顺着 `getCause()` 找到真正拒绝对象的构造器。第二种错误在转换完成后才出现。重试格式解析不能修复一条与事实相反的状态，报告必须停在业务比较这一步。
 
 延伸阅读 · [Spring AI 输出转换器](https://docs.spring.io/spring-ai/reference/api/structured-output-converter.html) · [第四篇的业务校验](../llm/validation)
 

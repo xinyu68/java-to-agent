@@ -205,6 +205,7 @@
             <div class="stack">
               <section class="card">
                 <div class="card-head"><h2>执行轨迹</h2><small>本次任务 · {{ steps.length }} 个事件</small></div>
+                <p v-if="runningTask" class="mono" style="overflow-wrap:anywhere">任务编号 {{ runningTask }}</p>
                 <ol class="steps" v-if="steps.length" aria-live="polite">
                   <li v-for="(step,i) in steps" :key="i"><span>{{ i+1 }}</span>{{ describe(step) }}<code>{{ step }}</code></li>
                 </ol>
@@ -362,7 +363,7 @@
             <div class="inline metrics">
               <span>总任务 <b>{{ tasks.length }}</b></span>
               <span>最慢排查 <b>{{ timeText(slowest) }}</b></span>
-              <span>已知用量 <b>{{ fmt(tokenCount) }} tokens</b></span>
+              <span>已知用量 <b>{{ fmt(tokenCount) }} tokens</b><small v-if="incomplete"> · {{ incomplete }} 份未核清</small></span>
               <span>降级任务 <b>{{ tasks.filter(t => t.model === 'fallback').length }}</b></span>
             </div>
             <div class="table-wrap" v-if="items.length">
@@ -392,8 +393,17 @@
               <p class="summary">{{ trace.summary }}</p>
               <dl>
                 <dt>任务编号</dt><dd class="mono">{{ trace.task_id }}</dd>
+                <template v-if="trace.trace_id">
+                  <dt>链路编号</dt><dd class="mono">{{ trace.trace_id }}</dd>
+                </template>
+                <template v-if="trace.diagnostics?.length">
+                  <dt>调用诊断</dt><dd>{{ trace.diagnostics.join(' → ') }}</dd>
+                </template>
                 <dt>读取工具</dt><dd>{{ trace.tools.join(' → ') || '无' }}</dd>
-                <dt>模型请求</dt><dd>{{ trace.attempts }} 次 · {{ fmt(trace.tokens) }} tokens</dd>
+                <dt>模型请求</dt><dd>{{ trace.attempts }} 次 · 已知 {{ fmt(trace.known_tokens ?? trace.tokens) }} tokens</dd>
+                <template v-if="trace.tokens == null">
+                  <dt>完整用量</dt><dd>未核清<span v-if="trace.unknown_attempts"> · {{ trace.unknown_attempts }} 次未知</span></dd>
+                </template>
                 <dt>流水证据</dt><dd>{{ trace.evidence.join(' · ') || '无' }}</dd>
                 <dt>复核意见</dt><dd>{{ trace.note || '—' }}</dd>
               </dl>

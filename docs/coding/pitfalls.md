@@ -18,7 +18,7 @@ Page firstPage(String owner, int limit) {
 
 ## Python 中换一种写法，仍可能共享同一份数据
 
-把下面的脚本放进 PyCharm，一次运行内先后调用两次。
+下面两次调用在同一进程里发生，第二次换了用户。
 
 ```python [shared_state.py]
 def collect(owner, rows, output=[]):
@@ -41,12 +41,21 @@ True
 
 默认参数表达式在函数定义时求值。第二次调用沿用第一次的列表，之前返回给调用者的对象也被修改了。若需要支持外部传入容器，用 `output=None` 加 `if output is None: output = []`。这个需求只要每次创建一份新列表即可。
 
-```python
+```python [separate_lists.py]
 def collect(owner, rows):
     return [row["id"] for row in rows if row["owner"] == owner]
+
+rows = [{"id": "03", "owner": "alice"}, {"id": "04", "owner": "bob"}]
+first = collect("alice", rows)
+second = collect("bob", rows)
+print(first, second, first is second)
 ```
 
-把改动放在测试数据之前，输出应依次变成 `['03']`、`['04']` 和 `False`。两段错误实现的语言不同，审查问题相同，**这份状态由谁创建、跨越了哪些请求、什么时候失效？**
+```text
+['03'] ['04'] False
+```
+
+新列表只属于这次调用。Java 的共享缓存与 Python 的默认参数都需要回答同一个问题，**这份状态由谁创建、跨越了哪些请求、什么时候失效？**
 
 ## 跨越事务和异步边界时再问四次
 
@@ -70,37 +79,49 @@ def collect(owner, rows):
 
 如果助手只提交一组并发测试，看有没有单线程对照组。若单线程就出错，增加锁和调整线程数都没有抓住这个反例的根因。
 
-::: details 自测 · 每条 SQL 都带 owner 条件，为什么还可能把数据给错用户？
+::: details 每条 SQL 都带 owner 条件，为什么还可能把数据给错用户？
 缓存命中时 SQL 可能不会执行。即便 SQL 本身正确，结果被放入共享列表、复用的响应对象或范围过宽的缓存后，仍可能在返回之前混入别人的记录。
 :::
 
-::: details 面试追问 · 把数据库调用放进 asyncio.to_thread 就一定够吗？
+::: details 把数据库调用放进 asyncio.to_thread 就一定够吗？
 还得核对连接或会话是否可以跨线程使用，是否应该在线程内部创建、关闭，线程池是否有界，以及请求取消后已开始的同步调用会如何结束。它能把阻塞工作移出事件循环，但不会自动撤销已提交的写入。
 :::
 
-## 自己动手
+## 缓存键有了用户，为什么还会重复第一页
 
-先不用 AI，把错误缓存缩小成一个 Python 字典实验。交换访问者先后顺序，确认谁先访问，另一位就会读到谁的答案。然后只改键，让旧测试从失败变成通过。
+Alice 两次请求的 `limit` 都是 2。第一页没有游标，第二页从尾号 02 之后开始。如果键只有 `("alice", 2)`，第一次写入的结果就会被第二次拿走。如果先请求续页，错误会倒过来。
 
-::: details 参考解法与验收
-```python [scope_test.py]
-def check(order):
-    data = {"alice": ("03", "02"), "bob": ("04",)}
-    cache = {}
-    for owner in order:
-        limit = 2
-        key = (owner, limit)
-        if key not in cache:
-            cache[key] = data[owner][:limit]
-        assert cache[key] == data[owner][:limit]
-
-check(["alice", "bob"])
-check(["bob", "alice"])
-print("两个方向都通过")
+```python [cache_order.py]
+pages = {None: ("03", "02"), "02": ("01",)}
+for order in ((None, "02"), ("02", None)):
+    for scoped in (False, True):
+        cache = {}
+        for cursor in order:
+            key = ("alice", 2, cursor) if scoped else ("alice", 2)
+            if key not in cache:
+                cache[key] = pages[cursor]
+        print(order, scoped, list(cache.values()))
 ```
 
-将 `key = (owner, limit)` 临时改成 `key = limit`，第二个用户的断言会失败。修复后应看到“两个方向都通过”。实验只覆盖单租户的静态首页，不能作为真实缓存的一整套设计。
+```text
+(None, '02') False [('03', '02')]
+(None, '02') True [('03', '02'), ('01',)]
+('02', None) False [('01',)]
+('02', None) True [('01',), ('03', '02')]
+```
+
+`False` 两行都只存了一份值，先查哪页就永远看到哪页。`True` 各存两份。为排除预先准备好的 `pages` 刚好写对的可能，配套测试也用真实查询取数，每次换顺序前清空缓存。下面按**首页、续页**固定顺序打印。
+
+```text [verify_history_paths.py 的查询结果]
+先取 首页 ('03', '02') ('01',)
+先取 续页 ('03', '02') ('01',)
+```
+
+::: details 从 SQLite 读取后再写缓存的代码
+<<< @/../examples/verify_history_paths.py#cache
 :::
+
+这组键只覆盖当前课堂输入。若同一用户可以切换租户、筛选状态或权限，结果还会受其他条件和失效策略影响。
 
 **AI Code Review 与自动化测试** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)
 

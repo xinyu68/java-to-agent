@@ -12,6 +12,7 @@ async def check(channel, transport):
         names = await discover(client)
         assert "query_delivery" in names
         assert await read(client, "query_delivery", "A17") == "empty"
+        assert await read(client, "query_delivery", "D20") == "sent"
         for args in ({"order_id": "bad"}, {"order_id": "A17", "owner": "bob"},
                      {"order_id": "B01"}):
             reply = await client.call_tool("query_delivery", args)

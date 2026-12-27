@@ -68,11 +68,9 @@ ToolCallbackProvider deliveryProvider() {
 
 权限校验仍由 8021 执行。即使工具调用参数中带了其他人的名字，客户端也不能用它切换身份。正式多用户应用要在 MCP 接入处认证调用者，通过受控授权把身份传到业务端，不能沿用这里的固定口令。
 
-## 两个 Java 进程如何验收
+## 能列出工具，为什么第一次查询仍会失败
 
-1. 在 IDEA 先运行 `hybrid/business` 的 `BusinessApplication.main`，确认业务端口 8021 可用。
-2. 再运行 `hybrid/ai` 的 `AiApplication.main`，确认 8022 已监听，启动日志应有 `Registered tools: 1`。端口启动成功只能说明进程在监听。
-3. 在 PyCharm 使用配套 Python 3.12 环境运行 `verify_hybrid_mcp.py`。它用 `mode="legacy"` 建立兼容握手，先列出工具，再对四个样本分别核对订单号和状态。前五行关键输出如下。
+`verify_hybrid_mcp.py` 从 8022 发现工具，调用时工具才会向 8021 请求发放事实。下方是两个 Java 服务均已就绪时的前五行输出。
 
 ```text
 query_delivery ['order_id']
@@ -84,20 +82,23 @@ B01 not_found
 
 若工具名存在但调用失败，先查 8021 的监听、课堂身份和接口路径。若返回参数名是 `arg0`，检查 Java 编译器的参数名保留设置，重新用 Maven 导入并编译。直接在浏览器地址栏输入 `/mcp` 不能完成工具发现，按[下一章的 Python 客户端](./mcp-client)逐层检查握手、契约和结果。
 
-::: details 自测 · 业务 HTTP 返回 200 且状态为 timeout，可以说 MCP 调用超时了吗？
+::: details 业务 HTTP 返回 200 且状态为 timeout，可以说 MCP 调用超时了吗？
 不能。此时工具已经成功拿到一份业务证据，只是证据表明发放状态未知。连接 8021 失败与等待 8022 响应超过客户端截止时间都是另外的故障。
 :::
 
-::: details 面试追问 · 为什么选择独立进程？
+::: details 为什么选择独立进程？
 已有 Java 8 业务服务继续提供稳定 HTTP 契约，新服务独立采用 JDK 21 和 Spring AI。代价是多一跳网络、额外启动与观测工作。如果只有单个固定调用者，直接接 HTTP 也可以更简单。
 :::
 
-## 自己动手
+## 只让 8022 工作时发生了什么
 
-保留 8022，暂时只停止自己的 8021 教学服务。重新运行 `verify_hybrid_mcp.py`，判断会先丢失工具列表，还是先在调用阶段失败。实验后恢复 8021，再跑一遍。
+第二次本机验证保留 MCP 服务，给业务服务端口预留地址但不监听。客户端仍能发现 `query_delivery`，也能读到参数类型。第一次查 A17 时，回复的 `is_error` 为真。回复里虽然带有文本块，那是工具失败信息，不能拿来当 `empty`。
 
-::: details 展开参考解法与验收结果
-工具注册和发现不依赖业务查询，因此仍然能看到 `query_delivery` 和 `order_id`。第一个 A17 调用就无法获得有效结果，脚本应在调用或校验阶段失败。恢复服务后，四个订单的结果应与表格一致。若连工具名都没有显示，先确认停止的是哪个进程。
+这两次结果分别说明工具描述是否可用，以及工具背后的业务能否完成请求。只监控注册工具数量，发现不了后一个故障。
+
+::: details 可选复现 · 两套 Java 工程的关系
+
+IDEA 分别打开 `hybrid/business` 和 `hybrid/ai`。业务工程用 JDK 8 启动 `BusinessApplication`，MCP 工程用 JDK 21 启动 `AiApplication`。两个端口都开始监听后，在 PyCharm 运行 `verify_hybrid_mcp.py` 即可得到完整链路。验证脚本只发起合成订单的读取请求。
 :::
 
 延伸阅读 · [Spring AI 1.1 MCP Server Starter](https://docs.spring.io/spring-ai/reference/1.1/api/mcp/mcp-server-boot-starter-docs.html) · [第七篇 Streamable HTTP](../mcp/http)

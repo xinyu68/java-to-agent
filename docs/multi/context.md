@@ -52,11 +52,11 @@ reviewer {'order': 'A17', 'facts': {'kind': '普通', 'payment': 'paid', 'delive
 
 **过滤工具描述和后端授权要分别落实。** 如果应用收到一个不在评审员工具清单里的动作，执行器仍需拒绝。若必须分析用户备注，把它当作待核实的材料，不能让一句备注覆盖受信任的规则或批准写操作。
 
-::: details 自测 · 评审员没有拿到 rule 字段，可以把它当作“没有任何适用条款”吗？
+::: details 评审员没有拿到 rule 字段，可以把它当作“没有任何适用条款”吗？
 不能。目前只能说明这份视图里没有相关证据。原始查询可能尚未进行，可能超时，也可能被投影逻辑过滤。回看执行轨迹才能区分。
 :::
 
-::: details 面试追问 · 同一订单有两次不同的查询结果，字典推导能直接使用吗？
+::: details 同一订单有两次不同的查询结果，字典推导能直接使用吗？
 本例假设每个字段只有一个有效值。字典重复赋值会保留最后遍历到的值，网络到达顺序与业务时间可能不同。应先根据来源和采集时间去重，有矛盾时保留冲突并要求核实。
 :::
 
@@ -78,25 +78,30 @@ reviewer {'order': 'A17', 'facts': {'kind': '普通', 'payment': 'paid', 'delive
 
 这份输入能检查结论与字段是否一致。若要独立检查宽限期，还缺付款时刻与可核实的 A1 正文。补上这两项即可，无需附上整段客服聊天。若当前角色没有权限读取，交接结果应说明证据不足。
 
-::: details 自测 · 脚本的 reviewer 没有任何工具，能直接当作权限保障吗？
+::: details 脚本的 reviewer 没有任何工具，能直接当作权限保障吗？
 不能。它只能说明此次请求没展示动作。还要在执行器和数据源验证角色，并检查上下文里是否提前塞进了不应展示的字段。检查传给模型的实际消息比检查最终答案更早发现泄露。
 :::
 
-## 自己动手
+## 同一字段出现在两笔订单里
 
-在 PyCharm 中运行 `multi_labs/u05_context.py`。将两条已审核的规则编号分别加入 A17、T30 的记录，验证角色和订单两个维度的过滤。
-
-::: details 展开参考解法与验收结果
-在主程序的循环前加入以下代码。这里用 `A6` 表示另一笔调查的故障说明，专门测试内容隔离。
+规则字段也要经过两道筛选。这里保留三条输入，逐条看它们能否进入 A17 的上下文。
 
 ```python
-ROWS.extend([("A17", "rule", "A1"), ("T30", "rule", "A6")])
-assert context("reviewer", "A17", ROWS)["facts"]["rule"] == "A1"
-assert "rule" not in context("investigator", "A17", ROWS)["facts"]
+rows = [("A17", "rule", "A1"), ("T30", "rule", "A6"), ("A17", "delivery", "empty")]
+for role, allowed in [("investigator", {"delivery"}), ("reviewer", {"delivery", "rule"})]:
+    facts = {}
+    for order, field, value in rows:
+        if order == "A17" and field in allowed:
+            facts[field] = value
+    print(role, facts)
 ```
 
-只有评审员收到 A1。三行输出都不能包含 A6。如果 A6 覆盖了 A1，检查是否漏掉 `oid == order` 条件。
-:::
+```text
+investigator {'delivery': 'empty'}
+reviewer {'rule': 'A1', 'delivery': 'empty'}
+```
+
+A6 是专门放进另一笔调查的标记。只按字段过滤，A6 就会覆盖 A1。只按订单过滤，调查员也会看到无需使用的规则。两道检查同时通过，才写入本次视图。
 
 **上下文工程与 Skills** · [本篇目录](../catalog#multi) · [实验环境与复现](../reference#multi)
 

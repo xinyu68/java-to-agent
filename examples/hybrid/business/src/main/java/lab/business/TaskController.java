@@ -74,10 +74,8 @@ public class TaskController {
         if (!uid.equals(task.path("task_id").asText())) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY);
         }
-        if ("SUCCEEDED".equals(task.path("status").asText()) && task.path("receipts").size() > 0) {
-            return reserved;
-        }
-        if (!"APPROVING".equals(task.path("status").asText())) {
+        boolean completed = "SUCCEEDED".equals(task.path("status").asText());
+        if (!completed && !"APPROVING".equals(task.path("status").asText())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
         List<String> orders = new ArrayList<>();
@@ -92,6 +90,22 @@ public class TaskController {
         }
         if (orders.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
+        JsonNode proofs = task.path("receipts");
+        if (!proofs.isMissingNode() && !proofs.isArray()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
+        if (completed || proofs.size() > 0) {
+            List<String> pending = new ArrayList<>();
+            for (JsonNode proof : proofs) {
+                pending.add(proof.textValue());
+            }
+            if (!tickets.matches(owner, uid, orders, pending)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT);
+            }
+            if (completed) {
+                return reserved;
+            }
         }
         List<String> receipts = new ArrayList<>();
         for (String order : orders) {

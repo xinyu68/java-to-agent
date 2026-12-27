@@ -38,6 +38,7 @@ const states = { WAITING_REVIEW: '待复核', DONE: '已完成', REVIEWED: '已�
 const models = { live: '在线模型', offline: '离线', fallback: '降级' }
 const labels = {
   ...states, account: '读取账户流水', business: '读取业务流水', rules: '检索有效条款',
+  visibility: '补查可见时间规则',
   business_unknown: '业务侧状态未知', missing_rule: '未命中适用规则',
 }
 function describe(step) {
@@ -72,8 +73,8 @@ async function request(url, opts) { return (await checked(url, opts)).json() }
 async function readReport(input, onStep) {
   const response = await checked('/api/stream', post(input))
   const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let pending = '', report = null
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let pending = '', report = null, task = '', lastStep = ''
   while (true) {
     const { done, value } = await reader.read()
     pending += decoder.decode(value, { stream: !done })
@@ -83,8 +84,19 @@ async function readReport(input, onStep) {
       if (!line.trim()) continue
       const event = JSON.parse(line)
       if (event.error) throw new Error(event.error)
-      if (event.step) onStep(event.step)
-      if (event.result) report = event.result
+      if (report) throw new Error('报告之后出现了多余事件')
+      if (event.step && !event.result) {
+        if (!event.task_id || (task && task !== event.task_id)) throw new Error('进度任务号错配')
+        task = event.task_id
+        lastStep = event.step
+        onStep(lastStep, task)
+      } else if (!event.step && event.result && task && event.result.task_id === task &&
+                 ['DONE', 'WAITING_REVIEW'].includes(lastStep) && event.result.state === lastStep &&
+                 event.result.status && Array.isArray(event.result.evidence)) {
+        report = event.result
+      } else {
+        throw new Error('进度和报告不一致')
+      }
     }
     if (done) break
   }
@@ -156,6 +168,7 @@ const app = createApp({
 
     const ask = ref({ order: 'REC-017', at: '10:05', mode: 'agent', question: '已经扣减，为什么还没有到账？', fault: '' })
     const steps = ref([]), result = ref(null), selected = ref(null)
+    const runningTask = ref('')
     const reviewNote = ref(''), ticketId = ref('')
     const ticket = computed(() => waiting.value.find(t => t.task_id === ticketId.value) || waiting.value[0])
     watch(() => ticket.value?.task_id, () => { reviewNote.value = '' })
@@ -167,7 +180,8 @@ const app = createApp({
     const analysis = computed(() => scores.value[chosen.value])
     const trace = computed(() => tasks.value.find(t => t.task_id === selected.value) || items.value[0])
     const slowest = computed(() => Math.max(0, ...tasks.value.map(t => t.elapsed_ms)))
-    const tokenCount = computed(() => tasks.value.reduce((n, t) => n + (t.tokens || 0), 0))
+    const tokenCount = computed(() => tasks.value.reduce((n, t) => n + (t.known_tokens ?? t.tokens ?? 0), 0))
+    const incomplete = computed(() => tasks.value.filter(t => t.tokens == null).length)
 
     async function perform(label, job) {
       if (busy.value) return
@@ -235,6 +249,7 @@ const app = createApp({
       go('agent')
       ask.value = { order, at: time, mode: 'agent', question: '请核对两侧流水并解释差异。', fault: '' }
       steps.value = []
+      runningTask.value = ''
       result.value = null
     }
     function inspect(id) {
@@ -246,8 +261,12 @@ const app = createApp({
     function investigate() {
       return perform('排查中', async () => {
         steps.value = []
+        runningTask.value = ''
         result.value = null
-        result.value = await readReport(ask.value, step => steps.value.push(step))
+        result.value = await readReport(ask.value, (step, id) => {
+          runningTask.value = id
+          steps.value.push(step)
+        })
         tasks.value = await request('/api/tasks')
       })
     }
@@ -303,9 +322,9 @@ const app = createApp({
     return {
       pages, page, navOpen, title, health, describe, statusLabels, colors, modes, states, models, busy, error, success, ready,
       at, asOf, batch, tasks, stats, counts, waiting, incidents, breakdown, donut, bars, maxCents,
-      search, filter, side, file, filtered, n, pageCount, items, ask, steps, result,
+      search, filter, side, file, filtered, n, pageCount, items, ask, steps, result, runningTask,
       reviewNote, ticket, ticketId, options, clauses, editing, draft,
-      split, scores, chosen, analysis, selected, trace, slowest, tokenCount, pathFor, fmt, timeText, signed,
+      split, scores, chosen, analysis, selected, trace, slowest, tokenCount, incomplete, pathFor, fmt, timeText, signed,
       perform, go, prepare, inspect, refresh, importCsv, downloadCsv, investigate, review, resume,
       searchRules, addRule, evaluate,
     }

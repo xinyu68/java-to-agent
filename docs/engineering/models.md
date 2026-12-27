@@ -1,30 +1,149 @@
 # Pydantic 模型与字段
 
-上游发来 `{"title":"  检索  ","pages":"3"}`。你需要决定哪些输入可以被规范化，哪些必须拒绝。普通类型注解提供静态提示，Pydantic 在创建模型时实际执行解析与校验。
+一份文档有 3 页。接口传来的却是 `"3"`，带引号的字符串。如果要算两份文档一共多少页，一行乘法就能暴露问题。
+
+```python
+data = {"title": "检索", "pages": "3"}
+print(data["pages"] * 2)
+print(data["pages"])
+```
+
+```text
+33
+3
+```
+
+单看第二行，很难发现问题。`print` 展示字符串时省去了引号。第一行的 `* 2` 却是把字符串重复两次，所以得到了 `"33"`。
+
+可以在做乘法时写 `int(data["pages"])`。但如果统计、计费、导出都需要页数，最好让文档刚进入程序时就拥有一个确定的整数页数。Pydantic 可以负责这一步。
 
 ## 对照请求 DTO
 
-::: code-group
+下面的代码使用上一页介绍的 Python 环境中的 `pydantic` 2.x。它是第三方库。这里暂时只用其中的一个类 `BaseModel`。
 
-<<< @/../examples/engineering/e04_models.py [engineering/e04_models.py]
+- `class Document(BaseModel):` 声明一个叫 `Document` 的类。括号里是父类，`Document` 从它继承了读取数据的方法。
+- `title: str` 和 `pages: int` 是两个带类型注解的字段。普通 Python 类里的注解主要表达意图。`BaseModel` 会读取这些注解，生成运行时的解析和校验规则。
+- `Document.model_validate(data)` 接收一个字典。成功时返回一个 `Document` 对象，所以可以用 `doc.pages` 取页数。
 
-```java [Java · Bean Validation 字段]
-@NotBlank
-@Size(max = 80)
-private String title;
+```python
+from pydantic import BaseModel
 
-@NotNull
-@Min(1)
-private Integer pages;
+
+class Document(BaseModel):
+    title: str
+    pages: int
+
+
+data = {"title": "检索", "pages": "3"}
+doc = Document.model_validate(data)
+
+print(doc.title, doc.pages * 2)
+print(repr(data["pages"]), repr(doc.pages))
 ```
 
-:::
+```text
+检索 6
+'3' 3
+```
 
-Java 片段只展示约束。Python 例子还定义了清理空白、处理额外字段的策略。`model_validate` 从字典解析对象。成功后 `doc.pages` 是整数 3。Pydantic 默认允许部分安全转换，不能根据注解就推断严格拒绝字符串。
+`repr` 保留了字符串的引号。左边的 `'3'` 仍在原字典里，右边的 `3` 来自新对象。这种转换允许上游继续传可解析的数字字符串，后面的计算可以直接使用整数。
+
+熟悉 Spring 的话，可以把这一段理解为一次请求绑定。Java 里通常由 Jackson 把请求体转为 DTO，再由 Bean Validation 检查限制。这里一个 `model_validate` 调用就能完成解析和约束检查，普通脚本也能调用它。
 
 ## 一次模型创建到底做了什么
 
-两个调用分别走成功和失败分支，整个程序依次打印以下四行。
+输入可能早就拆成了变量，也可能还是一整段 JSON 文本。入口的选择取决于**手里的数据长什么样**。
+
+```python
+from pydantic import BaseModel
+
+
+class Document(BaseModel):
+    pages: int
+
+
+row = {"pages": "3"}
+text = '{"pages":"3"}'
+
+print(Document(pages="3").pages)
+print(Document.model_validate(row).pages)
+print(Document.model_validate_json(text).pages)
+```
+
+```text
+3
+3
+3
+```
+
+第一行调用构造方法，字段名直接写在参数里。已有字典时，`Document(**row)` 也能把它展开成命名参数。第二行直接传字典。第三行的外层单引号表示 Python 字符串，里面才是 JSON，`model_validate_json` 会先解析文本。如果把这段字符串直接传给 `Document.model_validate`，它将因拿到的输入结构不对而报错。
+
+这三次创建都经过了 `int` 的规则。假如传来 `"三"`，解析会失败，程序拿不到一个页数为 `"三"` 的文档对象。
+
+## 必填、可空和默认值
+
+文档还可以有来源。上游省略 `source` 与明确提交 `"source": null` 是两种请求，后者解析为 Python 的 `None`。设计字段时要分开考虑两个问题。
+
+1. **这个键能不能省略？** 看有没有默认值或生成默认值的函数。
+2. **给了这个键，值能不能是 `None`？** 看类型里是否允许 `None`。
+
+| 字段声明 | 省略键 | 传入 `None` | 传入 `"手册"` |
+| --- | --- | --- | --- |
+| `source: str` | 缺失 | 类型错误 | 通过 |
+| `source: str \| None` | 缺失 | 通过 | 通过 |
+| `source: str \| None = None` | 默认 `None` | 通过 | 通过 |
+| `source: str = "内部"` | 默认 `"内部"` | 类型错误 | 通过 |
+
+下面比较中间两行。`ValidationError` 是 Pydantic 在输入不合规时抛出的异常。`exc.errors()` 给出错误列表，`[0]` 取第一项，`["type"]` 取错误的类别。
+
+```python
+from pydantic import BaseModel, ValidationError
+
+
+class Required(BaseModel):
+    source: str | None
+
+
+class OptionalSource(BaseModel):
+    source: str | None = None
+
+
+try:
+    Required.model_validate({})
+except ValidationError as exc:
+    print(exc.errors()[0]["type"])
+
+print(Required(source=None).source)
+print(OptionalSource().source)
+print(OptionalSource(source="手册").source)
+```
+
+```text
+missing
+None
+None
+手册
+```
+
+`Required` 适合需要调用方明确表态的场合，即使暂时没有来源也得说一声。`OptionalSource` 允许调用方完全省去这个键。空字符串 `""` 又是另一种情况，类型上仍是字符串，单凭 `str` 拦不住空标题。
+
+## 给字段加上业务限制
+
+`Field(...)` 负责描述单个字段的额外规则。`ConfigDict(...)` 生成整份模型的配置，放在 Pydantic 识别的类属性 `model_config` 上。
+
+| 写法 | 这份文档的规则 |
+| --- | --- |
+| `str_strip_whitespace=True` | 去掉字符串两端的空白，再检查长度 |
+| `Field(min_length=1, max_length=80)` | 标题至少 1 个字符，最多 80 个 |
+| `Field(ge=1)` | `ge` 指大于或等于，页数从 1 开始 |
+| `extra="forbid"` | 遇到未声明的键就报错，默认行为会忽略多余的键 |
+| `Field(default_factory=list)` | 缺少标签时调用 `list()`，为这份文档生成一个空列表 |
+
+`default_factory` 要接收一个能被调用的对象。这里写 `list` 是把创建列表的办法交给 Pydantic。`list()` 已经产生了列表，不能再当作函数来调用。前两个 `Field` 里只写了限制，没有提供默认值，所以标题和页数仍然必填。
+
+下面第一份输入有多余的空格，第二份同时有空标题、零页和一个意外的键。`type(doc.pages).__name__` 读取实际类型的名字。
+
+<<< @/../examples/engineering/e04_models.py [engineering/e04_models.py]
 
 ```text
 检索 3 int
@@ -33,62 +152,59 @@ Java 片段只展示约束。Python 例子还定义了清理空白、处理额�
 ('typo',) extra_forbidden
 ```
 
-第二次输入里的空格被清理成空串，页数 0 小于下限，额外的 `typo` 违反白名单。三个问题都收进同一个 `ValidationError`，所以一次提交可以反馈三处错误。
+## 读错误的三个字段
 
-再单看第一次成功创建的 `doc`，下面四行能区分输入、对象和输出。
+第二次调用只抛出一个 `ValidationError`，其中却有三条错误。比如第一条可以这样读。
+
+- `loc` 给出出错的位置。`('title',)` 是只有一个元素的元组，指向字段 `title`。
+- `type` 给出错误类别。`string_too_short` 意味着空格被去掉之后，标题的长度小于 1。
+- `msg` 是人读的解释，比如字符串至少要有 1 个字符。程序判断错误分支时，使用 `type` 会比匹配一整句提示更直接。
+
+错误详情里还可能含有原始输入。记录日志时可以提取位置和类别，避免把整段上传内容写出来。
+
+## 什么情况下拒绝数字字符串
+
+报表导入可以容忍 `"3"`，内部接口可能约定只能传真正的整数。给某一个字段加上 `strict=True`，就能单独收紧它的输入规则。
 
 ```python
-print(doc.title, repr(doc.source), doc.tags)
-print(doc.model_dump())
-print(doc.model_dump_json())
-print(doc.model_fields_set)
+from pydantic import BaseModel, Field, ValidationError
+
+
+class PageCount(BaseModel):
+    pages: int = Field(strict=True, ge=1)
+
+
+for value in (3, "3", True, 0):
+    try:
+        item = PageCount(pages=value)
+    except ValidationError as exc:
+        print(repr(value), exc.errors()[0]["type"])
+    else:
+        print(repr(value), "通过")
 ```
 
 ```text
-检索 None []
-{'title': '检索', 'pages': 3, 'source': None, 'tags': []}
-{"title":"检索","pages":3,"source":null,"tags":[]}
-{'title', 'pages'}
+3 通过
+'3' int_type
+True int_type
+0 greater_than_equal
 ```
 
-空白已经被清理，`source` 和 `tags` 补上了默认值。最后一行集合只包含 `title`、`pages`，说明调用者并没有显式提交另外两个字段。集合的显示顺序无需固定。
-
-如果输入来自 JSON 文件，拿到的是一整段 JSON 文本。这个时候可以直接从字符串创建同样的对象。
-
-```python
-again = DocumentIn.model_validate_json('{"title":"检索","pages":3}')
-assert again == doc
-```
-
-`DocumentIn(**data)` 适合按字段调用构造函数，`model_validate(data)` 适合入口已经拿到字典的情形，`model_validate_json(text)` 适合拿到 JSON 文本或字节。把 JSON 字符串原样交给 `model_validate` 会因输入结构不对而失败。
-
-## 必填、可空和默认值
-
-| 字段声明 | 缺少键 | 显式给 null |
-|---|---|---|
-| `source: str` | 报错 | 报错 |
-| `source: str \| None` | 报错 | 接受 |
-| `source: str \| None = None` | 使用默认值 | 接受 |
-
-`Field(default_factory=list)` 在缺少键时为该对象创建新列表。`extra="forbid"` 防止字段名拼错后悄悄被忽略。`str_strip_whitespace=True` 在检查标题长度前清理空白，因此只有空格的标题也会失败。
+`True` 在 Python 的一些数字计算里能当作 1 用，严格的整数字段会拒绝它。`0` 的类型正确，失败在页数下限。看到这两类错误，排查方向就很清楚了。
 
 ## 升级文档模型，让旧记录继续可读
 
-现在要为标题加多个别名。磁盘上的旧记录只有 `{"title":"A","pages":1}`。老数据不能停机改造，新接口也要接受清空别名的请求。先约定三种不同的输入。
+搜索功能新增了文档别名 `aliases`，例如 `["使用手册", "快速上手"]`。这是一个实际保存的列表字段。旧数据里完全没有这个键。给它一个空列表作为默认值，旧记录就能读进来了。
 
-| 输入 | 读取时 | 将来作为编辑请求时 |
-|---|---|---|
-| 缺少 `aliases` | 提供一份新的空列表 | 不改旧别名 |
-| `"aliases":[]` | 接受空列表 | 主动清空 |
-| `"aliases":null` | 违反列表类型，报错 | 拒绝 |
+那怎么区分“旧记录没写别名”和“作者明确清空了别名”？这里用到三个成员。
 
-在 PyCharm 里建 `e04_models.py`，复制本页开头的 Python 代码。再在同一目录建 `e04b_aliases.py`。先自己写 `class DocumentV2(DocumentIn)`，只增加一个字段。`DocumentIn` 的标题、页数和额外字段策略会被继承。分别在另外两条输入上试一下，预判哪些字段会出现在 `model_fields_set` 里。
+- `doc.model_fields_set` 是一组显式设置过的字段名。刚创建完模型时，用 `"aliases" in doc.model_fields_set` 判断输入是否给了这个字段。
+- `doc.model_dump()` 把模型导出成字典，默认也包含自动补上的字段。
+- `doc.model_dump_json(exclude_unset=True)` 把结果导出为 JSON 文本。`exclude_unset=True` 表示跳过没有显式设置过的字段，导出字典时也可以用。
 
-::: details 参考实现 · 将旧记录读入，再写出调用方实际提供的字段
-<<< @/../examples/engineering/e04b_aliases.py [engineering/e04b_aliases.py]
-:::
+下面的 `DocumentV2` 继承了旧版的字段和配置，只增加一个字段。前半段依次读取旧记录、明确写了空列表的记录、明确写了 `null` 的记录。后半段比较两种导出方式。
 
-右键 Run 新文件，第一行是别名数组及输入是否显式包含该字段。前两次都得到 `[]`，但下一行写出的 JSON 不同。
+<<< @/../examples/engineering/e04_compat.py [engineering/e04_compat.py]
 
 ```text
 [] False
@@ -96,28 +212,24 @@ assert again == doc
 [] True
 {"title":"A","pages":1,"aliases":[]}
 ('aliases',) list_type
+True
+False
+extra_forbidden
 ```
 
-这里的 `exclude_unset=True` 让输出跳过未显式设置的字段。把它删掉再读回去，旧输入会怎样？可以在新文件的末尾追加以下实验。
+前两份文档读出来都是 `[]`，但只有第二份真的提交了 `aliases`。这和 Java DTO 给集合初始化 `new ArrayList<>()` 时有类似之处，仅靠 getter 拿到空列表，分不清是谁把它设为空。第三份传的是 `null`，它既没有省略字段，也没有给出列表，所以得到 `list_type`。
 
-```python
-old = DocumentV2(title="A", pages=1)
-for raw in (old.model_dump_json(), old.model_dump_json(exclude_unset=True)):
-    again = DocumentV2.model_validate_json(raw)
-    print("aliases" in again.model_fields_set)
-```
+后面的 `True` 和 `False` 来自**重新读取**。完整导出会把默认的 `[]` 也写进字典，新读者自然认为它被提交过。只导出显式字段则保留了缺省状态。模型创建后再给属性赋值也会影响 `model_fields_set`，所以需要保留请求原意时，应该在接收数据时就提取它。
 
-第一行输出 `True`。第一次全量导出补上默认 `aliases: []`，再读时这已经是一个真实的键。第二行输出 `False`。如果你在 Java 里曾给 DTO 的集合字段初始化 `new ArrayList<>()`，只看 getter 得到的空列表，也很难恢复提交时是否存在这个键。
-
-要特别留意两个边界。新模型能读旧记录，不保证配置了 `extra="forbid"` 的旧模型也能读含新键的记录。其次，实例创建后再给字段赋值会改变显式字段集合。需要保留提交意图时，应从刚校验过的输入模型提取差异，再交给[局部更新](./validation)逻辑。
-
-## 读错误的三个字段
-
-`loc` 是从根到错误字段的路径，`type` 是可供程序判断的错误类型，`msg` 适合临时排查。把整个错误直接写进日志可能带出原始正文，本例只展示路径和类型。
+最后一行来自旧版读者。新版能读旧数据，不代表旧版也能读新版写出的所有数据。旧版禁止多余字段，看到 `aliases` 就报错。新旧服务同时在线时，可以先让所有读者认识这个字段，再让写入方开始保存它。
 
 ## 让错误指向第几份文档的哪个字段
 
-把单份文档改成一次批量导入。顶层有一个业务日期和一个非空数组，数组中每一项都要校验标题和页数。页数来自机器接口，约定发送真正的整数。这里保留日期字符串的转换能力，单独把页数设为严格模式。
+::: details 选读 · 一次导入多份文档
+
+`items: list[Source]` 表示列表中的每一项都要按 `Source` 的规则读取。外层 `ImportBatch` 负责日期、列表是否为空和外层未知键，内层 `Source` 管理每份文档的标题、页数和内部未知键。独立的内层模型有自己的配置。
+
+`date` 来自标准库 `datetime`，表示年月日。`date(2026, 3, 1)` 创建日期对象。这里外层允许从日期字符串解析，内层的页数要求严格整数。
 
 <<< @/../examples/engineering/e04a_nested.py [engineering/e04a_nested.py]
 
@@ -127,41 +239,40 @@ date
 {'day': '2026-03-01', 'items': [{'title': '索引', 'pages': 3}]}
 ```
 
-这次有两条重要边界。
+第一行里最重要的是 `('items', 0, 'pages')`。从左到右，先找到 `items` 列表，再取下标 0 的第一份文档，最后看它的 `pages`。这就能把错误提示写成“第 1 份文档的页数必须是整数”。
 
-1. `items: list[Source]` 会逐项解析嵌套字典。输入数组从 0 开始编号，路径 `("items", 0, "pages")` 说明错误出在第一项的页数。前端可以由此在表格里标出具体单元格。
-2. 外层和内层分别设置 `extra="forbid"`。独立嵌套模型有自己的配置，不能只约束外层并期待它替内部对象拦截拼错的字段。若多个模型遵循相同规范，可以让它们继承同一个已配置的基类。
+如果第一份正确、第二份页数填了 `True`，错误位置就变成 `('items', 1, 'pages')`。这类错误会使整个批次模型创建失败。若业务允许部分成功，可以先检查批次公共字段，再按顺序分别校验每份文档并记录错误。
 
-`Field(strict=True)` 只影响页数。若整个入口都有更严格的要求，还可使用 `model_validate(data, strict=True)`。注意输入形式，严格校验 Python 字典时，日期字段需要 `date` 实例，而对 JSON 文本做严格校验时可以接受符合规范的日期字符串。JSON 自身没有日期类型。
+后两行使用了一份合法数据。默认导出成字典时，日期仍然是 `date` 对象。`mode="json"` 会把日期转成适合 JSON 的字符串，外层仍然是字典。
 
-::: details PyCharm 小练习 · 把可用和不可用的文档混在一起
-在 `e04a_nested.py` 的末尾追加下列代码。先写出预期路径，再运行。
+对整个入口启用严格校验时还要留意输入形式。Python 字典能直接装 `date` 对象，严格模式下日期字符串就不符合要求。JSON 没有日期类型，即使在严格模式下，也可以用符合规范的日期字符串来表示它。
 
 ```python
-rows = [{"title": "甲", "pages": 1}, {"title": "乙", "pages": True}]
+from datetime import date
+
+from pydantic import BaseModel, ValidationError
+
+
+class Report(BaseModel):
+    day: date
+
+
 try:
-    ImportBatch.model_validate({"day": "2026-03-01", "items": rows})
+    Report.model_validate({"day": "2026-03-01"}, strict=True)
 except ValidationError as exc:
-    print(exc.errors()[0]["loc"])
+    print(exc.errors()[0]["type"])
+
+print(Report.model_validate({"day": date(2026, 3, 1)}, strict=True).day)
+print(Report.model_validate_json('{"day":"2026-03-01"}', strict=True).day)
 ```
 
-结果是 `('items', 1, 'pages')`。本例整批模型构造失败。若产品允许部分成功，应在入口先校验批次公共字段，再对每份文档单独校验并收集错误，不能无提示地丢掉坏行。
+```text
+date_type
+2026-03-01
+2026-03-01
+```
 :::
 
-延伸阅读 · [Pydantic 严格模式](https://docs.pydantic.dev/latest/concepts/strict_mode/)
+下一页 [校验、转换与序列化](./validation) 从重复的标签开始，解释怎样在类型检查前后加入自己的规则。
 
-::: details 自测 · 删掉 source 字段定义末尾的 = None，最初的输入还能通过吗？
-不能。`str | None` 允许显式提交空值，默认值决定能否省略。删掉默认值后，第一份字典缺少 `source`，会直接在第一个调用处报 `missing`。
-:::
-
-## 自己动手
-
-在 PyCharm 的 `e04_models.py` 中给第一个 `model_validate` 打断点，单步查看 `doc`。切换严格模式前，把第一份成功样例的 `"3"` 换为 `3`，让程序能走到后续实验。
-
-只对页数开启严格模式，比较整数 `3`、字符串 `"3"` 和布尔值 `True`。记得把测试输入放进捕获块。
-
-::: details 展开参考解法与验收结果
-将页数改为 `pages: int = Field(ge=1, strict=True)`。三个输入里只有真正的整数 3 可以通过。将 `strict=True` 放到模型配置上会扩大影响范围，对其它字段也生效。
-:::
-
-延伸阅读 · [Pydantic 字段](https://docs.pydantic.dev/latest/concepts/fields/) · [按显式设置的字段导出](https://docs.pydantic.dev/latest/concepts/serialization/#excluding-and-including-fields-based-on-their-value)
+参考资料 · [Pydantic 模型](https://docs.pydantic.dev/latest/concepts/models/) · [字段](https://docs.pydantic.dev/latest/concepts/fields/) · [严格模式](https://docs.pydantic.dev/latest/concepts/strict_mode/) · [按显式设置的字段导出](https://docs.pydantic.dev/latest/concepts/serialization/#excluding-and-including-fields-based-on-their-value)

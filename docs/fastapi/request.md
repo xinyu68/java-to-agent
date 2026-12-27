@@ -1,63 +1,41 @@
 # 从 Spring MVC 到 FastAPI
 
-浏览器发来 `GET /documents/7`，路径里的 7 是一段文本，接口却返回了 JSON 数字。类型转换发生在哪里？先看完整程序，再把普通函数、路由注册和 HTTP 调用拆开。
+在浏览器里输入文档地址，屏幕上出现 `{"id":7}`。写 Python 的人只定义了一个收整数、返回字典的函数。谁来读地址里的 `7`，又是谁把字典变成 HTTP 响应？
 
-## 对照已有的 Spring MVC 经验
+先把一次调用拆开。**先有一条规则，后有一次请求。** 规则说“用 GET 访问这个地址，就去找这个函数”。请求到达以后，FastAPI 才去取参数、调用函数、组织响应。
 
-::: code-group
+## 普通函数先收到了什么
 
-<<< @/../examples/web/f01_request.py [web/f01_request.py]
-
-```java [Java · Controller 方法]
-@GetMapping("/documents/{docId}")
-public Map<String, Integer> get(@PathVariable("docId") int docId) {
-    return Collections.singletonMap("id", docId);
-}
-```
-
-:::
-
-`TestClient` 在当前进程里把请求交给应用，无需监听端口。程序发出两次请求，只打印第一次的响应。
-
-```text
-200 {'id': 7}
-```
-
-两个 `assert` 都通过，所以没有额外输出。第二次请求的路径是 `/documents/oops`，它断言的是校验失败时的状态码。
-
-## 追踪一次 GET
-
-1. 创建 `FastAPI()` 得到 ASGI 应用对象。ASGI 约定了服务器怎样把连接信息和请求事件交给 Python 应用，以及应用如何发回响应。
-2. 模块加载时，`@app.get(...)` 把路径、方法和下面的函数关联起来。处理函数此刻还没有收到请求。
-3. 请求到达后，路由先匹配路径。FastAPI 根据 `doc_id: int` 将路径中的文本 `"7"` 解析为整数。
-4. 业务函数返回字典，响应层把它序列化成 JSON。`result.json()` 又把 HTTP 响应体解析成客户端的 Python 值。
-
-## 先验证失败路径
-
-两次请求中，只有第一次会执行 `return {"id": doc_id}`。`/documents/oops` 已匹配路径，却没能转换为整数，默认响应是 422。路由不存在通常得到 404，已有路径用错方法通常得到 405。排查问题先看状态码，再决定在哪一层下断点。
-
-## 从空文件走到第一个 200
-
-可以在任意装有 FastAPI 和测试客户端依赖的 Python 环境中练习。想复用书中版本，可以[下载工程](/workshop.zip)，在 PyCharm 打开解压后含 `pyproject.toml` 的目录，按[工程环境](../engineering/environment)安装依赖。
-
-用 **New → Python File** 新建 `practice_api.py`。不要命名为 `fastapi.py`，否则导入时可能找到自己。
-
-### 第一步，先调用普通函数
+`doc_id: int` 是[类型注解](../basics/typing)。如果直接把字符串 `"7"` 传给普通 Python 函数，注解本身不会替我们做转换。
 
 ```python
 def read_document(doc_id: int):
-    print("进入查询", doc_id, type(doc_id).__name__)
+    print("函数收到", type(doc_id).__name__)
     return {"id": doc_id}
 
 
 print(read_document("7"))
 ```
 
-输出里的类型是 `str`，结果为 `{'id': '7'}`。普通 Python 函数不会因为你写了 `int` 自动转换字符串。这里刻意传错类型，为下一步准备一组对照。
+```text
+函数收到 str
+{'id': '7'}
+```
 
-### 第二步，注册一条路由
+单引号里的 `'7'` 说明它仍是字符串。现在让一个请求带着 `7` 进入函数。
 
-把上一段替换为以下完整代码。装饰器紧挨着 `def`，文件末尾用接口描述检查注册结果。
+## 从空文件走到第一个 200
+
+下面是一个完整的 Python 文件，在 PyCharm 里作为普通脚本运行即可，不需要另开服务器。第一次接触 FastAPI 时，先认识四个名字。
+
+| 写法 | 在这一行发生的事 |
+| --- | --- |
+| `FastAPI` | 从 `fastapi` 包里导入的类，用来创建一个 Web 应用 |
+| `app = FastAPI()` | 创建对象并把它命名为 `app`。这个应用会保存自己能处理哪些请求 |
+| `@app.get("/documents/{doc_id}")` | [装饰器](../basics/decorators)。给紧接着的函数登记一条 GET 路由。花括号表示路径中这一段可以变化，取到的值起名 `doc_id` |
+| `TestClient(app)` | 应用的测试客户端，在当前进程里模拟 HTTP 调用，响应也直接回到这里 |
+
+`client.get` 发起读取，`client.post` 使用另一种 HTTP 方法。每个响应都有 `status_code` 表示状态，`json()` 把响应正文解成 Python 对象。
 
 ```python
 from fastapi import FastAPI
@@ -68,83 +46,118 @@ app = FastAPI()
 
 @app.get("/documents/{doc_id}")
 def read_document(doc_id: int):
-    print("进入查询", doc_id, type(doc_id).__name__)
+    print("函数收到", type(doc_id).__name__)
     return {"id": doc_id}
 
 
-print(list(app.openapi()["paths"]))
-```
-
-运行后没有“进入查询”，只看到 `['/documents/{doc_id}']`。这说明装饰器已经执行，处理函数还没有被调用。
-
-### 第三步，让客户端发来请求
-
-把下面这段追加到文件末尾，`with` 和 `def` 左端对齐。
-
-```python
+print("登记完成")
 with TestClient(app) as client:
-    for path in ["/documents/7", "/documents/oops", "/missing"]:
-        response = client.get(path)
-        print(path, response.status_code, response.json())
+    response = client.get("/documents/7")
+    print(response.status_code, response.json())
+    print(client.post("/documents/7").status_code)
 ```
-
-| 输入 | 预期结果 | 查询函数是否执行 |
-|---|---|---|
-| `/documents/7` | 200，返回 `{"id":7}` | 执行一次，打印类型 `int` |
-| `/documents/oops` | 422，错误位置为 `["path","doc_id"]` | 参数转换失败，跳过 |
-| `/missing` | 404 | 没有匹配路径，跳过 |
-
-普通调用与 HTTP 调用都传入字符 7，只有后者经过了框架的请求解析。调试时在函数体内打断点，三个 HTTP 请求只会命中一次。
-
-::: details 自测 · 注册路由之后，直接调用 read_document("7") 会自动得到整数吗？
-直接调用仍然返回 `{"id": "7"}`。函数签名里的注解供框架解析请求时使用。即使注册过装饰器，普通函数调用也不会经过 HTTP 参数绑定。
-:::
-
-## 追踪一次请求真正走过的代码
-
-请求到了机器，为什么路由断点一次都没进？先分清每层能观察到什么。实际启动时，Uvicorn 接 TCP 连接，解析 HTTP，再按 [ASGI 协议](https://asgi.readthedocs.io/en/latest/specs/www.html) 调用 Python 应用。一次 HTTP 请求会拿到三个参数。
-
-- `scope` 描述本次请求，例如方法、路径、请求头。即使复用 TCP 连接，每次请求也有自己的 HTTP scope。
-- `await receive()` 接收消息，请求体可能分成多段。最后还可能收到断开通知。
-- `await send(message)` 交给服务器处理响应消息。先有状态与头，再有零到多段内容和结束信号。
-
-FastAPI 建立在 Starlette 上，复用中间件、路由匹配和响应发送等能力。路由匹配后，FastAPI 处理参数绑定、依赖、校验，再调用业务函数并按声明组织响应。异常也可以由处理器转换成响应。
-
-在 PyCharm 右键运行 `web/f01_pipeline.py`。测试客户端直接调用应用，跳过真实端口和 Uvicorn 的协议解析。前四行对应同一个地址模板 `/docs/{key}`。
 
 ```text
-7    enter matched handler start:200 end
-bad  enter matched         start:422 end
-8    enter matched handler start:404 end
-POST enter                 start:405 end
+登记完成
+函数收到 int
+200 {'id': 7}
+405
 ```
 
-`matched` 在匹配后的路由包装函数里记录，`handler` 才表示进入业务函数。`bad` 已经匹配，但无法转成整数。`8` 是合法整数，查询后才发现文档不存在。POST 没有匹配的方法，框架直接构造 405。下面的中间件在每次发送时旁观消息，不主动读取请求体。
+“登记完成”先出现。Python 读到函数定义时，装饰器已经把函数登记进路由表，函数体暂时没有执行。`with` 在函数外面，从这里开始才有请求进来。它也负责最后关掉客户端。
 
-::: details 展开查看怎样记录开始和最后一段
-<<< @/../examples/web/f01_pipeline.py#observer [web/f01_pipeline.py]
+第一次请求有四步。
 
-`more_body` 为真说明还有后续数据。`end` 表示最后一段已经交给下游发送，实现上仍可能有代理缓冲，客户端也可能已经离开。这里共享的 `trace` 仅用于串行演示，并发日志要靠每次独立生成的请求 ID 关联。
+1. `GET /documents/7` 的方法和路径都符合规则，路径参数 `doc_id` 取到文本 `"7"`。
+2. FastAPI 根据同名参数上的 `int` 尝试转换，得到整数 `7`。所以这次函数里看到的是 `int`。
+3. 函数返回 Python 字典。FastAPI 将它序列化，响应状态默认 200，正文是 JSON 文本 `{"id":7}`。
+4. 客户端调用 `response.json()` 把正文再读成字典。打印字典时键外面出现单引号，数字外面没有引号。
+
+第二次请求的地址完全一样，换成了 POST。这里只登记了 GET，于是收到 405，函数没有再打印一遍。名字相似的 `app.get` 和 `client.get` 正好在请求两端，前者定义规则，后者使用规则。
+
+::: details 运行环境与配套文件
+
+本篇验证环境为 Python 3.12、FastAPI 0.139.2、Starlette 1.10.0。使用[PyCharm 的 Python Packages](../engineering/environment)时，独立项目可以选择 `fastapi` 0.139.2 和测试客户端依赖 `httpx2` 2.18.1。书中这版 Starlette 优先导入 `httpx2`，也保留 `httpx` 的兼容路径。前一篇普通网络客户端仍用 `httpx` 0.28.1。完整工程已在清单里列出这些依赖。
+
+脚本可以叫 `first_api.py`。名字取成 `fastapi.py` 时，导入有可能先找到自己的文件。配套的 `web/f01_request.py` 将成功和错误结果写成断言，正常运行只打印成功的一行。
 :::
 
-::: details 推演一下，如果把地址拼成 /docz/7，日志还会有 matched 吗？
-没有。会看到 `enter start:404 end`，这和编号 8 同样返回 404，却少了路由匹配和业务两步。可以在 `verify()` 里先清空 `trace`，调用 `client.get("/docz/7")` 并打印列表确认。
-:::
+## 先验证失败路径
 
-## 自己动手
+如果没有进入函数，是没找到路由，还是参数有问题？下面只记录真正进入函数的编号。`calls` 是一个空列表，`append` 在末尾加一项。`detail` 是默认校验错误中的错误列表，`loc` 指出出错的位置。
 
-在 PyCharm 里沿用上面自己写的文件，或打开 `web/f01_request.py`。把新增路由写在第一个 `with TestClient(app)` 之前。
-
-增加 `/status` 接口，返回 `{"ready": True}`。用客户端分别发 GET 和 POST。路由要放在客户端代码之前。
-
-::: details 展开参考解法与验收结果
 ```python
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+app = FastAPI()
+calls = []
+
+
+@app.get("/documents/{doc_id}")
+def read_document(doc_id: int):
+    calls.append(doc_id)
+    return {"id": doc_id}
+
+
 @app.get("/status")
 def status():
     return {"ready": True}
+
+
+with TestClient(app) as client:
+    for path in ["/documents/7", "/documents/oops", "/missing", "/status"]:
+        response = client.get(path)
+        print(path, response.status_code)
+        if response.status_code == 422:
+            print(response.json()["detail"][0]["loc"])
+    print("查询过", calls)
+    print("POST /status", client.post("/status").status_code)
 ```
 
-在 `with` 内断言 `client.get("/status").json() == {"ready": True}` 和 `client.post("/status").status_code == 405`。如果返回 404，先看调用时装饰器是否已经执行。
+```text
+/documents/7 200
+/documents/oops 422
+['path', 'doc_id']
+/missing 404
+/status 200
+查询过 [7]
+POST /status 405
+```
+
+`oops` 占据了编号的位置，所以路由已经匹配。它转不成整数，FastAPI 在调用函数前返回 422。`path` 指路径，`doc_id` 指参数名。`/missing` 连路径都没匹配上，得到 404。`/status` 由另一个函数处理，当然也不会在查询列表里留下编号。
+
+## 对照已有的 Spring MVC 经验
+
+在 Spring MVC 里，`@GetMapping("/documents/{docId}")` 登记 GET 方法和路径，`@PathVariable("docId") int docId` 描述绑定目标。这里路径模板中的 `doc_id` 与函数参数同名，FastAPI 据此识别来源。
+
+Python 的装饰器在模块执行时调用。登记过以后，代码如果直接调用 `read_document("7")`，仍然是最开始的普通函数调用。框架的参数转换发生在请求处理过程中。把业务函数和 HTTP 接口分开测试时，这个区别很重要。
+
+## 追踪一次请求真正走过的代码
+
+真实服务里，Uvicorn 接收连接，FastAPI 在 Starlette 提供的路由等能力之上处理校验与调用。下面是配套 `web/f01_pipeline.py` 的另一组数据。这个服务只存有文档 7，路由换成 `/docs/{key}`。日志按执行顺序整理，`matched` 代表进入匹配后的包装函数，`handler` 才代表调用查询函数。
+
+| 请求 | 经过的步骤 | 最后发生了什么 |
+| --- | --- | --- |
+| GET /docs/7 | enter → matched → handler → start:200 → end | 读到文档 |
+| GET /docs/bad | enter → matched → start:422 → end | 绑定编号失败 |
+| GET /docs/8 | enter → matched → handler → start:404 → end | 编号合法，查不到记录 |
+| GET /docz/7 | enter → start:404 → end | 地址拼错，没匹配路由 |
+| POST /docs/7 | enter → start:405 → end | 路径存在，方法不允许 |
+
+两种 404 的状态码相同。看 `handler` 有没有出现，就能区分该去查路由还是查数据。
+
+::: details 进阶查阅 · ASGI 的 scope、receive 和 send
+
+ASGI 是 Python 异步服务器和应用之间的接口约定。`scope` 带着本次请求的方法、路径和请求头。`await receive()` 等待请求消息，正文可能分多次送达。`await send(message)` 交出响应消息，先有状态和响应头，再有正文。
+
+下面是 `web/f01_pipeline.py` 的观察器节选，挂在应用外面。`__call__` 让实例能像函数一样被调用。`capture` 代替原来的 `send`，先记下事件再把消息传出去。`uuid4().hex` 为每次请求生成标识，`setdefault` 在字典缺键时放入初始值。完整脚本还包含路由、出错处理和测试客户端。
+
+<<< @/../examples/web/f01_pipeline.py#observer [web/f01_pipeline.py]
+
+`more_body` 为真时还有后续正文。`end` 只能说明最后一段已经交给下一层发送，代理可能还在缓冲。共用列表适合本例的顺序请求，真实并发请求要按标识分开追踪。[中间件与请求日志](./middleware)会继续讲这一层。
 :::
 
-延伸阅读 · [FastAPI 第一步](https://fastapi.tiangolo.com/zh/tutorial/first-steps/)
+下一章把测试客户端换成浏览器，看看 [PyCharm 怎样启动真正监听端口的服务](./launch)。
+
+延伸查阅 · [FastAPI 第一步](https://fastapi.tiangolo.com/zh/tutorial/first-steps/) · [测试客户端](https://fastapi.tiangolo.com/tutorial/testing/) · [ASGI 的 HTTP 消息](https://asgi.readthedocs.io/en/latest/specs/www.html)

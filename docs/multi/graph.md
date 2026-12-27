@@ -26,11 +26,13 @@ A17 {'specialist': {'rule': 'A1'}}
 A17 {'reviewer': {'result': 'review'}}
 T30 {'investigate': {'delivery': 'timeout'}}
 T30 {'reviewer': {'result': 'unknown'}}
+D20 {'investigate': {'delivery': 'sent'}}
+D20 {'reviewer': {'result': 'delivered'}}
 ```
 
 ### 为什么最后一行没有 order 和 delivery
 
-这里显式选择 `stream_mode="updates"` 和 `version="v1"`，便于直接看到每个节点返回的增量。T30 最后一行只表示评审员写入了 result。要取完整终态，可以单独调用 `build().invoke({"order": "T30"})`。这会执行一次新的调查，调试真实工具时别把第二次调用当作免费读取。
+这里显式选择 `stream_mode="updates"` 和 `version="v1"`，便于直接看到每个节点返回的增量。T30 的第二行只表示评审员写入了 result。要取完整终态，可以单独调用 `build().invoke({"order": "T30"})`。这会执行一次新的调查，调试真实工具时别把第二次调用当作免费读取。
 
 ### 为什么评审员还要检查 delivery
 
@@ -42,11 +44,11 @@ T30 {'reviewer': {'result': 'unknown'}}
 
 目前 TypedDict 只是类型提示。所有节点理论上能看到整份 Task，因此上表是设计约定。下一章会用字段投影和运行时校验落实它。
 
-::: details 自测 · 将 T30 也交给规则专员，最终结果一定改变吗？
+::: details 将 T30 也交给规则专员，最终结果一定改变吗？
 不会。当前 reviewer 同时检查 delivery 和 rule，所以结果仍为 unknown。但会新增一次不该发生的规则查询。按状态验收会漏掉这类问题。
 :::
 
-::: details 面试追问 · 可以让模型返回任意节点名吗？
+::: details 可以让模型返回任意节点名吗？
 先根据已知事实和权限生成候选动作，再校验模型选择。不要用模型生成的字符串动态导入函数。对已知的强约束直接写条件边，省下一次推理和一次失败机会。
 :::
 
@@ -54,11 +56,11 @@ T30 {'reviewer': {'result': 'unknown'}}
 
 假设取证分支认为“发放查询超时”，规则分支却给出“已超过 15 分钟”。把两个分支的结果写进同一个 result 字段，最后拿到哪一个都不可靠。更容易验证的做法是让分支分别写 delivery、rule，最后只由 reviewer 给结论。
 
-```python [放在本章脚本末尾，复用 reviewer]
-assert reviewer({"delivery": "timeout", "rule": "A1"}) == {"result": "unknown"}
-assert reviewer({"delivery": "empty", "rule": "A1"}) == {"result": "review"}
-assert reviewer({"delivery": "empty"}) == {"result": "unknown"}
-```
+| 调查员写入的 delivery | 传给 reviewer 的 rule | 最终 result |
+|---|---|---|
+| timeout | A1 | unknown |
+| empty | A1 | review |
+| empty | 缺少 | unknown |
 
 第一条故意注入一个正常路由不会产生的状态。它模拟旧检查点留下规则、刚刚重查发放却遇到超时的情形。增加条件边可以减少无效调用，最终判定仍要核对事实。这个例子只处理已经确认支付的普通单，不能把同一段 reviewer 套到预售订单。
 
@@ -66,20 +68,11 @@ assert reviewer({"delivery": "empty"}) == {"result": "unknown"}
 把每个分支产出的证据包放进列表，用 reducer 合并，汇总节点检查任务号、来源、版本和冲突。不要给业务结论安装一个“最后写入覆盖前值”的 reducer。下一步可以对照[动态并行](./parallel)里 rows 和 report 的不同写法。
 :::
 
-## 自己动手
+## 两笔订单走了相同的边，为什么结论不同
 
-在 PyCharm 运行 `multi_labs/u17_graph.py`。加入 D20，发放结果为 sent。要求它直接到评审员并得到 delivered，不能经过规则专员。保留原来的两条用例。
+T30 和 D20 都从 `investigate` 直达 `reviewer`。前者超时，没有证据判断是否发放，结果是 `unknown`。后者有明确的 `sent` 回执，结果是 `delivered`。因此条件边只需要回答“还有必要找规则专员吗”，最终判断仍然要读回执。
 
-::: details 展开参考解法与验收结果
-在 investigate 的字典中加入 `"D20": "sent"`，将主程序的订单元组改为 `("A17", "T30", "D20")`。在 reviewer 的第一行判断中加入以下分支，其余逻辑不动。
-
-```python
-if state["delivery"] == "sent":
-    return {"result": "delivered"}
-```
-
-route 只对 empty 才选 specialist，所以不用新增边。预期 D20 只打印 investigate 和 reviewer 两行。若只改字典，旧逻辑会把 sent 安全地留在 unknown，此时要补齐业务判定。
-:::
+如果只新增 D20 的输入数据，漏掉 `reviewer` 里的 `sent` 分支，路径完全正确，结果却会落到最后的 `unknown`。图的路径和业务结论都值得单独核对。
 
 **LangGraph 多智能体工程实践** · [本篇目录](../catalog#multi) · [实验环境与复现](../reference#multi)
 

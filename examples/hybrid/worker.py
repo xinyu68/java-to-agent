@@ -15,20 +15,23 @@ async def tick(store, java, telemetry, *, after_save=None):
         return "IDLE"
     ctx = wire.extract(job["carrier"])
     with telemetry.start_as_current_span("investigation", context=ctx) as span:
+        span.set_attribute("task.attempt", job["attempt"])
         results = list(job["results"])
         seen = {r["order"] for r in results}
         try:
             async with routed(job["owner"], java) as tools:
                 graph = build(tools)
-                for order in dict.fromkeys(job["body"]["orders"]):
+                for index, order in enumerate(dict.fromkeys(job["body"]["orders"])):
                     if order in seen:
                         continue
                     if not store.save(job):
                         return "LOST"
                     batch = Batch(orders=[order], minute=job["body"]["minute"])
-                    with telemetry.start_as_current_span("inspect_order"):
+                    with telemetry.start_as_current_span("inspect_order") as child:
+                        child.set_attribute("batch.index", index)
                         async with asyncio.timeout(15):
                             row, = await run(graph, batch)
+                        child.set_attribute("result.status", row["status"])
                     results.append({k: row[k] for k in ("order", "status", "facts")})
                     if not store.save(job, results=results):
                         return "LOST"

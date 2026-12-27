@@ -2,7 +2,7 @@
 
 REC-019 的账户侧有两笔扣减，流水号分别为 TX-019-A、TX-019-B，每笔 5 000 分。业务侧有一笔 BZ-019，金额 10 000 分。到了 10:05，程序发现两侧总和相等，但账户侧出现了两笔不同的扣减，状态为 `duplicate`。
 
-现在模型给出下面这份草稿。它是合法 JSON，每个字段的类型也都正确。先试着找出其中两个问题。
+现在模型给出下面这份草稿。它是合法 JSON，每个字段的类型也都正确。其中有两个错误，一处在结论里，另一处藏在少掉的一条凭证中。
 
 ```json [待审草稿]
 {
@@ -61,9 +61,9 @@ False False False
 
 第三种和第四种决定了是否可以直接展示下一步建议。只有第四种已经具备用正确数据生成安全报告的条件。
 
-## 在 PyCharm 复现一次错误输出
+## 回退以后，证据和任务还在吗
 
-在[配套工程](/workshop.zip)根目录新建脚本。`invalid` 故障会把草稿的证据替换成 `["FAKE"]`，随后运行与真实模型相同的事实校验。
+下面使用[配套工程](/workshop.zip)中的离线分支。`invalid` 故障会把草稿的证据替换成 `["FAKE"]`，随后运行与真实模型相同的事实校验。
 
 ```python [exercise_16.py]
 from pathlib import Path
@@ -87,25 +87,46 @@ fallback WAITING_REVIEW
 发现多笔不同流水，需核实重复处理。依据 TX-019-A、TX-019-B、BZ-019、R04-v1。请人工复核。
 ```
 
-在 `validate` 的第二个条件打断点，用 Debug 运行。观察 `draft.evidence` 和 `facts["proof"]` 的差异，再单步进入 `compose` 的异常分支。验收时要同时检查原始事实、最终文字和任务状态。仅看到 `fallback`，不能证明回退后保留了正确证据。
+候选草稿的 `FAKE` 遇到真实凭证清单，计数不相等，`validate` 抛出异常。`compose` 返回原始事实构成的本地模板。因此输出仍同时保留三条凭证、差额 0、等待复核。单看 `fallback` 无法知道这三件事是否成立。
 
-::: details 自测 · 两个租户的规则 ID 恰好相同，validate 能发现错租户吗？
+::: details 两个租户的规则 ID 恰好相同，validate 能发现错租户吗？
 它只比较已经核准的规则编号，不能单独发现来源错误。租户、日期和目录核对必须在 [retrieve](./context) 完成。可以给检索函数换一个返回其他租户同名规则的替身，确认候选不会被提交给模型。
 :::
 
-::: details 动手题与参考解法 · 证明改变顺序可接受、重复引用不可接受
-在 `tests/test_reconcile_agent.py` 的 `test_gateway_contract` 中，保留原有 `draft` 和 `facts`，添加以下两个断言。该测试使用的是 REC-018，因此对应 R03-v1。
+## 凭证都在，仍会被拒绝的报告
 
-```python
-reversed_ids = list(reversed(draft.evidence))
-gateway.validate(draft.model_copy(update={"evidence": reversed_ids}), facts, "R03-v1")
-duplicated = reversed_ids + reversed_ids[:1]
-with pytest.raises(ValueError, match="证据"):
-    gateway.validate(draft.model_copy(update={"evidence": duplicated}), facts, "R03-v1")
+同一单 REC-018 有两条凭证。`model_copy(update=...)` 在这里专门用来造反例，不承担外部输入校验。先复制一份原始事实，结束后再比较，确保处理错误草稿没有修改本地结果。
+
+```python [report_checks.py]
+from copy import deepcopy
+from reconcile.gateway import Gateway, validate
+
+facts = {"status": "amount", "proof": ["TX-018", "BZ-018"], "retry_at": None}
+original = deepcopy(facts)
+draft = Gateway().compose("差额", facts, {"id": "R03-v1", "text": "核实差额"})
+for change in [
+    {"evidence": ["BZ-018", "TX-018"]},
+    {"evidence": ["BZ-018", "TX-018", "TX-018"]},
+    {"evidence": []},
+    {"layout": ["evidence", "next", "next"]},
+]:
+    try:
+        validate(draft.model_copy(update=change), facts, "R03-v1")
+        print("通过")
+    except ValueError as exc:
+        print(exc)
+print("本地事实未变", facts == original)
 ```
 
-`model_copy(update=...)` 用来故意构造反例，不要把这个方法当作对外部数据的类型校验。读取外部输入时先经过模型解析，随后执行这里的业务验证。
-:::
+```text
+通过
+证据不完整或被替换
+证据不完整或被替换
+报告缺节或重复
+本地事实未变 True
+```
+
+第一行只交换顺序。第二行多出一个 TX-018，第三行缺掉全部证据。最后一份候选的凭证完全正确，却重复了建议段，缺少结论段。每个段落名都合法，合在一起仍然不合格。
 
 下一步 · [让调查流程选择合适的只读动作](./routing)
 

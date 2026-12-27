@@ -4,7 +4,7 @@
 
 ## 沿着同一笔订单读三份契约
 
-假设已有接口 `GET /orders/A17/delivery` 返回下面的合成数据。约定 PENDING 表示发放查询成功、暂未查到记录。本练习按这个约定映射，接入其他系统前必须核对真实业务定义。
+假设已有接口 `GET /orders/A17/delivery` 返回下面的合成数据。约定 PENDING 表示发放查询成功、暂未查到记录。示例按这个约定映射，接入其他系统前必须核对真实业务定义。
 
 ```json
 {"orderId":"A17","deliveryState":"PENDING","internalNote":"课堂样本"}
@@ -26,9 +26,10 @@
 <<< @/../examples/mcp_labs/m17_integration.py [mcp_labs/m17_integration.py]
 
 ```text
-{'order_id': 'A17', 'status': 'empty'}
-{'order_id': 'D20', 'status': 'sent'}
-{'order_id': 'T30', 'status': 'timeout'}
+A17 {'order_id': 'A17', 'status': 'empty'}
+D20 {'order_id': 'D20', 'status': 'sent'}
+T30 {'order_id': 'T30', 'status': 'timeout'}
+N00 工具不可用
 ```
 
 按一次调用顺序看关键细节。
@@ -45,35 +46,66 @@
 
 跨层传递请求标识时，区分 MCP 请求编号、应用的任务标识和下游的追踪标识。身份要来自经过验证的请求上下文，下游凭据单独管理。当前模拟服务只用于读固定教学记录，权限设计见[下一章](./auth)。
 
-::: details 自测 · 为什么不直接返回 response.json()？
+::: details 为什么不直接返回 response.json()？
 下游接口可能包含内部字段，也可能在不通知工具使用者时升级。显式选择字段并转换状态可以缩小暴露范围，减少上游对内部协议的依赖。
 :::
 
-::: details 面试追问 · Java 服务的 HTTP 状态码是 200，响应中写着 TIMEOUT，应该怎么处理？
+::: details Java 服务的 HTTP 状态码是 200，响应中写着 TIMEOUT，应该怎么处理？
 200 说明 HTTP 这一次请求得到了成功响应。业务字段仍然要按契约解释。当前 TIMEOUT 只能转换成 timeout，不能把它视为空记录，更不能由此生成异常工单。
 :::
 
 ## 对照两个例子的“不存在”分支
 
-订单编号 `N00` 格式合法，却不存在。`mcp_labs/m17_integration.py` 的模拟 HTTP 服务用 `MISSING` 表示，适配器映射到 `not_found`。综合项目的读取顺序更严格，先核实订单存在且可见，再决定是否读取发放。两份代码不能只看工具名就直接互换。
+`N00` 通过了格式校验。模拟 Java 服务返回 `MISSING`，它能说明目标记录不存在，却不是一次成功的发放查询。订单查询可以返回 `not_found`。发放工具只接受 `sent`、`empty`、`timeout`，因此必须在适配边界停止。
 
-| Java 响应或现象 | 契约适配 | 对上层的约束 |
+| 下游实际返回 | 适配器处理 | 读取器能交给图的事实 |
 |---|---|---|
-| `orderId=D20, deliveryState=SENT` | 返回 `order_id=D20, status=sent` | 仍核对是否与发出请求的编号一致 |
-| `deliveryState=TIMEOUT` | 生成 timeout | 不自动判为未发放 |
-| `deliveryState=MISSING` | 教学适配器返回 not_found | 接入综合服务前需明确映射到不可见或读取失败 |
-| 未知枚举 | DTO 校验失败 | 隔离新值并升级调用契约 |
-| HTTP 请求本身未完成 | 无法构造可信结果 | 按传输错误处理 |
+| D20，SENT，附带内部备注 | 只构造订单号和 sent | sent |
+| T30，TIMEOUT | 返回明确的下游业务状态 | timeout |
+| N00，MISSING | 抛出可公开的 ToolError | 无，读取器报告 tool_error |
+| 未约定的枚举或请求 A17 却返回 D20 | 校验失败，工具不可用 | 无 |
+| 下游 HTTP 503 | 适配器无法取得可信记录，工具不可用 | 无 |
 
-把下面这道题交给 Java 与 Python 两端各写一个测试。提交 A17 的查询，模拟响应却携带 D20 和合法状态 SENT。预期应为读取失败，模型看不到 D20 的正文。再给正确响应加入一个内部备注字段，输出仍只允许公开的订单号和状态。这样同时验证了关联与字段最小化。
+## 怎样确认错误没有写进 Agent？
 
-## 自己动手
+`make_observer` 会返回一个读取函数。读取成功时，函数交回一份包含新事实的更新，交给图合并。读取失败时，函数抛出 `ReadFailure`，图拿不到这份更新。判断成功要看返回值，只检查原来的 `state` 会漏掉这个区别。
 
-在 PyCharm 中运行 `mcp_labs/m17_integration.py`。将 D20 对应的 SENT 临时改成一个契约外的 DELAYED。调用后先查看 `result.is_error`，再观察结构化数据。
+下面用两个初始事实都为空的订单做对照。`ASGITransport` 把 HTTP 请求直接交给进程内的 FastAPI 应用，不需要另外启动服务。示例使用[配套工程](../reference#mcp)中的模块，可在工程根目录运行。
 
-::: details 展开参考解法与验收结果
-在打印前加 `print(code, result.is_error)`。D20 的校验应失败，不能得到伪造的 empty。当前示例的异常由 SDK 转成工具错误，业务系统还要将内部异常映射为经过脱敏的稳定错误。恢复 SENT 后重新运行。
-:::
+```python [mcp_delivery_observation.py · 可选的独立脚本]
+import asyncio
+
+import httpx
+from mcp import Client
+from mcp_labs.m17_integration import adapter, orders
+from mcp_workshop.reader import ReadFailure, make_observer
+
+
+async def verify():
+    transport = httpx.ASGITransport(app=orders)
+    async with httpx.AsyncClient(transport=transport, base_url="http://local") as http:
+        async with Client(adapter(http)) as client:
+            observe = make_observer("alice", {"query_delivery": client})
+            for order in ["D20", "N00"]:
+                state = {"owner": "alice", "order": order,
+                         "action": "query_delivery", "facts": {}}
+                try:
+                    update = await observe(state)
+                except ReadFailure as error:
+                    print(order, error, state["facts"])
+                else:
+                    print(order, update["facts"])
+
+
+asyncio.run(verify())
+```
+
+```text
+D20 {'query_delivery': 'sent'}
+N00 tool_error {}
+```
+
+`else` 只在 `try` 正常结束时执行，所以第一行打印新事实。第二行进入 `except`，显示错误和仍为空的原始事实。此时把 `tool_error` 填成 `empty` 就会误导后面的订单判定。`tests/test_mcp_contract.py` 的 `test_business_boundary` 还核对成功响应只有两个字段，且文本块中没有 `internalNote`。
 
 **MCP 企业级工程实践** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
 

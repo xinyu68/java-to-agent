@@ -25,6 +25,21 @@ def decide(attempt, *, compatible=True, remaining_ms=1500, needed_ms=800):
     return "切换到备用模型一次"
 
 
+# region send
+def send(transport, *, quota, remaining_ms, compatible=True):
+    if quota < 1:
+        return "本地额度不足"
+    primary = transport("primary")
+    decision = decide(primary, compatible=compatible, remaining_ms=remaining_ms)
+    if decision != "切换到备用模型一次":
+        return decision
+    if quota < 2:
+        return "无备用额度"
+    backup = transport("backup")
+    return "备用成功" if backup.status == 200 else "备用失败"
+# endregion send
+
+
 if __name__ == "__main__":
     inputs = [
         (Attempt(200), {}),
@@ -37,3 +52,11 @@ if __name__ == "__main__":
     ]
     for result, settings in inputs:
         print(result.status or "断流", decide(result, **settings))
+    for emitted, quota in [(False, 2), (True, 2), (False, 1), (False, 0)]:
+        calls = []
+
+        def call(name):
+            calls.append(name)
+            return Attempt(503, emitted=emitted) if name == "primary" else Attempt(200)
+
+        print(send(call, quota=quota, remaining_ms=900), calls)

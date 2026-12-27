@@ -77,9 +77,9 @@ FROM orders
 WHERE tenant_id = ? AND owner_id = ? AND order_id = ?
 ```
 
-## 在 PyCharm 运行并预测结果
+## 四个请求实际停在哪一层？
 
-使用第七篇[主环境](../reference#mcp)，右键运行 `try_mcp_remote.py`。端口由操作系统分配。脚本创建客户端、验证结果并自动关闭连接。默认入口 `main_mcp.py` 仍是单身份课堂服务，不会被此实验修改。
+[配套工程](../reference#mcp)里的 `try_mcp_remote.py` 使用临时回环端口。脚本创建客户端、验证结果并自动关闭连接。默认入口 `main_mcp.py` 仍是单身份课堂服务，不会被此实验修改。
 
 <<< @/../examples/try_mcp_remote.py#authorize [try_mcp_remote.py · 四个 MCP 工具请求]
 
@@ -98,17 +98,30 @@ WHERE tenant_id = ? AND owner_id = ? AND order_id = ?
 
 本例把**单个工具**权限不足表示为应用级工具错误，宿主只停止操作。若要触发 OAuth 客户端的标准增量授权，需要在合适的 HTTP 层按规范返回带作用域的 `403 insufficient_scope` 挑战。模型读到一段错误文本不会自动完成重新授权。
 
-::: details 面试追问 · Java 网关已经校验了登录，MCP 服务还检查什么？
+::: details Java 网关已经校验了登录，MCP 服务还检查什么？
 确认网关到应用的身份传递机制可信，凭据面向本资源，作用域匹配工具，当前用户在该租户内有权查看这条记录。日志保留请求号、决策层级和脱敏错误分类。原始令牌、提示词和订单正文不进入普通访问日志。
 :::
 
-## 自己动手
+## 服务仍在线，只有 Alice 被撤掉发放权限
 
-在 PyCharm 运行 `tests/test_mcp_access.py` 的 `test_concurrent_users_and_renewal`。两人并行列举工具，Alice 在订单参数里附加 owner 字段。随后断开所有客户端，下线发放并用 Alice 重连。
+上面的拒绝来自不同身份。现在只改变 Alice 的授权，服务开关、订单和工具名称都不变。每个 Catalog 实例保留一份独立的教学授权集合，验证器按这次请求重新读取它。这里没有修改真实令牌或操作真实账号。
 
-::: details 展开参考解法与验收结果
-Alice 首次可见两项，Bob 一项。多传 owner 要失败，成功读取计数仍为零。重连后即使共享存储里还有旧目录，也要先确认订阅再强制刷新。Alice 此时只看到 query_order。再运行 test_audience_scope_and_ownership，可同时核对 401、403、工具准入和对象归属。
-:::
+<<< @/../examples/mcp_workshop/gateway.py#revoke [gateway.py · 只收回一项权限]
+
+`discard` 只移除 `delivery:read`，留下 `orders:read`。本例故意让旧客户端错过目录变化。若它仍能读发放，便说明服务器过度信任了历史目录。
+
+<<< @/../examples/try_mcp_remote.py#revoke [try_mcp_remote.py · 从旧连接再查一次]
+
+```text
+撤权前 ['query_delivery', 'query_order'] 旧缓存 ['query_delivery', 'query_order']
+发放读取新增 0，新目录 ['query_order'] 订单类型 普通
+```
+
+1. 撤销前，Alice 看得到两项工具，客户端把目录放入私有缓存。
+2. 撤销后，旧界面仍有两个按钮。实际调用时，服务重新校验当前授权，工具返回错误，成功读取计数没有增加。
+3. 用更新后的权限集合构造新的缓存分区，目录只剩订单查询。Alice 仍能读到 A17 是普通商品。
+
+这是可即时变更的模拟验证器。真实系统如果只离线验证长期有效的令牌，还需明确定义权限变更何时生效。刷新客户端目录可以减少误点，服务端的重新核权决定能否读取。
 
 **MCP 企业级工程实践** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
 

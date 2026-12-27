@@ -4,9 +4,9 @@
 
 本章将 Python 的任务状态事件经 Java 转给客户端。用户看见的是**同一个任务的多次快照**。每一帧都有完整的当前状态，可以跳过早期画面。若内容换成模型逐字输出，每一段可能只含新增文本，丢一段就可能改变整个答案。这两种流需要不同的恢复策略。
 
-## 先观察一次断线
+## 浏览器断开后，任务能继续走多远
 
-先推进一帧，断开连接，再推进任务。注意页面停在哪一步、服务端又走到了哪里。最后点“重新查询”。
+假设页面停在 RUNNING，服务端已经把结果保存到 WAITING_APPROVAL。重新查询能直接看到待审批状态，无需回放中间的每一帧。
 
 <HybridLab mode="stream" />
 
@@ -38,21 +38,48 @@ data: {"status":"WAITING_APPROVAL","attempt":1}
 
 第一次读取先通过 FastAPI 依赖校验身份和任务可见性。这样无权访问的人会在发送第一帧前得到 404。之后只在任务状态、领取代次或已完成订单数变化时输出一份新快照。
 
-```python [hybrid/api.py · 事件生成器节选]
-row = first
-last = None
-for _ in range(40):
-    marker = (row["status"], row["attempt"], len(row["results"]))
-    if marker != last:
-        yield ServerSentEvent(event="status", data=row)
-        last = marker
-    if row["status"] not in ("QUEUED", "RUNNING"):
-        return
-    await asyncio.sleep(0.1)
-    row = await asyncio.to_thread(get, uid, user)
+### 四次观察为什么只发三个事件
+
+下面用列表代替数据库，以便直接看懂发送条件。`events` 是一个[异步生成器](../engineering/asyncio#从创建协程到关闭分页流)。每次走到 `yield`，它把一条记录交给下面的 `async for`，等调用方需要下一条时才继续往下执行。`return` 表示本次流结束。
+
+```python
+import asyncio
+
+async def events(snapshots):
+    last = None
+    for row in snapshots:
+        marker = (row["status"], row["attempt"], len(row["results"]))
+        if marker != last:
+            yield row
+            last = marker
+        if row["status"] not in ("QUEUED", "RUNNING"):
+            return
+        await asyncio.sleep(0.1)
+
+async def main():
+    rows = [
+        {"status": "RUNNING", "attempt": 1, "results": []},
+        {"status": "RUNNING", "attempt": 1, "results": []},
+        {"status": "RUNNING", "attempt": 1, "results": ["A17"]},
+        {"status": "WAITING_APPROVAL", "attempt": 1, "results": ["A17"]},
+    ]
+    async for row in events(rows):
+        print(row["status"], row["attempt"], len(row["results"]))
+
+asyncio.run(main())
 ```
 
-`yield` 把事件交回给响应层，`await asyncio.sleep` 让出当前执行机会，`to_thread` 让同步数据库查询离开事件循环。每条连接最多观察 40 轮，空闲时约 4 秒，实际还要加上读库与调度耗时。任务已进入待审批、审批中、成功、失败或取消状态时，发出当前快照就结束。
+```text
+RUNNING 1 0
+RUNNING 1 1
+WAITING_APPROVAL 1 1
+```
+
+第二次读取和第一次完全相同，`marker == last`，所以跳过。第三次虽然还在运行，但结果列表从零条增到一条，照样发送。第四次状态切换到待审批，先发出最后一帧再结束。程序停止发送事件不等于取消审批。
+
+在实际的 `hybrid/api.py` 中，第一份记录来自授权后的 `first`，随后通过 `await asyncio.to_thread(get, uid, user)` 读取下一份快照，避免在事件循环里直接等待同步数据库查询。发送时会把字典包成 `ServerSentEvent(event="status", data=row)`。
+
+每条连接最多观察 40 轮，`await asyncio.sleep(0.1)` 在轮次间让出执行机会。空闲时约 4 秒，实际还要加上读库与调度耗时。任务进入待审批、审批中、成功、失败或取消状态时，发出当前快照就结束。
 
 这个轮询方案没有事件历史表。同一个状态下的快速中间变化可能没有被采到。要逐条回放每次业务操作，需要额外持久化事件、生成单调序号，并支持按游标补读。
 
@@ -89,9 +116,9 @@ while ((count = source.read(block)) != -1) {
 <<< @/../examples/hybrid/business/src/main/java/lab/business/PythonClient.java [PythonClient.java]
 :::
 
-## 在 PyCharm 实际订阅一次
+## 第一帧就断开，下一次 GET 会读到什么
 
-保持 [Java 和 FastAPI 两个进程](./java-client)运行。下面的脚本会创建自己的任务，首次读到一个完整快照后主动关闭连接，再做一次普通 GET。只处理本教材的单行 JSON 格式，不作为通用 SSE 解析器使用。
+这个例子沿用 [Java 和 FastAPI 两个进程](./java-client)。下面的脚本会创建自己的任务，首次读到一个完整快照后主动关闭连接，再做一次普通 GET。只处理本教材的单行 JSON 格式，不作为通用 SSE 解析器使用。
 
 ```python [watch_task.py]
 import json
@@ -117,34 +144,32 @@ with httpx.Client(base_url="http://127.0.0.1:8021", timeout=8,
     print("查询", latest.json()["status"], len(latest.json()["results"]))
 ```
 
-可能看到下面的输出，同一台电脑连续运行两次也可能不同。
+一次本机实测中，两次都读到排队。查询发生在 Worker 领取之前，所以没有新进度。
 
 ```text
 事件 QUEUED 0
-查询 RUNNING 0
+查询 QUEUED 0
 ```
 
 如果第一次订阅时任务已完成调查，两行都可能是 `WAITING_APPROVAL 2`。能否恢复正确的任务，比是否观察到每个中间状态更重要。
 
 在 Windows 上提前关闭流时，Python 控制台偶尔可能记录 `ConnectionResetError: [WinError 10054]`。先核对报错时间是否刚好对应主动断开，再用相同的任务编号查询。若 GET 能返回，任务也继续推进，说明这次断线没有终止调查。若完整读完事件也反复报错或查询失败，继续检查 Java 转发日志和 API 进程，不能直接忽略异常。
 
-::: details 自测 · 浏览器用 new EventSource(url) 能直接运行本练习吗？
+::: details 浏览器用 new EventSource(url) 能直接运行本练习吗？
 本例要求身份头。原生 EventSource 构造器没有设置任意请求头的参数，`withCredentials` 也不能添加 `X-Demo-Key`。可选择支持请求头的流式客户端，或为真实同源 Web 应用设计会话认证。不要把长期凭据放进 URL。原生 EventSource 还有自动重连行为，业务已结束时应主动关闭。
 :::
 
-::: details 面试追问 · 用户断开后是否应该停止模型生成？
+::: details 用户断开后是否应该停止模型生成？
 先判断任务的归属。只为当前连接生成的临时文字，可以转发取消信号并释放模型资源。已受理的持久调查任务可能还需要交付结果，断开订阅不代表撤销委托。用户单独取消时，还应判断是否已进入不可撤销的写操作阶段。
 :::
 
-## 自己动手
+## 为什么错误响应不能按事件流继续读
 
-在 IDEA 运行 `BusinessTest.relayPreservesFramesAndErrors`。先预测 alice 和 bob 分别会收到什么，再把 PyCharm 里的 `break` 删除，看完本次观察窗口内的全部事件。
+`BusinessTest.relayPreservesFramesAndErrors` 用本机 HTTP 替身返回两帧，一帧 RUNNING，下一帧 WAITING_APPROVAL 带有中文“复核”。Java 入口把前后的字节逐个比对，状态为 200，类型为 `text/event-stream`。
 
-::: details 展开参考解法与验收结果
-Java 测试用本机随机端口返回固定的两帧数据，断言包括中文、换行和空行在内的字节数组完全相同。换成 bob 请求同一任务应得到 404 和 JSON。这个测试能查出编码破坏与错误状态丢失，无法证明每帧到达耗时。
+换成无权访问的 Bob，同一地址得到 404 和普通 JSON。这个分支直接转交错误，客户端的 `raise_for_status()` 在读事件之前就停下。若网关一律写 200，客户端可能等不到任何事件，还把权限错误误判为网络中断。
 
-实际联调中删掉 `break` 即可继续读取。最后一条消息也可能仍在 RUNNING，此时用 GET 补查。若只能在最后一次性看到全部输出，先给 `sink.flush()` 下断点，区分 Python 未及时产出、Java 缓冲和客户端一次性读取这三种情况。
-:::
+两帧完整到达只证明传输内容没变。要证明首帧没有被代理拖到最后，还需要[第九篇的实际到达顺序对照](../production/runtime)。
 
 **Java 与 Python 混合 AI 应用架构** · [本篇目录](../catalog#hybrid) · [实验环境与复现](../reference#hybrid)
 

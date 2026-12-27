@@ -17,3 +17,4 @@ if __name__ == "__main__":
     for slots, qps in [(200, 30), (400, 30), (100, 80), (200, 80)]:
         rate, extra = estimate(demand, duration, per_task, slots, qps)
         print(slots, qps, "最多每秒", rate, "一分钟超额", extra)
+    print("12 单场景", *estimate(12, 5, 3, 50, 24))

@@ -1,6 +1,6 @@
 # 跨语言服务测试与部署
 
-在电脑上分别点三次绿色运行按钮，能跑通一个订单。换一台机器，出现的却是“Java 收不到 Python 响应”。如何快速判断问题来自代码、契约，还是部署环境？
+Java 直接查询 A17 成功，提交调查却收不到 Python 的响应。如何快速判断问题来自代码、契约，还是部署环境？
 
 ## 按最短路径选择验证层次
 
@@ -14,17 +14,18 @@
 
 先在自己改动的层次运行一条最便宜的验证，再跨过改变过的服务边界。比如把 `order_id` 改成了 `orderId`，Java 测试如果也一起改了字段，也许仍然全绿。原来的 Python 客户端会在结果校验处失败，这正是保留一份旧消费者测试的原因。
 
-## 默认跑法，用 IDE 开两个进程
+::: details 可选复现 · 用 IDE 打开两项服务
 
 1. 用 IDEA 把 `hybrid/business/pom.xml` 当作 Maven 项目打开，选择 JDK 8，等导入成功，运行 `BusinessApplication.main`。看到监听 8021 后保留运行窗口。
 2. 用 PyCharm 打开解压后包含 `main_hybrid.py` 的根目录，选择已装配套依赖的 Python 3.12 解释器，右键运行 `main_hybrid.py`。API 和一个后台 Worker 在同一进程中启动。
 3. 在 PyCharm 另开运行配置，右键 `verify_hybrid.py`。它会向本机教学服务提交合成订单，写入教学工单，并通过两个身份运行 30 条回归题。无需启动 8022。
 
-如果只想读懂请求顺序，直接到[第 28 章逐行看输出](./workshop)。部署实验可稍后再做。
+默认端口下的脚本输出见[第 28 章](./workshop)。
+:::
 
-## 选修，用 Compose 复现同一套服务
+## 对照两个地址，看清谁在发请求
 
-先停止本机 8021 的 IDEA 实例，防止占用同一个宿主端口。已安装 Docker 和 Compose 的读者可以在带 Docker 支持的 IDE 中打开 **`hybrid/compose.yaml`**，运行整个配置。根目录同名文件属于第九篇，服务不同。
+这里看的是 `hybrid/compose.yaml`。根目录同名文件属于第九篇，服务不同。使用容器时宿主机的 8021 不能同时被 IDEA 里的服务占用。
 
 <<< @/../examples/hybrid/compose.yaml
 
@@ -50,33 +51,49 @@ agent → http://business:8021/delivery/A17 → business 容器
 <<< @/../examples/hybrid/business/Dockerfile
 :::
 
-## 如何验收部署
+## 健康检查通过，业务为什么仍拿不到结果
 
 保持 Compose 运行，仍可从宿主 PyCharm 直接运行 `verify_hybrid.py`，默认访问本机 8021。若出现连接拒绝，先看 8021 的端口映射。若查询单笔订单成功、提交任务却返回 502，重点看 `HYBRID_PYTHON_URL` 与 Python 容器日志。若任务受理成功却没有有效证据，反向检查 `HYBRID_JAVA_URL`。
 
 课堂为了方便调试，FastAPI 与 Worker 共进程。需要独立调整并发、隔离任务崩溃或滚动发布时，参考[第九篇的独立 Worker](../production/compose)，再处理独立存储、租约和版本兼容。不要直接把单机 SQLite 教学配置扩成多个跨主机副本。
 
-::: details 自测 · 为什么不把 8022 加进每一次启动？
+::: details 为什么不把 8022 加进每一次启动？
 主线通过业务 REST 取数，MCP 是另一个需要单独验收的适配方案。让不参与此次请求的进程成为强依赖，会增加定位故障的成本。做协议实验时按第 19 章启动它。
 :::
 
-::: details 面试追问 · 升级接口先发布哪一端？
+::: details 升级接口先发布哪一端？
 先让消费者兼容新旧字段和可识别的未知状态，验证旧响应，再发布新生产者。若是添加可选字段而旧消费者禁止额外字段，也要先改消费者。只有确认旧消费者已退出，才能收紧协议或移除兼容处理。
 :::
 
-## 自己动手
+## 同一个 A17，把故障放进不同方向
 
-阅读这组日志，想象它们来自三个独立的探测。端口映射、去程和回程中，优先查哪段？
+`verify_hybrid_paths.py` 在临时目录中启动 Java 8 业务服务和 Python API。每个地址都指向本机回环接口，端口按运行情况分配。下面逐次改变一处连接条件。
 
-```text [故障题，模拟记录]
-GET  /delivery/A17 → 200 empty
-POST /tasks        → 202 QUEUED
-GET  /tasks/J1     → 200 SUCCEEDED，订单结论 unavailable
+| 故障点 | 发生了什么 | 对外看到什么 |
+|---|---|---|
+| Java → Python，地址连到错误服务 | 对方接收请求后直接断开，没有有效 HTTP 响应 | 提交得到 502 |
+| Java → Python，读超时 | 对方等待 5 秒，普通请求的读超时为 4 秒 | 提交得到 504 |
+| Python → Java，回程地址没有监听 | Java 直接读 A17 成功，Python 也已经受理，Worker 查不到订单事实 | 202 后任务结束，单笔 unavailable |
+| 恢复回程，换键发起新的调查 | 业务接口恢复，20 分钟已超过宽限期 | 新任务 review，旧任务仍为 unavailable |
+
+未监听端口不保证一律得到 502。连接被迅速拒绝、等待连接超时和读超时可以走不同的异常分支。在一组 Windows 回环检查中，Java 先到达 1 秒建连超时，实际返回了 504。还得查失败阶段，不能从状态码反推唯一原因。
+
+```text
+去程 closed 502
+去程 slow 504
+直查 empty，回程故障 unavailable，新任务 review，旧报告未改写
 ```
 
-::: details 参考解法与验收
-前两行说明宿主到 Java、Java 到 Python 至少各成功了一次。第三行证明任务能被调查并保存。优先检查 Worker 到 Java 的回程地址、凭据与结果结构，按该 trace-id 确认发放读取是否发生。修复后**新建一次调查**，已保存的旧报告不会自动更新。
+::: details 回程实测 · 原任务与新任务分开检查
+
+这里由脚本控制 Worker 的调用时机，`wrong` 指向没有监听的端口。`create` 每次生成独立提交键。已经形成的报告保留当时取得的事实。
+
+<<< @/../examples/verify_hybrid_paths.py#reverse [verify_hybrid_paths.py · 先错配再恢复]
+
+复现这组检查时，IDEA Maven 面板在 `hybrid/business` 执行 `package`，确保系统的 Java 命令能运行该包。在 PyCharm 运行根目录的 `verify_hybrid_paths.py`。脚本自己启动和停止临时服务，不依赖已经运行的 8020 或 8021。
 :::
+
+上面验证了本机真实 HTTP 方向和故障响应。Compose 已做配置解析，容器内服务名解析和数据卷持久化仍需容器引擎另行验证。
 
 **跨语言系统的生产级工程问题** · [本篇目录](../catalog#hybrid) · [实验环境与复现](../reference#hybrid)
 

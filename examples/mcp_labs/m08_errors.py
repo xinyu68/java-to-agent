@@ -16,15 +16,24 @@ def query_delivery(order_id: str) -> dict[str, str]:
     return {"order_id": order_id, "status": visible[order_id]}
 
 
+async def inspect_delivery(client, code):
+    try:
+        result = await client.call_tool("query_delivery", {"order_id": code})
+    except TimeoutError:
+        return "通信超时"
+    if result.is_error:
+        return "工具失败"
+    item = result.structured_content
+    if (not isinstance(item, dict) or item.get("order_id") != code
+            or item.get("status") not in ("timeout", "sent", "empty")):
+        return "结果不可用"
+    return "状态未知" if item["status"] == "timeout" else item["status"]
+
+
 async def main():
     async with Client(server) as client:
         for code in ("A17", "T30", "B01"):
-            result = await client.call_tool("query_delivery", {"order_id": code})
-            if result.is_error:
-                print(code, "工具失败", result.content[0].text)
-                continue
-            status = result.structured_content["status"]
-            print(code, "收到结果", status)
+            print(code, await inspect_delivery(client, code))
 
 
 if __name__ == "__main__":

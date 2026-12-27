@@ -2,7 +2,7 @@
 
 上一章已经确认服务能独立工作。接入 Codex 这类宿主后，还要检查它连接的服务实例、允许提供给模型的工具，以及当前请求究竟有没有发生调用。本章的默认脚本只在内存中读取示例 TOML，不会打开或修改任何实际客户端配置。
 
-## 用一个只读工具做最小接入
+## 可选 · 宿主怎样只开放发放查询？
 
 如果希望用本地 Codex 客户端尝试，先在 PyCharm 运行 `main_mcp.py`，确认[固定的 HTTP 入口](./inspector)可以读取合成订单。同一台电脑上的客户端可连接 `http://127.0.0.1:8765/mcp`。远程运行的宿主访问自己的回环地址，无法由此访问你电脑上的进程。
 
@@ -51,11 +51,11 @@ enabled_tools = ["query_delivery"]
 
 宿主、协议和 Python SDK 都有各自的版本。升级 Python 库不会自动升级另一个应用内部的 MCP 客户端。新版协议要求服务器实现 `server/discover`，客户端可选择预先调用。抓包看到 `initialize` 时先核对实际协商的协议版本。支持兼容模式的 SDK 可以连接较早版本的对端。不要在已经按新版运行的请求上额外补一个旧版握手。
 
-::: details 自测 · 工具在 Inspector 里可用，在 Codex 里看不到，应该先改哪一层？
+::: details 工具在 Inspector 里可用，在 Codex 里看不到，应该先改哪一层？
 先核对宿主的服务名、URL、当前项目是否受信、启用状态和工具允许列表，重新连接后再看发现结果。用相同的服务和身份对比两条轨迹。
 :::
 
-::: details 面试追问 · 只设置 enabled_tools 就能控制所有访问吗？
+::: details 只设置 enabled_tools 就能控制所有访问吗？
 这是客户端对工具暴露范围的控制。任何被允许连接的其他客户端都可能有不同设置，服务端仍要对实际主体、动作和资源做授权。
 :::
 
@@ -70,17 +70,13 @@ enabled_tools = ["query_delivery"]
 | Inspector | 手工核对原始字段和调用历史 | 按安装版本实测 | 记录使用的测试身份 |
 | Codex 等宿主 | 确认工具可见后再验证是否被模型选中 | 变更后观察是否需手动刷新 | 核对运行配置和授权提示 |
 
-第一行对应 `try_mcp_remote.py` 和 `try_mcp_discovery.py`。第二行可运行 `tests/test_mcp_access.py` 的 test_legacy_fallback。后两行是手工验收项，宿主升级后应重新记录。
+第一行对应 `try_mcp_remote.py` 和 `try_mcp_discovery.py`。第二行可运行 `tests/test_mcp_access.py` 的 test_legacy_fallback。Inspector CLI 与 Python 对照见[上一章](./inspector)。实际桌面宿主是否会选择工具取决于当前配置和请求，本页没有改动读者的配置。
 
 如果工具在 Inspector 里可调用，在宿主里却不出现，按“同一端点与身份 → 协议版本 → 工具允许列表 → 目录新鲜度 → 模型选择”依次核对。在确定工具已经交给模型之前，先别调整提示词。
 
-## 自己动手
+## 为什么有时连自定义检查都没走到？
 
-在 PyCharm 中运行 `mcp_labs/m16_hosts.py`。把示例里的 url 行替换为 `command = "python"`。保留 enabled_tools，再观察第一次打印的传输类型。
-
-::: details 展开参考解法与验收结果
-第一条应变为 `("stdio", ["query_delivery"])` 对应的元组。原脚本第二次检查会再追加一条 command，从而出现重复键的 TOML 解析错误。要单测“两者并存”，请把追加行也换成 URL。整个练习不需要写入真实配置。
-:::
+单独使用 `command` 表示让客户端启动 stdio 服务，单独使用 `url` 表示连接 HTTP 地址。两者同时存在时，本例的 `check` 会拒绝。如果同一张 TOML 表里重复声明了两次 `command`，解析器会先抛 `TOMLDecodeError`。先区分配置文件能否被读取和读取后是否满足宿主要求。
 
 **传输协议、调试与客户端接入** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
 

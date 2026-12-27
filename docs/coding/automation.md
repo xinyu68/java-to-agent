@@ -16,9 +16,9 @@
 
 Git Hook、编程客户端 Hook 和 CI 工作流是三套不同的触发机制。它们可以共享同一个检查脚本，但看到的文件、工作目录、凭据和触发频率都可能不同。
 
-## 先写一个不依赖平台的判定器
+## 哪三个结果属于同一版代码
 
-在 PyCharm 打开 `coding/gate.py`，运行前先预测输出。
+`coding/gate.py` 只收集当前版本的 Python、Java 和契约检查。第一次表里虽有三项成功，但其中的契约结果来自旧版。
 
 <<< @/../examples/coding/gate.py
 
@@ -33,9 +33,9 @@ Git Hook、编程客户端 Hook 和 CI 工作流是三套不同的触发机制�
 
 ## 怎样使用客户端 Hooks
 
-Codex 的本地 Hooks 可以针对工具调用前后等事件运行预先配置的逻辑。比如 `PreToolUse` 做范围检查，`PostToolUse` 记录需要补测的模块。具体事件、输入和信任要求按[当前官方文档](https://developers.openai.com/codex/hooks/)核对。项目级配置涉及代码执行，先检查实际运行的程序、参数与权限，再在独立练习环境启用。
+Codex 的本地 Hooks 可以针对工具调用前后等事件运行预先配置的逻辑。比如 `PreToolUse` 做范围检查，`PostToolUse` 记录需要补测的模块。具体事件、输入和信任要求按[当前官方文档](https://developers.openai.com/codex/hooks/)核对。项目级配置涉及代码执行，先检查实际运行的程序、参数与权限，确认来源可信后才在隔离环境启用。
 
-可以先用下面的纯函数演练分类，不需要安装 Hook。该格式是自定义练习数据，不是产品原始事件协议。
+下面的纯函数使用自定义教学输入，不需要安装 Hook。实际事件字段由客户端定义。
 
 ```python [checks_for_change.py]
 def checks_for_change(paths):
@@ -61,7 +61,7 @@ print(checks_for_change(["history/query.py", "history/api.py"]))
 ## 设计一条能停止的工作流
 
 ```text [人工设定的任务约束]
-只处理当前练习需求。最多修改两轮，不修改验收预期。
+只处理这次分页需求。最多修改两轮，不修改验收预期。
 第一次失败先分类。若是依赖未就绪，说明环境问题。
 若是业务断言失败，根据最小反例修复并重跑。
 两轮仍失败则停止，保留差异和失败输出。
@@ -80,21 +80,37 @@ print(checks_for_change(["history/query.py", "history/api.py"]))
 
 这一步只检查一部分 Python 代码。要声称已完成跨语言验收，还需检查 Java 构建与实际联调。记录运行批次、代码版本、失败输出和未测项，再决定能否交付。
 
-::: details 自测 · skipped 和 success 是否可以一视同仁？
+::: details skipped 和 success 是否可以一视同仁？
 本例的三个检查都被定义为必需。跳过就意味着没有对应证明。条件性任务需要显式的不适用规则，并保留判定依据。不能把任意 skipped 翻译成已验证。
 :::
 
-::: details 面试追问 · 为什么 Hook 不能承担全部质量保障？
+::: details 为什么 Hook 不能承担全部质量保障？
 客户端可能没启用 Hook，也可能使用不同环境。Hook 适合尽早反馈。CI 用统一环境复查，关键业务由测试和审查兜底。权限与凭据范围还需在运行环境中独立限制。
 :::
 
-## 自己动手
+## 同一版本跑了两次，为什么不能拿最后一条
 
-把 `records` 里的 v1 改成 v2，将这一条结果改成 `"skipped"`。执行并解释第一次输出与随后抛出的异常。再想想收集器如何消除歧义。
+`v2` 的 Python 和 Java 已通过。假设契约第一次跳过，稍后又执行成功。这个判定器没有运行批次字段，不能假设消息到达的顺序等于执行的顺序。
 
-::: details 参考解法与验收
-第一次得到 `HOLD`，缺少有效的 contract 成功结果。随后又追加同版本同名检查，程序会因存在两份结果而停止。先在数据来源中识别当前批次，再用该批次唯一结果进行判断。可运行 `test_gate_uses_current_revision` 检查四类未通过状态。
-:::
+```python [配套判定器的另一组输入]
+from coding.gate import Check, evaluate
+
+records = [Check("python", "v2", "success"), Check("java", "v2", "success"),
+           Check("contract", "v2", "skipped")]
+print(evaluate("v2", records))
+records.append(Check("contract", "v2", "success"))
+try:
+    print(evaluate("v2", records))
+except ValueError as exc:
+    print(exc)
+```
+
+```text
+('HOLD', ['contract'])
+同一版本存在多次结果，请先确定有效运行批次
+```
+
+第一行还能判断缺哪项。第二行连该采信哪一份报告都无法确定。采集端先按代码版本、检查名和运行批次找到同一次有效执行，再把每项唯一的结果交给判定器。即使都通过也只进入人工审查。
 
 **Skills、MCP 与研发自动化** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)
 

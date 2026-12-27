@@ -6,6 +6,7 @@ from mcp.client.caching import InMemoryResponseCacheStore
 
 from mcp_labs.mid_local import local_http
 from mcp_workshop.gateway import BASIC, ISSUER, USERS, Catalog, reader
+from try_mcp_discovery import names
 
 
 # region challenge
@@ -43,6 +44,25 @@ async def audit(alice, bob):
 # endregion authorize
 
 
+# region revoke
+async def revoked(base, catalog, store):
+    call = {"order_id": "A17"}
+    async with reader(base, "alice", store, catalog=catalog) as previous:
+        before = await names(previous)
+        initial_reads = catalog.reads["alice"]
+        catalog.revoke_delivery("alice")
+        cached = await names(previous)
+        denied = await previous.call_tool("query_delivery", call)
+        assert catalog.delivery_online and denied.is_error
+        assert catalog.reads["alice"] == initial_reads
+    async with reader(base, "alice", store, catalog=catalog) as current:
+        fresh = await names(current)
+        own = await current.call_tool("query_order", call)
+        assert not own.is_error
+        return before, cached, fresh, own.structured_content["status"]
+# endregion revoke
+
+
 async def main():
     catalog = Catalog()
     store = InMemoryResponseCacheStore()
@@ -55,6 +75,11 @@ async def main():
             print("发放、缺工具范围、跨用户、本人", outcome)
             assert outcome == ("empty", True, True, "普通")
             assert catalog.reads == {"alice": 1, "bob": 1}
+        before, cached, fresh, kind = await revoked(base, catalog, store)
+        print("撤权前", before, "旧缓存", cached)
+        print("发放读取新增 0，新目录", fresh, "订单类型", kind)
+        assert cached == before == ["query_delivery", "query_order"]
+        assert fresh == ["query_order"] and kind == "普通"
 
 
 if __name__ == "__main__":

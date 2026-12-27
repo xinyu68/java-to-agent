@@ -31,55 +31,49 @@
 
 `missing` 只表示按当前快照需要调查。若晚到数据随后出现，下次调查可以得到 `matched`，两份报告都保留。
 
-## 把模糊要求写成可执行验收
+## 转人工比例怎么算
 
-先写样本，再讨论框架。下面这段可以直接放到一个新的 Python 文件中。暂时让程序只决定是否升级人工复核。
+一批里有四个不同订单，分别得到 `wait`、`duplicate`、`matched`、`unknown`。分母是这次收到判断的四笔订单，分子是策略要求人工查看的订单数。同一订单有三条流水，仍只占一笔。
 
-```python
-def needs_review(status: str) -> bool:
-    return status in {"unknown", "duplicate", "business_only", "missing", "amount"}
+| 状态 | 进入人工队列吗 | 依据 |
+|---|---|---|
+| wait | 否 | 查询成功，仍在允许的等待时间内 |
+| duplicate | 是 | 记录数有疑问，即使金额相等也要复核 |
+| matched | 否 | 两边各一笔且金额相等 |
+| unknown | 是 | 查询不可靠，不能给确定差额 |
 
-for case, status, expected in [
-    ("空结果但未到截止", "wait", False),
-    ("请求未完成", "unknown", True),
-    ("复查仍为空", "missing", True),
-]:
-    assert needs_review(status) == expected, case
-    print(case, expected)
-```
+下面用两个集合保存已定义的策略。`automatic | manual` 是两个集合的并集。拼错的状态在这个范围之外，应先报错，避免把未识别状态当成自动通过。
 
-这里的 `False` 只有在状态来自可信枚举时才有意义。如果上游把 `unknown` 拼成 `unkown`，这段简化程序会放行。对外接口应拒绝未约定值。Java 里从字符串还原枚举时也有相同问题。
-
-## 把三个状态分开存
-
-调查时的事实 `status=amount`、工作流所处位置 `state=WAITING_REVIEW`、报告来源 `model=fallback` 可以同时成立。人工签收后只改第二项。把三者都放在一个 `status` 字段里，审批完成时就无法追溯原始异常了。
-
-::: details 自测 · 出现两个相同的流水号，应该返回 duplicate 吗
-如果每个字段都相同，按同一事件重放处理，保留一次即可。若流水号相同而金额不同，导入环节整批拒绝，业务人员先澄清来源。如果流水号不同，两笔扣减才进入这张表里的 duplicate 分支。
-:::
-
-## PyCharm 动手 · 为陌生状态补一道保护
-
-在上面的函数中加入一个有效集合。先故意传错一个字母，观察为什么原有测试没发现。验收要求是陌生值抛出异常，八个合法状态原样通过。
-
-::: details 参考解法
-```python
-def checked_review(status: str) -> bool:
+```python [review_rate.py]
+def needs_review(status):
     automatic = {"not_found", "wait", "matched"}
     manual = {"unknown", "duplicate", "business_only", "missing", "amount"}
     if status not in automatic | manual:
         raise ValueError("未定义的排查状态")
     return status in manual
 
-assert checked_review("unknown")
-assert not checked_review("wait")
+cases = ["wait", "duplicate", "matched", "unknown"]
+review = [status for status in cases if needs_review(status)]
+print(review, len(review), len(cases), f"{len(review) / len(cases):.0%}")
 try:
-    checked_review("unkown")
-except ValueError as error:
-    print(error)
+    needs_review("unkown")
+except ValueError as exc:
+    print(exc)
 ```
 
-预期打印「未定义的排查状态」。保留这个拼写反例，以后新增状态时也要明确它的处理策略。
+```text
+['duplicate', 'unknown'] 2 4 50%
+未定义的排查状态
+```
+
+`:.0%` 把小数按百分比显示，不保留小数位。如果把 `wait` 也送审，比例变成 3/4，也就是 75%。多报的是仍在宽限期的一笔。这里算的是这四份调查结果，不代表整个工作台的复核率。
+
+## 把三个状态分开存
+
+调查时的事实 `status=amount`、工作流所处位置 `state=WAITING_REVIEW`、报告来源 `model=fallback` 可以同时成立。人工签收后只改第二项。把三者都放在一个 `status` 字段里，审批完成时就无法追溯原始异常了。
+
+::: details 出现两个相同的流水号，应该返回 duplicate 吗
+如果每个字段都相同，按同一事件重放处理，保留一次即可。若流水号相同而金额不同，导入环节整批拒绝，业务人员先澄清来源。如果流水号不同，两笔扣减才进入这张表里的 duplicate 分支。
 :::
 
 **从业务需求到项目架构 · 02 / 32** · [本篇目录](../catalog#capstone) · [运行与复现](../reference#capstone) · [下载示例工程](/workshop.zip)

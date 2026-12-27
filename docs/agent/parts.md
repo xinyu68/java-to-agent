@@ -36,10 +36,11 @@ ok {'payment': 'unknown'}
 | A17 请求 refund | 否 | 没有新证据 | 操作未执行，既有付款事实不变 |
 | B01 请求 payment | 是 | unknown | 目前无法确认，不能复用 A17 的结果 |
 
-在 PyCharm 把断点放在 `ctx.facts[proposal] = ...`。第一、三次调用应停住，中间那次应提前返回。然后把最后一个判断改成 `if step(other, "payment") == "ok": print("已扣款")`，会得到一句错误结论。用下面的练习把它拦下。
+第一、三次调用都执行了查询，中间那次提前返回。只看 `ok` 就说“已扣款”，B01 也会得到这个结论。下面的 `summarize` 分两次判断，先看动作是否执行，再看本次事实是否足以支持回答。
 
-::: details 独立练习 · 只允许已确认 paid 的观察产生肯定答复
 ```python
+from agent_labs.a03_parts import Context, step
+
 def summarize(ctx, action):
     if step(ctx, action) != "ok":
         return "操作未执行"
@@ -47,15 +48,20 @@ def summarize(ctx, action):
         return "已扣款"
     return "待核实"
 
-assert summarize(case, "payment") == "已扣款"
-assert summarize(other, "payment") == "待核实"
-assert summarize(case, "refund") == "操作未执行"
+case = Context("A17", {"payment"})
+other = Context("B01", {"payment"})
+print(summarize(case, "payment"))
+print(summarize(other, "payment"))
+print(summarize(case, "refund"))
 ```
 
-追加到同一个脚本末尾再右键运行。即使 A17 已有 `paid`，拒绝退款动作时仍应优先说明动作没执行。把两次查询顺序交换，结果应只随各自输入变化。
-:::
+```text
+已扣款
+待核实
+操作未执行
+```
 
-第一步读取成功，第二步尝试退款。返回 `denied` 后仍可看到第一次的事实，因为拒绝发生在写入之前。若把所有提议都当成已执行的记录，后面的回答就可能出现“已退款”。
+最后一次调用最容易读错。A17 的 `facts` 里仍有 `paid`，但这次申请的是退款，执行器已经拒绝了它。先判断动作能避免把上一次成功查询当成这一次的结果。
 
 ## 两道检查各管什么
 
@@ -63,11 +69,11 @@ assert summarize(case, "refund") == "操作未执行"
 
 可以把执行器类比成 Java 的命令分发器。`Map<String, Handler>` 负责找到处理器。认证、授权、校验、审计和超时依旧由程序实现。
 
-::: details 自测 · 另建一个 Context 会看到上一笔订单的 facts 吗？
+::: details 另建一个 Context 会看到上一笔订单的 facts 吗？
 每次构造都由工厂生成新字典。若人为把同一个字典传给多个对象，它们仍会共享引用。
 :::
 
-::: details 面试追问 · 为什么不给模型完整的业务对象？
+::: details 为什么不给模型完整的业务对象？
 它只需要与当前决策有关的字段。服务端保留订单和身份绑定，缩小暴露范围，也减少跨轮传输和过期数据。
 :::
 
@@ -87,13 +93,9 @@ print(proposal["name"] in allowed, request["claim"], facts["payment"]["value"])
 
 沿用 Java 工程里的职责边界，入参对象表达用户诉求，服务层上下文绑定可信身份，查询结果记录时间与来源，执行日志保留允许或拒绝的原因。后续模型可以建议下一步，但只有通过业务校验的工具结果能更新事实。
 
-## 自己动手
+## 同样是 denied，内部原因可能不同
 
-在 PyCharm 中运行 `agent_labs/a03_parts.py`。构造 `Context("A17", set())`。再把 `refund` 加进允许集合，但不要注册实现。
-
-::: details 展开参考解法与验收结果
-两次调用都应返回 `denied`，事实为空。第一种缺授权，第二种缺处理器。可在内部日志分别标注原因，对外统一返回不可用。
-:::
+`Context("A17", set())` 没有任何授权，请求 payment 时被拒绝。改用允许 refund 的上下文，注册表里依旧没有退款处理器。两次都不会写入新事实，内部日志可分别标出缺少授权和缺少实现。
 
 **Agent 核心原理** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

@@ -30,15 +30,16 @@ USERS = {
 
 
 class LabVerifier:
-    def __init__(self, endpoint):
+    def __init__(self, endpoint, catalog):
         self.endpoint = endpoint
+        self.catalog = catalog
 
     # region verify
     async def verify_token(self, token):
-        for subject, (expected, scopes) in USERS.items():
+        for subject, (expected, _) in USERS.items():
             if token == expected:
                 return AccessToken(token=token, client_id="reader", subject=subject,
-                                   scopes=scopes, resource=self.endpoint)
+                                   scopes=sorted(self.catalog.grants[subject]), resource=self.endpoint)
         if token == "lab-other":
             return AccessToken(token=token, client_id="reader", subject="alice",
                                scopes=[BASIC], resource=self.endpoint + "/other")
@@ -52,6 +53,13 @@ class Catalog:
         self.delivery_online = True
         self.fetches = Counter()
         self.reads = Counter()
+        self.grants = {user: set(scopes) for user, (_, scopes) in USERS.items()}
+
+    # region revoke
+    def revoke_delivery(self, subject):
+        # 只更新该主体的教学授权。刻意不推送通知，以验证旧缓存无法放行。
+        self.grants[subject].discard(DETAIL)
+    # endregion revoke
 
     # region release
     async def change(self, enabled):
@@ -68,7 +76,7 @@ class Catalog:
             required_scopes=[BASIC], validate_token_resource=True,
         )
         server = ScopedServer(
-            "catalog", auth=settings, token_verifier=LabVerifier(target),
+            "catalog", auth=settings, token_verifier=LabVerifier(target, self),
             cache_hints={"tools/list": CacheHint(ttl_ms=60_000, scope="private")},
             subscriptions=self.bus, log_level="ERROR",
         )
@@ -127,8 +135,10 @@ class ScopedServer(MCPServer):
 
 
 # region client
-def reader(base, user, store):
+def reader(base, user, store, *, catalog=None):
     token, scopes = USERS[user]
+    if catalog is not None:
+        scopes = catalog.grants[user]
     # 根据实验预先绑定的身份构造，不从模型输入接收。
     partition = f"lab:reader:{user}:{','.join(sorted(scopes))}:policy-1"
     return Client(base + "/mcp", auth=BearerAuth(token), mode=VERSION,

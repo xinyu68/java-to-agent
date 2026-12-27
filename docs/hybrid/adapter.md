@@ -15,7 +15,7 @@ Agent 发出 `query_delivery({"order_id":"A17"})` 后，应用查表找到 `deli
 
 ## 给只读查询套一层适配器
 
-`ToolRouter` 只需要满足调查代码用到的 `call_tool` 方法。先看一个不用启动 Java 的缩小版，在 PyCharm 右键运行即可。`MockTransport` 仅替代网络，路径和身份仍会经过断言。
+`ToolRouter` 只需要满足调查代码用到的 `call_tool` 方法。缩小版用 HTTPX 处理一份固定回包。`MockTransport` 仅替代网络，路径和身份仍会经过断言。
 
 ```python [one_delivery.py]
 import asyncio
@@ -40,7 +40,11 @@ async def main():
 asyncio.run(main())
 ```
 
-结果为 `empty`。试着让替身返回 `D20` 的合法状态 `sent`，就能看出只校验状态集合的缺陷。请求和响应必须属于同一笔订单。
+```text
+empty
+```
+
+`sent` 也在允许的状态集合里。但如果收到的是 D20 的 `sent`，就不能拿来回答 A17。这里需要再核对订单号。
 
 ## 真实调用还多了哪些检查
 
@@ -66,21 +70,26 @@ HTTP 503       → 调用者没有可信响应   → unavailable
 
 若把 503 降级成空列表，A17 在 10:20 就可能被错误地升级为人工工单。这里业务副作用比一个返回码更能说明区别。
 
-::: details 自测 · 什么时候才能重试？
+::: details 什么时候才能重试？
 确认调用为只读、剩余预算足够、故障可恢复，再由指定的一层发起有限重试。鉴权失败、响应串单或非法状态应立即停止。`timeout` 是成功响应中的业务状态，盲目重发请求未必能得到更可靠的证据。
 :::
 
-::: details 面试追问 · 为什么不直接把 Java SDK 暴露给模型？
+::: details 为什么不直接把 Java SDK 暴露给模型？
 SDK 能做的事情通常多于该任务被授权做的事情。把少量已审定的操作暴露给图，既能单独限制参数与结果，也能记录到底使用了哪份证据。写操作保持在审批入口。
 :::
 
-## 自己动手
+## 两次都停在 unavailable，怎么知道哪一层出了问题
 
-将缩小版的 `200` 改为 `503`，保留返回体，然后改回 200 并把订单号换为 D20。先猜哪行会报错，再运行。
+下表来自 `test_no_false_delivery`，发起的请求都是 A17。测试给订单、扣款提供正常结果，只换发放接口的回包。
 
-::: details 参考解法与验收
-第一轮在 `raise_for_status()` 抛出 `HTTPStatusError`，不读取成功结构。第二轮在业务校验时抛出 `ValueError`。在 PyCharm 运行 `tests/test_hybrid.py` 的 `test_no_invented_empty` 可以继续验证网络超时、状态异常和非 JSON 响应。五种输入都不能得到 `empty`。
-:::
+| 返回内容 | 适配器 | 读取器与记录 |
+|---|---|---|
+| HTTP 200，D20、sent | 把 JSON 暂存到 `structured_content` | `read` 核对编号时抛出 `wrong_order` |
+| HTTP 503，即使正文里也有 D20、sent | `raise_for_status()` 失败，抛出 `upstream_failure` | 未进入业务字段校验 |
+
+`inspect_order` 先尝试读取，只有成功返回才写入 `facts`。两种情况的 `trace` 最后一步分别记下上面的失败原因，`facts` 都没有 `query_delivery`。Worker 保存的报告只保留订单、结论和事实，排查时要看详细执行记录才能分清哪一层拒绝。
+
+以后接现有 RPC 服务，最先替换的是取回响应这一步。授权、订单号核对、状态白名单和失败原因仍然要保留。
 
 **Python Agent 调用 Java 业务系统** · [本篇目录](../catalog#hybrid) · [实验环境与复现](../reference#hybrid)
 

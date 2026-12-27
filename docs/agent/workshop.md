@@ -2,9 +2,11 @@
 
 你要给客服交付一个排查服务。用户说“钱已经扣了”，但付款接口暂时无法确认。发放记录为空，宽限期似乎也过了。此时能申请异常工单吗？
 
-本章分三次交付。先写业务判定，再把策略接入图并验证审批边界，最后用 HTTP 和重启实验核对持久化结果。每一步都先留出自己实现的接口，再给工程答案。用 PyCharm 打开[配套工程](/workshop.zip)中的 `document-workshop` 根目录，按[实验环境](../reference#agent)准备 Python 3.12。所有订单都是合成数据，练习使用本机临时库，不需要模型账号。
+先看最容易误判的 X60。即使发放记录为空，也无法证明这笔订单已经扣款。系统必须先核实付款，暂时不能请求审批。下面从这个结论往回看，模型选择、工具读取和最终的写入分别受哪些条件限制。
 
-## 交付一 · 不接模型，先把业务判断写对
+全部订单都是合成数据。页面给出了判断代码、两条不同的读取路径和重启前后的真实输出。复现使用[配套工程](/workshop.zip)下的 Python 3.12 [实验环境](../reference#agent)，默认不用模型账号。
+
+## 四个请求，为什么只有一个能进入复核？
 
 | 输入 | 工具观察 | 正确结果 |
 |---|---|---|
@@ -15,21 +17,10 @@
 
 规则来自第五篇的 A1。课堂使用固定观察日，10:00 扣款，`minute` 代表 10 点后经过的分钟。规则写的是“超过”，所以恰好 10:15 仍等待。预售 P40 采用 A2，不能套用上表。
 
-### 在空文件中完成付款判断
+### 还没查询，和已经查到未知，有什么差别？
 
-在项目根目录新建 `practice_gate.py`。先假设订单已经确认可见，付款查询可能尚未发生、已付、未付或结果未知。请补全函数，让四行断言全部通过。最后一组刻意让发放查询先完成，别假定字典里的插入顺序。
+假设已经确认订单可见。下面把付款这一关单独拿出来。前四个输入只改变付款事实，最后一个输入专门模拟发放先返回的情况。
 
-```python [practice_gate.py · 先自己实现]
-def payment_gate(facts):
-    raise NotImplementedError
-
-assert payment_gate({}) == "query_payment"
-assert payment_gate({"query_payment": "paid"}) == "continue"
-assert payment_gate({"query_payment": "unpaid"}) == "unpaid"
-assert payment_gate({"query_delivery": "empty", "query_payment": "unknown"}) == "payment_unknown"
-```
-
-::: details 对照实现 · 缺少字段与查到未知的区别
 ```python
 def payment_gate(facts):
     if "query_payment" not in facts:
@@ -40,40 +31,45 @@ def payment_gate(facts):
     if status == "unpaid":
         return "unpaid"
     return "payment_unknown"
+
+for facts in [
+    {},
+    {"query_payment": "paid"},
+    {"query_payment": "unpaid"},
+    {"query_payment": "unknown"},
+    {"query_delivery": "empty", "query_payment": "unknown"},
+]:
+    print(payment_gate(facts))
 ```
 
-缺字段表示还要获取证据，得到 unknown 表示已经尝试但无法确认。把所有“不是 unpaid”的值都放行，会让 X60 继承普通订单的超期规则。新状态也应保守处理。`continue` 是练习里的信号，表示通过付款这一关，仍需看发放与规则。
-:::
+```text
+query_payment
+continue
+unpaid
+payment_unknown
+payment_unknown
+```
+
+第一行缺少字段，还需要查一次付款。最后两行已经查过却没有确证，继续查发放条款也补不齐付款证据。第二行的 `"continue"` 只是函数返回的字符串，表示可以接着核实发放和规则。
 
 工程把这个判断分给 `agent/domain.py` 的两个函数。`choices` 在已有付款结果且不为 paid 时返回空候选，拒绝继续查规则。`verdict` 单独区分 unpaid 与 payment_unknown，再读取发放状态。只改前者，可能在结算时访问不存在的发放字段。只改后者，程序可能已经多查了规则。
 
 在 Java 服务中可以把前者类比为确定可用操作的策略方法，后者类比为根据证据计算业务状态的领域方法。不要把授权和是否超期的判断藏进提示词。
 
-## 交付二 · 用两种读取顺序验证同一个结论
+## 如果先查了发放，结论会改变吗？
 
-在项目根目录新建 `test_practice_order.py`，写一个图的集成测试。让图继续执行真实的候选检查与判定，只替换选择器、读取器和写入器。测试从 `initial("x60", "alice", "X60", 25)` 开始。第一遍优先查付款，第二遍优先查发放。先写出以下两个函数。
-
-```python [待实现接口 · 放在测试函数里]
-def choose(allowed, facts):
-    # 由测试参数 delivery_first 决定选第一个还是最后一个候选
-    raise NotImplementedError
-
-def observe(s):
-    # 把动作追加到 reads，调用 execute，返回合并后的 facts
-    raise NotImplementedError
-```
-
-用 `Mock()` 代替 writer。把它们传给 `build(InMemorySaver(), tmp_path / "case.db", choose, writer, observer=observe)`。读数要在调用工具的位置记录，避免只看结尾的 facts。
+`test_unknown_payment` 把 X60 送进真实的 LangGraph 路由，输入身份是 Alice，观察时刻为 10:25。`delivery_first` 只影响支付和发放都可以选择时先查哪一侧。读取器记录每一次真正调用的工具，写入器用 `Mock` 统计调用次数。
 
 | 测试参数 | 应发生的读取 | 应禁止的动作 |
 |---|---|---|
 | False | query_order → query_payment | 不再查发放或规则 |
 | True | query_order → query_delivery → query_payment | 即使发放为空也不查规则 |
 
-两个测试都要断言 `status == "payment_unknown"`、没有待处理的中断、writer 从未调用。若时间不方便，直接在下方代码中追一次 allowed 和 reads 的变化。
+两条路径都停在 `payment_unknown`，没有审批中断，写入次数为零。第二行多读了发放，却没有多出可用于证明付款的证据。
 
-::: details 对照完整 pytest 用例
-在 `tests/test_agent_practice.py` 右键运行 `test_unknown_payment`。自己新建测试文件时，先补上这几行导入。
+::: details 配套工程 · 两种读取顺序的测试实现
+
+这里列出 `tests/test_agent_practice.py` 里的相关导入和用例。`tmp_path` 是 pytest 分配的临时目录，`delivery_first` 则由参数化测试依次传入 False 和 True。
 
 ```python
 from unittest.mock import Mock
@@ -87,22 +83,23 @@ from agent.flow import build, config, initial
 
 <<< @/../examples/tests/test_agent_practice.py#unknown [tests/test_agent_practice.py · 两种读序]
 
-在 `observe` 里给 `name = s["action"]` 打断点。第二组在付款前已持有 empty。回到 plan 时，`choices` 发现付款未知，应直接交给 assess。只要断点再出现 search_rules，这一版就不能通过。
+第二组回到 `plan` 时，已经拿到发放为空和付款未知两个观察。`choices` 给出空列表，执行转向 `assess`。若只检查状态，不检查 `reads`，就可能漏掉悄悄发生的额外检索。
+
 :::
 
 ### 让正常订单走一次人工复核
 
-把 X60 的反例留在测试里，再单独运行 `agent_labs/a18_approval.py`。A17 在 10:20 发放为空，保存中断后由人工同意。复核时若已经补发，结果应为 stale，写入调用为 0。仍为空才调用 writer 一次。这里用的是测试替身，下一步再检查真实工单行数。
+[审批示例](./approval)用同一条流程对照已核实付款的 A17。A17 在 10:20 发放为空，保存中断后由人工同意。复核时若已经补发，结果应为 stale，写入调用为 0。仍为空才调用 writer 一次。这里用的是测试替身，下一步再检查真实工单行数。
 
-## 交付三 · 用 HTTP 跨两次启动验收
+## 审批时重启，怎样证明工单只写了一张？
 
-在自己的文件里实现 `def verify(): ...`。用 `TemporaryDirectory` 分配临时目录，在里面建立 `case.db` 路径。使用两段 `with TestClient(make_app(path)) as client`，中间关闭第一次应用，第二次只复用文件路径和任务号。
+`verify_agent.py` 使用两次 `TestClient` 生命周期。第一个应用关闭后，第二个应用只复用临时 SQLite 文件和任务号，不能依赖原有内存。两次都经过真实的 FastAPI 路由，没有打开网络端口。
 
-1. 第一次启动按上表创建四笔任务。每次断言 HTTP 201 和明确的业务状态。T30、X60 不能有 search_rules，尝试批准应为 409。保存最后一笔 A17 的任务号。
+1. 第一次启动按上表创建四笔任务，都返回 HTTP 201，但业务状态不同。T30、X60 都没有读 search_rules，提前批准得到 409。最后一笔 A17 的任务号用来在第二次启动时查询。
 2. 第二次启动读取 A17。原身份读到 review，demo-b 读取同一任务得到 404。原身份连续批准两次，响应依次为 200 和 409。再次读取确认 ticketed。
 3. 关闭应用后直接执行 `SELECT count(*) FROM tickets`。结果必须是 1。不能只从两次响应推断写入次数。
 
-::: details 对照完整实现 · 右键运行 verify_agent.py
+::: details 完整的两次启动与落库核对
 
 <<< @/../examples/verify_agent.py [verify_agent.py]
 :::
@@ -120,15 +117,12 @@ A17 20 review 已超过宽限期，未查到发放记录，等待人工确认。
 若重启后读不到任务，先检查两次 `make_app` 是否拿到了同一个 path，再检查线程号和课堂身份。若审批前 task 已变成 wait，检查 minute 是否恰好为 15。若次次都能批准，确认不是误把第二次批准写成重新创建任务。
 
 ::: details 恢复反例 · 批准后进程发生故障，如何判断要不要再点一次？
-运行 `tests/test_agent.py` 中的 `test_crash_after_commit`。第一份图写入工单后抛出异常，保留 approved 快照。GET 应能读到“待核对”，重复批准返回 409。核对外部结果后，原线程用 `invoke(None, cfg)` 续跑，GET 变成 ticketed，工单仍为 1。详细断点见[服务封装](./service)。只验证正常重启无法覆盖这个故障窗口。
+`tests/test_agent.py` 中的 `test_crash_after_commit` 在第一份图写入工单后抛出异常，保留 approved 快照。GET 应能读到“待核对”，重复批准返回 409。核对外部结果后，原线程用 `invoke(None, cfg)` 续跑，GET 变成 ticketed，工单仍为 1。详细过程见[服务封装](./service)。只验证正常重启无法覆盖这个故障窗口。
 :::
 
-## 在浏览器中手动走一遍
+## 浏览器里前后两个请求怎样关联？
 
-1. 在 PyCharm 运行 `main_agent.py`，保持窗口开启。若 8000 端口被前几篇示例占用，先停掉对应的实验服务。打开 [本机交互文档](http://127.0.0.1:8000/docs)。
-2. 展开 POST `/agent/tasks`，选择 Try it out，填入下方请求体，保留默认课堂身份 demo-a。点击 Execute，复制返回 JSON 里的 id。
-3. 在 GET `/agent/tasks/{task}/trace` 填入 id，查看四组选择和读取及最后的判定。把 X-Demo-Key 换成 demo-b 再读，预期为 404。
-4. 停止程序再运行同一个文件。用 demo-a 查看原任务，应该仍是 review。将第二份请求体交给 POST `/agent/tasks/{task}/resume`。首次同意返回 200，重复提交返回 409。
+第一段 JSON 发给 `POST /agent/tasks`，默认教学身份 demo-a。创建响应里的 `id` 是任务号。第二段 JSON 发给 `POST /agent/tasks/{task}/resume`，路径中的 `{task}` 就是刚才的任务号。A17 是订单号，同一订单可以有多次调查，不能拿它替代任务号。
 
 ```json
 {"order":"A17","minute":20}
@@ -138,7 +132,7 @@ A17 20 review 已超过宽限期，未查到发放记录，等待人工确认。
 {"decision":"approve"}
 ```
 
-`main_agent.py` 在工程 data 目录保存 agent.sqlite3。`verify_agent.py` 的临时库与它互相独立，网页实验也不会连到这两个库。
+可选的浏览器入口是 PyCharm 运行 `main_agent.py` 后的[本机接口文档](http://127.0.0.1:8000/docs)。`GET /agent/tasks/{task}/trace` 会显示四组选择和读取与最终判定。换成 demo-b 查看 Alice 的同一任务，响应为 404。`main_agent.py` 在工程 data 目录保存 agent.sqlite3。`verify_agent.py` 的临时库与它互相独立，网页实验也不会连到这两个库。
 
 ## 按一条任务读源码
 
@@ -174,7 +168,7 @@ A17 20 review 已超过宽限期，未查到发放记录，等待人工确认。
 
 X60 单独放在图和 HTTP 回归中。八题基准保持原样，不能把八题全过当成 MCP 已支持新的付款枚举。MCP 客户端有独立状态白名单，扩展时还需同步契约和客户端校验。
 
-默认 HTTP 服务使用脚本选路，`mode` 返回 scripted。要单独比较模型选择，右键运行 `try_agent.py`，默认仍离线。固定问题是“普通订单 A17，核实扣款与到账情况”。第一次只有查订单，后面支付和发放均可读时才有选择空间。两者都查完，是否检索和是否允许建单仍由程序判定。
+默认 HTTP 服务使用脚本选路，`mode` 返回 scripted。`try_agent.py` 单独比较模型选择，默认仍离线。固定问题是“普通订单 A17，核实扣款与到账情况”。第一次只有查订单，后面支付和发放均可读时才有选择空间。两者都查完，是否检索和是否允许建单仍由程序判定。
 
 ::: details 展开 try_agent.py · 单次选择与可选在线对照
 <<< @/../examples/try_agent.py [try_agent.py]
@@ -193,17 +187,17 @@ wait A1
 
 课堂身份可以随意切换，单进程锁会阻塞其他任务，模拟时钟不跟现实时间推进。默认演示数据固定，审批实验通过替身模拟发放变化。真实部署要接可信身份、核验写入时的业务版本、限制并发并管理任务版本。这个项目能证明本地恢复和防重行为，不能证明分布式环境下的可靠性。
 
-::: details 自测 · 为什么不用模型直接输出“是否创建工单”？
+::: details 为什么不用模型直接输出“是否创建工单”？
 可让模型提供建议。但授权、是否超期、证据是否完整、是否重复写入都有可执行的业务约束，程序可以逐项验证。
 :::
 
-::: details 面试追问 · 五分钟怎样演示这个项目？
+::: details 五分钟怎样演示这个项目？
 先对照 A17 和 T30，再让 A17 在 10:20 暂停。重启后审批两次，展示记录条数。最后给出八题轨迹对比，并说明脚本模拟、真实运行和未验证边界。
 :::
 
-## 用五种故障验收这条业务链
+## 五种故障，各自最早在哪里出现？
 
-先运行 `verify_agent.py`，确认可以重启后审批。然后在 PyCharm 搜索下面的文件名，分别运行对应入口或测试。每次只改一个条件，遇到错误先看最早的异常事件。
+正常重启只证明原任务能继续。下面每行只改变一个条件，分别查看权限、重查、写入或并发控制留下的记录。
 
 | 想验证的风险 | 从哪里开始 | 验收信号 |
 |---|---|---|
@@ -213,17 +207,35 @@ wait A1
 | 提交工单以后进程退出 | [test_crash_after_commit](./recovery) | 同线程续跑，数据库仍只有一行 |
 | 两个审批同时到达 | [test_concurrent_resume](./idempotency) | 一次 200，一次 409，只有一次有效审批 |
 
-**做一个独立改造。** 把课堂时钟从 10:20 改为 10:15，重复同一个问题，再改到 10:16。保存这两次轨迹，圈出第一个不同的事件。预期工具顺序和 A1 依据不变，分歧发生在 decision。前者是 wait，后者是 review。不要为了改变结果而修改查询工具。
+## 一分钟的差别，能改变什么？
 
-试过[代码与 Dify 的对照](./dify)后，还可以比较两个实现在哪一层绑定订单、记录授权与幂等。下一篇会把查询从进程内函数换成 [MCP 服务](../mcp/intro)。
+下面在同一服务中创建三笔互相独立的任务。每次创建后都提交同样的拒绝请求。最后两列分别是恢复请求的 HTTP 状态码和响应中的状态字段。
 
-## 自己动手
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-在 PyCharm 中运行 `verify_agent.py`。把最后一笔 A17 暂时改成 P40 和 20 分钟，保留原预期 review。先预测会在哪条断言停下，再把它独立写成预售回归测试。
+from fastapi.testclient import TestClient
+from agent.api import make_app
 
-::: details 展开参考解法与验收结果
-预售应返回 presale，证据为 A2，因此原来的 review 断言会失败。保留原审批用例，另建请求断言 `task["evidence"]["search_rules"]["id"] == "A2"`。再试恢复，预期 409。
-:::
+with TemporaryDirectory() as folder, TestClient(make_app(Path(folder) / "cases.db")) as client:
+    for code, minute in [("A17", 15), ("A17", 16), ("P40", 20)]:
+        task = client.post("/agent/tasks", json={"order": code, "minute": minute}).json()
+        path = "/agent/tasks/" + task["id"] + "/resume"
+        response = client.post(path, json={"decision": "reject"})
+        print(code, minute, task["evidence"]["search_rules"]["id"],
+              task["status"], response.status_code, response.json().get("status"))
+```
+
+```text
+A17 15 A1 wait 409 None
+A17 16 A1 review 200 rejected
+P40 20 A2 presale 409 None
+```
+
+A17 的两次查询都找到 A1。10:15 正好在边界，10:16 才超过宽限期，分歧出现在 `decision`。只有第二行停在审批节点，因此只有它接受拒绝决定。P40 是预售，依据 A2。第一和第三行的 409 响应没有 `status` 字段，`.get("status")` 才显示 `None`，创建时的业务状态依然有效。
+
+[代码与 Dify 的对照](./dify)还会比较两个实现在哪一层绑定订单、记录授权与幂等。下一篇会把查询从进程内函数换成 [MCP 服务](../mcp/intro)。
 
 **测试、评测与综合实战** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

@@ -6,13 +6,13 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 
 用户问“T30 到账了吗”。支付服务返回 `paid`，你现在能回答“到账了”吗？还不能。你需要再查发放。如果下一次读取超时，继续猜测、重复查询、结束并说明未知，三种处理的成本和风险都不同。
 
-[第四篇的工具调用](../llm/loop)有一次查询和一次回填。这里把请求次数交给循环控制。先独立写出三次决策、两次读取的程序，再用同一组数据观察真实 SDK 发出的请求。只需要 Python 3.12 就能做完前四节。
+[第四篇的工具调用](../llm/loop)有一次查询和一次回填。这里把请求次数交给循环控制。下面先看三次决策和两次读取怎样交替，再看同样的观察怎样经过 SDK。前三段是同一个 Python 3.12 文件的连续部分，文末另有整份代码。
 
 ## 第一步，约定模型能提出哪两种建议
 
-在 PyCharm 新建 `a05_loop.py`，依次放进前三段代码。先把模型写成普通函数，方便每次重复同一个故障。它只看末条消息，后面可以替换为读取整段历史的实现。
+`a05_loop.py` 用普通函数模拟模型，方便每次重复同一个故障。它只看末条消息，后面可以替换为读取整段历史的实现。
 
-<<< @/../examples/agent_labs/a05_loop.py#protocol [a05_loop.py · 先写策略和校验]
+<<< @/../examples/agent_labs/a05_loop.py#protocol [a05_loop.py · 策略和校验]
 
 | 收到的数据 | 用途 | 谁负责解释 |
 |---|---|---|
@@ -22,11 +22,11 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 
 `call_id` 标记一次提议。即使同一工具调用两次，编号也要区分。它与订单号、一次 HTTP 请求的追踪号、工单幂等键各有用途。这里的 `c1`、`c2` 只要求在本次循环内唯一。
 
-试着口算 `model([{"role": "tool", "content": "empty"}], ())`。它会提示还要查规则。为便于看清回填，本节只提供支付和发放两个动作。[接入知识库](./retrieval)再实现第三个动作。
+如果末条工具消息的内容是 `empty`，`model` 会提示还要查规则。为便于看清回填，本节只提供支付和发放两个动作。[接入知识库](./retrieval)再实现第三个动作。
 
 ## 第二步，把策略、授权和执行分开
 
-<<< @/../examples/agent_labs/a05_loop.py#run [a05_loop.py · 继续写循环]
+<<< @/../examples/agent_labs/a05_loop.py#run [a05_loop.py · 主循环]
 
 这段代码相当于给一个 Java 服务传入三个接口实现。`available` 返回这一轮开放的操作，`choose` 根据消息提出建议，`invoke` 才去访问数据。`order` 从入口传给执行器，模型选择工具时无法另换订单。三个函数都是本地可信的适配层，模型只产生数据。
 
@@ -40,7 +40,7 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 
 <<< @/../examples/agent_labs/a05_loop.py#demo [a05_loop.py · 最后放入两条数据和入口]
 
-右键运行该文件。`timeout` 在这里是模拟下游返回的状态码。要观察真正等待中的超时，见[执行控制](./limits)。
+`timeout` 在这里是模拟下游返回的状态码。要观察真正等待中的超时，见[执行控制](./limits)。
 
 ```text
 {'role': 'user', 'content': 'T30 到账了吗'}
@@ -51,7 +51,7 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 状态未知
 ```
 
-把断点放在 `proposal = choose(...)`。第一次只看到输出的第 1 行。第二次看到第 1–3 行。第三次才看到第 1–5 行。每轮的输入由相同的前缀和新增的一对消息组成。
+每次进入 `choose`，它看到的都是前几轮积累的消息。第一次只看到输出的第 1 行。第二次看到第 1–3 行。第三次才看到第 1–5 行。每轮的输入由相同的前缀和新增的一对消息组成。
 
 | 第几次决策 | 本轮最后看到什么 | 这轮做什么 | 累计执行工具 |
 |---|---|---|---|
@@ -59,13 +59,15 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 | 2 | c1 为 paid | 申请 c2，追加发放回执 | 2 |
 | 3 | c2 为 timeout | 结束，状态未知 | 2 |
 
-将 `limit` 改成 2，支付和发放照样都查过，最后却得到“达到上限”。还差一次模型读取观察的机会。如果产品规定发放超时必须转人工，可以直接由程序结束，省去第三次请求。
+如果 `limit=2`，支付和发放照样都查过，最后却得到“达到上限”。还差一次模型读取观察的机会。如果产品规定发放超时必须转人工，可以直接由程序结束，省去第三次请求。
 
 ## 第四步，故意把第二次回执贴错
 
-先预测第三轮能不能进入。把这段加在同一个文件末尾，已有的正常输出会先打印一遍。
+下面这个回放刻意让第二次读取也带着 c1。`watch` 记录模型每次看见多少条消息，`corrupt` 记录工具调用并模拟编号错误。它们分别包住原来的策略和执行器。
 
-```python [追加 · 记录每次进入选择器时的历史长度]
+```python [配套工程 · 回执错配]
+from agent_labs.a05_loop import model, observe, run
+
 sizes, reads = [], []
 
 
@@ -94,13 +96,20 @@ except ValueError as error:
 
 工具已经读了两次。错误发生在 `accept`，所以模型只见过长度 1 和 3 的消息。若把校验移到循环结束后，第三次决策可能已引用错误证据。这里直接失败，外层可以记录关联号和原因，向用户说明无法确认。不要把异常当作“没有发放”。
 
-::: details 自己修复 · 如何证明第三次确实进来了？
-把 `corrupt` 中的赋值改回 `"c2"`，在 `try` 内接住 `answer, history = run(...)` 并打印 `answer, sizes, reads`。重新运行应得到 `状态未知 [1, 3, 5] ['payment', 'delivery']`。再从 `lambda` 的返回值中删掉 `"delivery"`，这次是 `PermissionError`，第二次读取都不能发生。
+| 第二次提议之后 | 实际读取 | 模型看到的历史长度 | 停在哪里 |
+|---|---|---|---|
+| c2 带回 timeout | 两次 | 1、3、5 | 第三次决策回答“状态未知” |
+| c2 错带 c1 | 两次 | 1、3 | `accept` 拒绝回执 |
+| 当轮不允许 delivery | 一次 | 1、3 | `PermissionError`，没有访问发放系统 |
+
+::: details 可选 · 一次复制完整的手写循环，只有标准库依赖
+
+<<< @/../examples/agent_labs/a05_loop.py [a05_loop.py]
 :::
 
 ## 换成 Responses 协议，哪些代码要变
 
-前面是课堂协议。现在打开配套的 `try_order_messages.py`，运行时使用第四篇的本地 HTTP 替身，不用配置密钥。先看 `with_history`，在 `items.append` 停一次。`items` 保存待发给供应商的输入。`response.output` 中可能有多个不同类型的项目。
+前面是课堂协议。配套的 `try_order_messages.py` 使用第四篇的本地 HTTP 替身，不用配置密钥。`with_history` 中的 `items` 保存待发给供应商的输入。`response.output` 中可能有多个不同类型的项目。
 
 <<< @/../examples/try_order_messages.py#history [try_order_messages.py · 同一段对话]
 
@@ -116,11 +125,11 @@ except ValueError as error:
 
 控制台首行应为 `状态未知 [1, 3, 5]`。后面的 `wait` 和 `blocked` 来自[另一组实验](./retrieval)。那里每次都把已确认的事实整理成一份新问题，模型只选一个动作，最后由程序作结论。它没有继续上一段对话，不能把这种独立选路和需要原编号回填的会话混写。
 
-下面切换到完整应用。选择 T30，找出它比本页多出的订单可见性检查。再切到 A17，看看什么情况下才需要读条款。
+下图的完整应用会先检查订单可见性，所以 T30 在这里多一次读取。A17 的发放查询成功且为空，才需要继续查条款。
 
 <AgentLab mode="loop" />
 
-::: details 自测 · 同一请求内工具重试需要新的 call_id 吗？
+::: details 同一请求内工具重试需要新的 call_id 吗？
 同一次提议沿用原编号，每次执行尝试单独记录 attempt。模型重新提出调用时才处理新编号。写操作要另做业务幂等。
 :::
 

@@ -13,9 +13,16 @@ from production.jobs import Store
 ROOT = Path(__file__).resolve().parent
 
 
+async def drain(store, cache, monitor, stop, *, after_save=None):
+    from production.worker import tick
+
+    while not stop.is_set():
+        if await tick(store, cache, monitor, after_save=after_save) == "IDLE":
+            await asyncio.sleep(0.25)
+
+
 async def serve_jobs(store, url):
     from production.telemetry import tracer
-    from production.worker import tick
 
     if url:
         from redis import Redis
@@ -29,9 +36,7 @@ async def serve_jobs(store, url):
         signal.signal(sig, lambda *_: stop.set())
     monitor = tracer()
     try:
-        while not stop.is_set():
-            if await tick(store, cache, monitor) == "IDLE":
-                await asyncio.sleep(0.25)
+        await drain(store, cache, monitor, stop)
     finally:
         cache.close()
 

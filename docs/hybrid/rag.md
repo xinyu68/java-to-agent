@@ -2,7 +2,7 @@
 
 P40 已经付款，为什么还没有发放？只看付款时间容易套用普通商品的处理规则。业务服务查到 P40 是**预售**后，还得找到预售对应的规则，再查约定日期。漏掉“预售”这个条件，整条检索链就可能走错。
 
-这一章把[第五篇的检索链路](../rag/pipeline)缩成两份文档、一个 Java 向量库和两次提问。让模型仅报告是否收到目标条款，便于区分“没查到”和“查到了却没用好”。
+先把[第五篇的检索链路](../rag/pipeline)缩成两条规则。读者把一条无权查看的条款原文直接放进问题，模型同样能看到那段文字。系统又凭什么说自己检索到了那份文件？
 
 ## 看懂这两条教学语料
 
@@ -35,59 +35,70 @@ float[] encode(String text) {
 
 ## 把检索放到模型前面
 
-<<< @/../examples/hybrid/ai/src/test/java/lab/ai/RulesTest.java [RulesTest.java]
-
-读代码时关注这四个接口。
-
-- `EmbeddingModel` 的文档入口和批量文本入口共用 `encode`，避免入库与查询使用不同表示。`Embedding` 中的下标用于对应原批次位置。
-- `SimpleVectorStore` 在内存里保存文档和向量，方便单次测试。测试进程退出后，下次重新写入两条语料。
-- `SearchRequest` 约束返回数量和相似度。`QuestionAnswerAdvisor` 在模型前检索并组织增强后的问题。
-- `ChatClient` 接收问题。这里的模型探针检查最终用户消息里是否出现完整 A2 条款，不去调用外部大模型。
-
-```text
-命中 A2 / 没有 A2 证据
-```
-
-注意第二句只说明探针没看到 A2。如果错误地召回 A1，同样会打印第二句。区分这两种情况时，应直接检查检索结果，不要只根据答案猜测。
-
-## 再加一层验收
-
-在 IDEA 的 `RulesTest.retrieval` 中，把这两次查询放到 `store.add(...)` 之后。这样能同时确认召回的文档和最终送入模型的上下文。
+`index` 给 A1 标上 `shared`，给 A2 标上 `presale`。`scope` 根据服务端确认的权限生成查询。没有预售权限时只允许查公共材料。这里用布尔值模拟已经核验过的权限，接口不能让用户随意指定它。
 
 ```java
-var docs = store.similaritySearch(SearchRequest.builder()
-        .query("预售商品怎么查？").topK(1).similarityThreshold(0.8).build());
-assertEquals(1, docs.size());
-assertEquals("A2 预售商品先查约定日期", docs.getFirst().getText());
-var missing = store.similaritySearch(SearchRequest.builder()
-        .query("发票怎么开？").topK(1).similarityThreshold(0.8).build());
-assertEquals(0, missing.size());
+if (!canReadPresale) {
+    query.filterExpression("scope == 'shared'");
+}
 ```
 
-生产验证还要看文档 ID、版本与可见范围。探针用字符串包含关系只适用于这里固定的输入。如果提问者本来就写入了“A2 预售商品先查约定日期”，即便没有检索也会触发命中。真实系统应从检索记录核对引用来源，缺少支撑时降级为提示补充资料。
+`check` 用同样的查询约束做两次核对。先看 `similaritySearch` 直接返回哪些文档，再看 `QuestionAnswerAdvisor` 在这次请求上下文里留下了哪些来源。第二次从 `RETRIEVED_DOCUMENTS` 取文档 ID，作为本文附在回答后的来源列表。
+
+```text
+受限原文 [] 预售 [A2] 发票 []
+```
+
+| 本次提问 | 检索候选 | 来源列表 | 为什么 |
+|---|---|---|---|
+| 无预售权限，输入完整的 A2 原文 | 空 | 空 | 问题里有这段话，授权材料里没有 |
+| 有权限，问预售商品怎么查 | A2 | A2 | 候选在范围内，得分也够高 |
+| 有权限，问发票怎么开 | 空 | 空 | 没有足够相似的条款 |
+
+如果只检查最终提示词是否含有 A2，第一行就会被误判。来源编号只能从检索记录获得。即使编号有效，回答里的每句话是否得到条款支持，还得继续检查。
+
+::: details 三维示例的完整代码
+
+`Keywords` 是可手算的编码器，`index` 只写两条文档。`check` 同时断言直接检索与 Advisor 的结果。测试还核对了受限身份能读到公共材料 A1，排除“把所有人都拒绝”的假通过。
+
+<<< @/../examples/hybrid/ai/src/test/java/lab/ai/RulesTest.java [RulesTest.java]
+:::
+
+## 问的是“预订”，还能找到“预售”吗
+
+三维示例只认两个关键词，“预订”得不到第二维的 1。这次换成[第五篇的中文模型](../rag/models)，用同一份 512 维单位向量分别在 Python 和 Java 中查。下载包已经附上四个问题和两条材料的向量。相同文字作为问题和文档时使用不同编码入口，问题有检索前缀。
+
+这里按相似度至少 0.65、最多一条比较。阈值只为这组小样本选定。问题“预订的商品怎么查？”与 A1、A2 的得分约为 0.534 和 0.661，可以保留 A2。无权用户直接输入 A2 时，A2 本身的分数约 0.908，仍然没有资格参与排序。
+
+| 输入与权限 | Python 候选与引用 | Java 候选与引用 |
+|---|---|---|
+| A2 原文，受限 | 空 | 空 |
+| A2 原文，允许 | A2 | A2 |
+| 预售，允许 | A2 | A2 |
+| 预订，允许 | A2 | A2 |
+| 发票，允许 | 空 | 空 |
+
+一次本机记录中，两份实现分别预热 20 次，取后面 100 次授权预售查询的中位数。Python 约 2.2 微秒，Java 约 57.4 微秒。Python 在两个数组上做点积，Java 走 Spring AI 向量库的查询路径。都没计入模型编码、网络与文本生成，不能据此判断语言性能或真实索引吞吐量。
+
+::: details 两端怎样使用同一批向量
+
+Python 的 `visible` 决定参与打分的行。本例固定第一行是公共材料，第二行是预售材料。生产查询应按实际元数据限制范围。`verify_hybrid_vectors.py` 默认只读取包内文件。
+
+<<< @/../examples/verify_hybrid_vectors.py#lookup [verify_hybrid_vectors.py · 计算候选]
+
+Java 的 `Fixed` 从同一文件里读文档、查询两组向量，然后复用上面 `RulesTest` 的权限和来源检查。框架行为可对照 [Spring AI RAG](https://docs.spring.io/spring-ai/reference/1.1/api/retrieval-augmented-generation.html)。
+
+<<< @/../examples/hybrid/ai/src/test/java/lab/ai/SharedVectorsTest.java [SharedVectorsTest.java]
+:::
 
 Python 和 Java 可以分别实现检索逻辑，也能通过同一检索服务复用结果。直接共享向量索引前要核对模型版本、向量维数、归一化、分词方式和权限过滤。碰到相似度突然变化，先回放同一条语料和查询，比较两侧向量与排序，再排查生成模型。
 
-::: details 自测 · 为什么不能把 0.8 带到所有向量库？
-本例分数由手写三维向量决定。真实模型、距离度量和索引策略都会影响分数分布。需要在带正负例的验证集上重新选阈值。
+::: details 为什么不能把 0.8 带到所有向量库？
+第一组分数由手写三维向量决定。真实模型、距离度量和索引策略都会影响分数分布。需要在带正负例的验证集上重新选阈值。
 :::
 
-::: details 面试追问 · Java 自己能做 RAG，何时还需要 Python？
+::: details Java 自己能做 RAG，何时还需要 Python？
 若语料和权限都在 Java 服务侧，调用成熟向量存储和简单增强已经够用。若还要复用 Python 的解析器、训练好的重排模型和评估流程，可以把检索能力集中在单独服务，保留一套索引与质量指标。
-:::
-
-## 自己动手
-
-把第一条问题替换成“预订的商品怎么查？”，先预测结果，再运行 `RulesTest`。如果想让它命中 A2，修改一次编码规则，确保文档和查询继续走同一个实现。
-
-::: details 展开参考解法与验收结果
-原编码只匹配“预售”，因此第一条命中断言会失败。把 `encode` 里第二维的条件替换成下方表达式。
-
-```java
-(text.contains("预售") || text.contains("预订")) ? 1 : 0
-```
-
-重建索引后，预订问题应命中 A2，发票问题仍为空。这里把两个词作为同义词是教学假设，业务中需先确认是否适用。
 :::
 
 延伸阅读 · [Spring AI 的 QuestionAnswerAdvisor](https://docs.spring.io/spring-ai/reference/1.1/api/retrieval-augmented-generation.html) · [检索权限隔离](../rag/access)

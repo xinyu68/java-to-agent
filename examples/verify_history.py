@@ -21,8 +21,12 @@ def verify(client):
     assert [row["task_id"] for row in mine["items"]] == [f"{4:032x}"]
     assert client.get("/tasks", headers=BOB, params=params).status_code == 422
     assert client.get("/tasks").status_code == 401
-    for params in [{"limit": 51}, {"owner": "bob"}, {"limit": ["1", "2"]}]:
+    for params in [{"limit": "03"}, {"limit": ["1", "2"]}, {"limit": 51}, {"owner": "bob"}]:
         assert client.get("/tasks", headers=ALICE, params=params).status_code == 422
+    invisible = client.get("/tasks", headers=ALICE, params={"cursor": f"{4:032x}"})
+    missing = client.get("/tasks", headers=ALICE, params={"cursor": f"{99:032x}"})
+    assert invisible.status_code == missing.status_code == 422
+    assert invisible.content == missing.content
     return first, last, mine
 
 

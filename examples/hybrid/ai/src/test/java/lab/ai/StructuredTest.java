@@ -51,6 +51,20 @@ class StructuredTest {
 
     @Test
     void missingState() {
-        assertThrows(IllegalArgumentException.class, () -> new Report("A17", null));
+        var error = assertThrows(RuntimeException.class,
+                () -> check("A17", State.EMPTY, "{\"orderId\":\"A17\"}"));
+        Throwable root = error;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        assertInstanceOf(IllegalArgumentException.class, root);
+        assertEquals("invalid_report", root.getMessage());
+    }
+
+    @Test
+    void sameOrderWrongState() {
+        var error = assertThrows(IllegalStateException.class,
+                () -> check("A17", State.EMPTY, "{\"orderId\":\"A17\",\"state\":\"SENT\"}"));
+        assertEquals("evidence_conflict", error.getMessage());
     }
 }

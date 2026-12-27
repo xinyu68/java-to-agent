@@ -44,7 +44,11 @@ class HistoryTest {
     void defaultsAndOwnership() throws Exception {
         upstream.expect(requestTo(BASE + "2")).andExpect(header(KEY, "demo-b"))
                 .andRespond(withSuccess(BODY, MediaType.APPLICATION_JSON));
+        upstream.expect(requestTo(BASE + "2")).andExpect(header(KEY, "demo-a"))
+                .andRespond(withSuccess(BODY, MediaType.APPLICATION_JSON));
         api.perform(get("/tasks").header(KEY, "demo-b"))
+                .andExpect(status().isOk()).andExpect(content().json(BODY, true));
+        api.perform(get("/tasks").header(KEY, "demo-a").param("limit", "2"))
                 .andExpect(status().isOk()).andExpect(content().json(BODY, true));
         upstream.verify();
     }
@@ -68,6 +72,8 @@ class HistoryTest {
         api.perform(get("/tasks").header(KEY, "demo-a").param("limit", "1", "2"))
                 .andExpect(status().isUnprocessableEntity());
         api.perform(get("/tasks").header(KEY, "demo-a").param("owner", "bob"))
+                .andExpect(status().isUnprocessableEntity());
+        api.perform(get("/tasks").header(KEY, "demo-a").param("limit", "2").param("owner", "bob"))
                 .andExpect(status().isUnprocessableEntity());
         api.perform(get("/tasks").header(KEY, "demo-a").param("cursor", ""))
                 .andExpect(status().isUnprocessableEntity());

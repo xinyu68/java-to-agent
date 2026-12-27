@@ -46,6 +46,7 @@ def test_cached_listing_cannot_grant_execution():
     asyncio.run(check())
 
 
+# region race
 def test_notification_overtakes_old_fetch(monkeypatch):
     async def check():
         catalog = Catalog()
@@ -63,7 +64,6 @@ def test_notification_overtakes_old_fetch(monkeypatch):
         async with local_http(catalog.app) as base:
             async with reader(base, "alice", InMemoryResponseCacheStore()) as client:
                 async with client.listen(tools_list_changed=True) as sub:
-                    # region race
                     async with asyncio.timeout(6), asyncio.TaskGroup() as group:
                         old = group.create_task(names(client, "refresh"))
                         try:
@@ -75,9 +75,9 @@ def test_notification_overtakes_old_fetch(monkeypatch):
                     assert "query_delivery" in old.result()
                     assert await names(client) == ["query_order"]
                     assert catalog.fetches["alice"] == 2
-                    # endregion race
 
     asyncio.run(check())
+# endregion race
 
 
 def test_concurrent_users_and_renewal():

@@ -16,7 +16,7 @@ from production.telemetry import tracer
 from production.worker import tick
 from production_labs.p17_metrics import report
 from production_labs.p19_llmops import Version, compare
-from production_labs.p20_evaluation import EXPECTED, gate
+from production_labs.p20_evaluation import EXPECTED, gate, gate_rows
 from production_labs.p21_compose import check
 from production_labs.p23_rollout import experiment
 from verify_production import verify
@@ -156,6 +156,10 @@ def test_release_gate(queue):
         job = client.post("/tasks", headers={"Idempotency-Key": "gate"}, json=data).json()
         assert asyncio.run(tick(store, cache)) == "WAITING_APPROVAL"
         rows = client.get("/tasks/" + job["task_id"]).json()["results"]
+    assert gate_rows(rows) == (True, "全部通过")
+    bad = [{"order": "T30", "status": "review"}, *rows]
+    assert gate_rows(bad) == (False, "重复订单")
+    assert gate_rows(rows[:-1]) == (False, "评测样本不完整")
     answers = {r["order"]: r["status"] for r in rows}
     assert gate(answers)[0]
     assert not gate({**answers, "T30": "review"})[0]

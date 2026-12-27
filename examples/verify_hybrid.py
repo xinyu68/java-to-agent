@@ -23,6 +23,26 @@ def complete(api, path):
     raise TimeoutError("检查 Worker、Java 地址以及任务租约")
 
 
+# region replay
+def replay(api, path):
+    before = api.get(path).raise_for_status().json()
+    if before["status"] != "WAITING_APPROVAL":
+        print(before["status"], "不能演练，未发起审批")
+        return None
+    lost = api.post(path + "/approve", headers={"X-Demo-Lose-Reply": "1"})
+    assert lost.status_code == 504, lost.text
+    pending = api.get(path).raise_for_status().json()
+    assert pending["status"] == "APPROVING" and not pending["receipts"]
+    assert api.post(path + "/cancel").status_code == 409
+    final = api.post(path + "/approve").raise_for_status().json()
+    assert final["status"] == "SUCCEEDED" and len(final["receipts"]) == 1
+    again = api.post(path + "/approve").raise_for_status().json()
+    assert again["receipts"] == final["receipts"]
+    print("写入后中断 504 → APPROVING → SUCCEEDED，相同票号", final["receipts"][0])
+    return final
+# endregion replay
+
+
 def investigate(api):
     trace = uuid4().hex
     headers = {"Idempotency-Key": uuid4().hex, "traceparent": f"00-{trace}-0123456789abcdef-01"}
@@ -43,15 +63,8 @@ def investigate(api):
     assert row["receipts"] == []
     print("调查", row["status"], "review unknown presale", "trace_id", trace)
     assert api.post(path + "/approve", headers={"X-Demo-Key": "demo-b"}).status_code == 404
-    lost = api.post(path + "/approve", headers={"X-Demo-Lose-Reply": "1"})
-    assert lost.status_code == 504, lost.text
-    pending = api.get(path).json()
-    assert pending["status"] == "APPROVING" and not pending["receipts"]
-    assert api.post(path + "/cancel").status_code == 409
-    final = api.post(path + "/approve").raise_for_status().json()
-    assert final["status"] == "SUCCEEDED" and len(final["receipts"]) == 1
-    assert api.post(path + "/approve").json()["receipts"] == final["receipts"]
-    print("写入后中断 504 → APPROVING → SUCCEEDED，相同票号", final["receipts"][0])
+    final = replay(api, path)
+    assert final is not None
     other = api.post("/tasks", json=body, headers={"Idempotency-Key": uuid4().hex}).json()
     second = "/tasks/" + other["task_id"]
     assert api.post(second + "/cancel").json()["status"] == "CANCELLED"

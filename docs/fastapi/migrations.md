@@ -17,6 +17,8 @@
 
 ## 从第一版开始，保留历史
 
+本书使用 Alembic 1.20.1。版本脚本里的 `op` 提供修改数据库结构的操作，`sa` 是 SQLAlchemy 的简写。`upgrade` 描述向前一步怎样变更，`downgrade` 描述怎样撤回这一步。下面两份文件都交由迁移工具调用，不能只运行其中的一个函数来推断当前版本。
+
 <<< @/../examples/extension/migrations/versions/v1_documents.py [extension/migrations/versions/v1_documents.py]
 
 这段脚本把旧表定义固定在历史中。直接导入今天的 `Document` 类来创建旧表会产生隐患。类已经包含分类，重建第一版时就多了一列，第二版再加同名列便失败。
@@ -40,9 +42,9 @@ ADD COLUMN category VARCHAR(32) DEFAULT 'general' NOT NULL;
 
 “未分类”可以接受时才可以统一填 `general`。假如新增字段是付款币种，历史数据不能靠猜。先允许空值，按可信来源回填，再检查无法匹配的行，最后添加约束。
 
-## PyCharm 直接运行一次升级和回退
+## 一次升级、回退与再次升级
 
-右键工程根目录 `try_migrations.py` → **Run**。每次都在新建的临时目录里运行。实验用原始 SQL 插入第一版的记录，避免提前访问第二版才有的列。
+配套工程中，PyCharm 的入口是 `try_migrations.py`。它在临时目录里建库，通过 `extension.storage.database` 创建引擎，通过 `extension.schema.migrate` 找到上面两份脚本。第一次只插入第一版已有的列。`conn.run_sync` 让需要同步连接的检查逻辑使用当前连接，`mappings().one()` 则表示本例应当只查到一行，并按列名取值。
 
 <<< @/../examples/try_migrations.py [try_migrations.py]
 
@@ -82,26 +84,27 @@ docs_02 旧手册 general
 
 本例的单进程服务为方便练习，在 `lifespan` 内升级临时库。迁移前应核对目标、可恢复备份和预计锁表时间。不同数据库对 DDL 事务的支持存在差异，即使有外层事务，也要验证中途失败后的实际结构。
 
-## 自己动手
+## 回到同一个版本号，原来的分类还在吗
 
-复制练习入口，在第一次到达 `docs_02` 后、下一轮降级前写入自定义分类。预测再次升级后的值。接着让只读的旧版查询只取 `title`，验证它在两个版本都能工作。
+上面的第一条记录恰好使用默认分类，容易让人误以为降级再升级可以恢复一切。下面换一条明确写入 `legal` 的记录。
 
-::: details 查看参考改法
-把循环改为 `for i, rollback in enumerate((False, True, False)):`，在本轮检查结束后、循环内追加以下内容。原文件已经导入 `text`。
+| 版本经过 | 只读标题的旧查询 | 读取分类 |
+| --- | --- | --- |
+| 初次处于 `docs_02`，自定义分类 | 旧手册 | legal |
+| 降到 `docs_01` | 旧手册 | 结构里已经没有这一列 |
+| 再升到 `docs_02` | 旧手册 | general |
 
-```python
-if i == 0:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE lab_documents SET category = :name WHERE tenant = :tenant"),
-            {"name": "legal", "tenant": "green"},
-        )
-        print(await conn.scalar(text("SELECT category FROM lab_documents")))
-async with engine.connect() as conn:
-    assert await conn.scalar(text("SELECT title FROM lab_documents")) == "旧手册"
+旧查询三次都能读到“旧手册”。最后一格由新列的数据库默认值生成。版本号恢复只能证明已经执行到某一步，无法找回被删列中的原值。需要保留自定义分类时，应优先考虑只回退应用，或在变更前保留能按租户、主键恢复的备份。
+
+::: details 回归用例 · 从一条自定义分类观察降级结果
+
+这是下载工程中的 pytest 用例，复用上述迁移脚本。`tmp_path` 由测试框架提供独立目录，`asyncio.run` 只在普通测试函数里启动一次事件循环。测试会读取降级后的标题和重新升级后的分类。
+
+<<< @/../examples/tests/test_migration_history.py [tests/test_migration_history.py]
+
+```text
+1 passed
 ```
-
-第一次修改后打印 `legal`，最后一行仍是 `docs_02 旧手册 general`。要保留分类，应先导出主键、租户与原值，在重新添加列后按业务规则恢复，或者只回退应用。
 :::
 
 下一步用[缓存](./cache)减少重复读取，再把角色、租户和缓存放到[同一个接口实验](./oauth)里。

@@ -6,7 +6,15 @@
 
 测试客户端直接把请求交给应用，无需启动 Uvicorn，也不会占用 8000 端口。
 
+先看 `documents`，它平常返回空字典。`Depends(documents)` 表示每次请求通过这个函数拿数据。测试想让 7 号文档存在，可以在 `app.dependency_overrides` 里用原函数作键，用替身函数作值。`lambda: {7: "测试手册"}` 表示一个不需要参数、被调用时才返回测试数据的函数。
+
+下面是[pytest](../engineering/pytest) 文件，PyCharm 使用 **Run pytest** 运行。`@pytest.fixture` 声明测试之前和之后的准备、清理操作。`@pytest.mark.parametrize` 为同一个函数提供多对输入与期望状态。
+
 <<< @/../examples/web/test_f19_api.py [web/test_f19_api.py]
+
+```text
+3 passed
+```
 
 字典 `app.dependency_overrides` 的键必须是传给 `Depends` 的同一个函数对象。替换函数可以有自己的参数，本例直接返回测试数据。夹具的 `yield` 把客户端借给测试，`finally` 保证即使断言失败也能恢复现场。
 
@@ -33,19 +41,19 @@
 
 在 PyCharm 里选择项目根目录运行 pytest，默认会收集 `tests`、`engineering` 和 `web` 中的用例。仅运行本章文件时是 3 条，整套课程用例数会随版本变化。最终工程另有一组只使用临时数据库的接口测试，见下一章。
 
-::: details 自测 · 把替换字典的键写成字符串 "documents"，哪条测试最先暴露问题？
+::: details 把替换字典的键写成字符串 "documents"，哪条测试最先暴露问题？
 7 号文档的用例。框架按依赖函数对象查找替换项，字符串键不会命中，实际取得空字典，成功请求变成 404。只测两个失败场景就可能漏掉这个错误。
 :::
 
 ## 测并发、生命周期与数据库隔离
 
-想在一次测试中同时发出两个请求，可以用 HTTPX 的 `ASGITransport`。在 PyCharm 运行 `web/f11_overlap.py`，客户端和应用在同一事件循环中运行。
+想在一次测试中同时发出两个请求，可以用 HTTPX 的 `ASGITransport`。在 `web/f11_overlap.py` 这个并发示例里，客户端和应用在同一事件循环中运行。
 
 <<< @/../examples/web/f11_overlap.py#client [web/f11_overlap.py]
 
 [HTTPX 的 ASGI 传输](https://www.python-httpx.org/advanced/transports/#asgi-startup-and-shutdown) 不会自动触发启动和关闭。示例显式进入这个应用自己的生命周期，路由检查 `ready`，退出后再检查资源状态。这里直接使用当前框架的路由生命周期上下文，适合本例的简单应用。独立脚本由 `asyncio.run` 启动。若用异步测试函数，则直接 `await probe()`，避免在已有循环里再建循环。
 
-接着右键 `web/test_fastapi_depth.py` 运行 pytest。十组独立实验中，选下面三个检查自己的测试边界。
+`web/test_fastapi_depth.py` 一组接口测试还分别检查了以下边界。
 
 | 实验 | 如何隔离 | 仅测 200 会漏掉什么 |
 |---|---|---|
@@ -68,36 +76,21 @@
 | Bob 读同号，再用 Alice 查列表 | 只换身份，保持编号不动 | Bob 得 404，Alice 的列表恰好一条 |
 | 单独的新测试 | 复用新库夹具 | 200，列表为空 |
 
-### 在 PyCharm 写两条独立测试
+### 两次启动要不要用同一个路径
 
-在 `examples` 项目根目录新建 `test_my_shelf.py`。先复制下面的准备代码，再按表格实现 `test_reopen(tmp_path)` 与 `test_new_file_starts_empty(client)`。右键选择 **Run pytest**。如果暂时没有工程，可以先写出每个请求的路径、身份和断言，下一章有从空文件搭建服务的做法。
-
-```python
-import pytest
-from fastapi.testclient import TestClient
-from shelf.app import create_app
-
-ALICE = {"Authorization": "Bearer demo-a"}
-BOB = {"Authorization": "Bearer demo-b"}
-
-@pytest.fixture
-def client(tmp_path):
-    with TestClient(create_app(tmp_path / "empty.db")) as connection:
-        connection.headers.update(ALICE)
-        yield connection
-```
+下面是配套工程 `tests/test_shelf.py` 中的两条用例。`create_app` 来自 `shelf.app`，它根据传入路径构建应用。`ALICE` 和 `BOB` 是携带 `demo-a`、`demo-b` 的教学请求头，`client` 夹具默认使用 Alice 的身份和一份空库。
 
 `tmp_path` 由 pytest 为每个测试提供。测隔离时让两个用例各拿一个目录，测重启时在一个用例里反复用同一路径。这个区别直接决定你是在查持久化还是在查另一个空库。
 
-::: details 两条参考测试 · 追加到准备代码之后
-<<< @/../examples/tests/test_shelf.py#reopen [test_my_shelf.py · 测试部分]
+::: details 工程中的两条测试 · 同一路径重启和新库隔离
+<<< @/../examples/tests/test_shelf.py#reopen [tests/test_shelf.py]
 
 运行这两个函数应有 2 项通过。`key` 来自创建响应。若写死 1，测试碰巧在空库里成立，加一条种子数据就可能读错。列表接口只承诺摘要，正文必须从详情核对。将响应与整个字典比较还会检出多出来的字段。
 :::
 
-### 故意把第一条测试改坏
+### 为什么 POST 成功，第二次打开却是 404
 
-只在第二个 `with` 把 `path` 改为 `tmp_path / "another.db"`，再运行。先别改接口。看第一条失败断言，沿下表找出最短的排查路径。
+第一次用 `persist.sqlite3`，第二次却用了 `another.db`，后一个应用看到的是全新的空库。即使两个请求的身份完全一致，第二次也会查不到记录。这个结果和“事务没提交”很像，可以先对照两次启动的位置。
 
 | 最先看到的现象 | 先看什么 | 如何缩小范围 |
 |---|---|---|
@@ -106,24 +99,48 @@ def client(tmp_path):
 | Alice 能读，Bob 也读到 B | 请求头和查库语句 | 只换令牌，检查 SQL 是否少了所有者条件 |
 | 空白标题 422，列表却有两条 | 第二条记录的内容和生成时机 | 排查失败前已提交的副作用或共享夹具 |
 
-恢复路径后再跑一次，确保测试从失败回到通过。接着思考下一章的需求变化。若新版本增加 `source`，老版本落过盘的 A 能否读出 `source: null`？只在空库测试新版无法回答，需要先造一条真正的旧记录。
+下一章还有一种容易遗漏的情形。若新版本增加 `source`，老版本落过盘的 A 能否读出 `source: null`？只在空库测试新版无法回答，需要先造一条真正的旧记录。
 
 测试的身份、数据来源和依赖覆盖不要在多个并行用例间共享。若覆盖项先前已有值，清理时恢复旧值，避免简单清空整张表。
 
-## 自己动手
+## 怎么知道测试没有把假数据留给下一个请求
 
-在 PyCharm 右键 `web/test_f19_api.py` 选择 **Run pytest**，展开三组参数。调试时在 `yield` 和 `finally` 内各打断点，确认每次都清理了替换项。
+下面把替换前、替换中和清理后放在一次运行里。`pop(documents, None)` 只删除这一个键。这个简化应用事先没有覆盖项。
 
-再写一个不使用夹具的测试，确认正常依赖返回空字典。先单独运行，再运行整个文件。
-
-::: details 展开参考解法与验收结果
 ```python
-def test_real_dependency():
-    with TestClient(app) as original:
-        assert original.get("/documents/7").status_code == 404
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+app = FastAPI()
+
+
+def documents():
+    return {}
+
+
+@app.get("/documents/{key}")
+def read(key: int, rows: dict = Depends(documents)):
+    if key not in rows:
+        raise HTTPException(404)
+    return rows[key]
+
+
+with TestClient(app) as api:
+    print(api.get("/documents/7").status_code)
+    app.dependency_overrides[documents] = lambda: {7: "测试手册"}
+    try:
+        print(api.get("/documents/7").status_code)
+    finally:
+        app.dependency_overrides.pop(documents, None)
+    print(api.get("/documents/7").status_code)
 ```
 
-追加在原用例之后，即使前面成功读出了 7，这条也应该返回 404。如果只在整组测试中失败，优先排查前一条测试留下的全局状态。
-:::
+```text
+404
+200
+404
+```
+
+最后一次回到了最初的状态。如果某条测试单独运行正常，排在另一条测试后面就读到意外数据，覆盖字典、共享应用和数据库路径都是值得先查的位置。
 
 延伸阅读 · [依赖覆盖](https://fastapi.tiangolo.com/advanced/testing-dependencies/) · [接口测试](https://fastapi.tiangolo.com/zh/tutorial/testing/)

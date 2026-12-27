@@ -30,7 +30,7 @@
 +     .collect(Collectors.toList());
 ```
 
-请先独立给出一条评论。再在已经启用该 Skill 的练习环境中选择 `java-code-review`，发出以下请求。
+这份只读审查请求把 `latest` 的行为写明，避免审查者只能根据方法名猜测查询范围。
 
 ```text [只读审查]
 只审查分页行为，不改源文件。
@@ -41,15 +41,16 @@ latest 按 created、id 双降序返回全体用户最近的若干条。
 
 有用的发现应能定位到 `latest(limit)`。Alice 请求两条时，截断拿到 04、03，过滤后只剩 03。需求要求 03、02。实际少了一条。至于是否已经向 Alice 泄露 Bob 的完整记录，仅凭这段代码还无法确认，审查时应分开表述。
 
-## 五份技能怎样选
+## 六份技能各自适用于什么任务
 
-下载包中 `coding/skills/` 下的五个目录彼此独立。发现异常时直接从故障调查开始，无需把五项排成固定流水线。
+下载包中 `coding/skills/` 下的六个目录彼此独立。发现异常时可以直接从故障调查开始。
 
 | 你手里的任务 | 适合的技能 | 希望拿到的结果 |
 |---|---|---|
 | “恢复上次记录”语义不清 | `requirement-analysis` | 可确认的行为差异、异常条件和排除项 |
 | 从 Java 接口找到 Python 查询 | `project-explorer` | 有来源的调用链与改动范围 |
 | 审查一份业务补丁 | `java-code-review` | 能复现的发现与未测项 |
+| 核对历史列表的筛选和取页顺序 | `history-review` | 截断位置、最小输入、是否漏行 |
 | 找一组能识别错误分页的样本 | `test-design` | 预期值与错误实现的对照 |
 | 调查 J1 的两张工单 | `bug-investigation` | 第一处偏差、证据与反证 |
 
@@ -63,27 +64,48 @@ latest 按 created、id 双降序返回全体用户最近的若干条。
 <<< @/../examples/coding/skills/bug-investigation/SKILL.md
 :::
 
-## 怎样在自己的练习仓库中试用
+## 专门审分页时，怎样防止“见到 limit 就报错”
 
-1. 解压[示例工程](/workshop.zip)。先审阅目标目录下的文件。本篇五份只有 Markdown 说明，不附带执行脚本。
-2. 在独立练习仓库中用 IDE 新建 `.agents/skills/`，仅复制你要试用的整个技能目录。例如最终路径为 `.agents/skills/java-code-review/SKILL.md`。已有同名技能时先对照内容，保留原文件。
-3. 在该仓库打开新的 Codex 会话。以 Codex CLI 或 IDE 扩展为例，可通过 `$` 选择技能。若你的客户端提供技能菜单，也可显式选择。各客户端的入口可能不同。
-4. 先验证能否显式选择并产生有依据的审查，再去掉名称，观察自然语言请求能否匹配。未出现时检查工作目录、目录名、文件大小写、元数据与当前客户端设置。自动触发效果取决于环境和实际请求。
+先看两份候选。它们都调用 `latest`，差别在于被截断的是谁的记录。例子里的 `rows` 已经从新到旧排好，`latest` 只负责取前几项。
 
-::: details 自测 · 每次任务都要扫描全部技能的正文吗？
+```diff [两种候选分别与相同的旧接口比较]
+- return page_for_user(rows, owner, limit)
++ return [r for r in latest(rows, limit) if r["owner"] == owner]
+```
+
+```diff [另一种实现]
+- return page_for_user(rows, owner, limit)
++ visible = [r for r in rows if r["owner"] == owner]
++ return latest(visible, limit)
+```
+
+只需要新的一行 04 属于 Bob，旧的一行 03 属于 Alice，页长为 1。第一份先拿 04，剩下空页。第二份先得到 03，再取一条，满足需求。只请求设计时，上述结论应记为**根据代码推演，未运行**。
+
+下面是 `history-review` 的完整文件。它要求查清上游是否已经筛选，还约束了证据不足时的说法。
+
+<<< @/../examples/coding/skills/history-review/SKILL.md
+
+独立脚本 `verify_coding_review.py` 实际运行了上述两份固定候选。只有第一份落入异常清单。
+
+<<< @/../examples/verify_coding_review.py
+
+```text
+wrong 预期 ['03'] 实得 []
+correct 预期 ['03'] 实得 ['03']
+```
+
+这组结果证明了样本有区分能力。技能文件通过了格式校验，示例没有调用在线模型，因此无法据此给出自动触发率或 AI 审查准确率。
+
+::: details 可选 · Codex 如何发现项目中的技能
+[示例工程](/workshop.zip)把六份说明放在 `coding/skills/`，阅读代码不会自动启用它们。Codex 的仓库级入口示例为 `.agents/skills/history-review/SKILL.md`，其中 `history-review` 是包含说明文件的目录。试用时只需选定需要的目录并保留原有同名内容。显式选择、根据描述匹配的区别见 [Codex Skills 文档](https://developers.openai.com/codex/skills/)。
+:::
+
+::: details 每次任务都要扫描全部技能的正文吗？
 通常先根据可用技能与任务选择，选中后才读正文，需要时才取参考资料。名称要能辨认任务，正文只写影响判断的约束。不同客户端和版本展示的初始信息会有差别。
 :::
 
-::: details 面试追问 · 如何发现一个技能误触发？
+::: details 如何发现一个技能误触发？
 准备三组请求。明确需要审查的应定位问题，相邻任务如“只解释 stream 的语法”不应进入完整审查，明确“只读”的任务不应改文件。同时检查输出依据、行为范围和成本，不能仅靠报告中出现技能名称断定有效。
-:::
-
-## 自己动手
-
-把前面的 `limit` 改成 1，只让 `test-design` 设计一个最小反例，不要运行测试。接着独立给出预期，再对照审查结论。
-
-::: details 参考解法与验收
-只需 04 属于 Bob、03 属于 Alice，04 更近。Alice 请求一条，错误实现返回空页，应返回 03。只完成设计时，记录“预期失败，尚未运行”。真正执行后再补实际结果与版本。
 :::
 
 **Skills、MCP 与研发自动化** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)

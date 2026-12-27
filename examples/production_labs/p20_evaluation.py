@@ -14,6 +14,20 @@ def gate(candidate):
     return True, "全部通过"
 
 
+def gate_rows(rows):
+    ids = [row["order"] for row in rows]
+    if len(ids) != len(set(ids)):
+        return False, "重复订单"
+    if len(ids) != len(EXPECTED) or set(ids) != set(EXPECTED):
+        return False, "评测样本不完整"
+    return gate({row["order"]: row["status"] for row in rows})
+
+
 if __name__ == "__main__":
     for answers in [EXPECTED, {**EXPECTED, "T30": "review"}, {"A17": "review"}]:
         print(gate(answers))
+    correct = [{"order": k, "status": v} for k, v in EXPECTED.items()]
+    dirty = [{"order": "T30", "status": "review"}, *correct]
+    print("先转字典", len(dirty), gate({r["order"]: r["status"] for r in dirty}))
+    print("先查原始行", len(dirty), gate_rows(dirty))
+    print("正确基线", len(correct), gate_rows(correct))

@@ -36,7 +36,7 @@
 
 ## 用契约替换依赖
 
-如果两侧永远直接读取全局数据库，就很难模拟只有业务查询超时。把远端读取当作一个函数传进来。下面用两种实现演示相同输入怎样得到不同的事实。
+当账户查询正常、业务查询超时时，应该保留哪一部分结果？把远端读取当作一个函数传进来。下面用两种实现演示相同输入怎样得到不同的事实。`Callable[[], list[str]]` 表示参数是一个不需要入参、正常时返回字符串列表的函数。`inspect(slow)` 先交给它函数本身，进入 `try` 后执行 `read()`。
 
 ```python
 from collections.abc import Callable
@@ -62,27 +62,45 @@ print(inspect(slow))
 
 在 Java 里，可以用一个接口和两个实现类做相同实验。Python 不必先写一个父类。只要签名和错误约定一致，测试就能注入失败函数。项目在 `agent.investigate` 中接收 `business`，由运行配置选择查询端。
 
-::: details 自测 · 模型返回「已对齐」时能直接更新状态吗
+::: details 模型返回「已对齐」时能直接更新状态吗
 不能。模型只接触有限的事实，状态和引用必须与核对结果一致。模型不可用时，仍可按原有事实渲染受控模板。复核操作也不会修改原始流水。
 :::
 
-## PyCharm 动手 · 限定一次调查的查询次数
+## 交给谁调用，决定谁能处理超时
 
-给 `inspect` 传一个带计数器的函数。模拟持续超时，确认只调用一次。然后把数组改成正常返回的一行，仍只能调用一次。
+`counted` 与 `counted()` 只有一对括号的区别。前者交出函数，后者先把函数运行完，再把返回值交出去。如果写成 `inspect(counted())`，发生超时时还没进入 `inspect`，它里面的 `except` 根本来不及接住。正常时也会出错，拿到的是列表，再执行 `read()` 就变成了调用一个列表。
 
-::: details 参考实现与验收
-```python
-attempts = []
+下面的完整示例每次进入 `observe` 都重新建一个列表。内部函数可以访问外层的 `attempts`，因此每次真正读取都会留下一条记录。
 
-def counted():
-    attempts.append("business")
-    raise TimeoutError
+```python [once.py]
+def inspect(read):
+    try:
+        ids = read()
+    except TimeoutError:
+        return {"known": False, "ids": None}
+    return {"known": True, "ids": ids}
 
-assert inspect(counted())["ids"] is None
-assert attempts == ["business"]
+def observe(timeout):
+    attempts = []
+
+    def counted():
+        attempts.append("business")
+        if timeout:
+            raise TimeoutError
+        return ["BZ-017"]
+
+    report = inspect(counted)
+    print(report["ids"], attempts)
+
+observe(True)
+observe(False)
 ```
 
-把上面的 `raise TimeoutError` 换成 `return ["BZ-017"]`，更新断言后从头运行。若调用者和被调用者各重试三次，实际次数可能相乘。先定总预算，再规定唯一负责重试的一层。
-:::
+```text
+None ['business']
+['BZ-017'] ['business']
+```
+
+第一行只知道查询未完成，第二行拿到了业务流水号。两次各读一次，互不累积。与上一个例子对照，`None` 表示未知，`[]` 表示成功查空。后面的核对引擎依赖这个区别来判断能否报告缺单。
 
 **从业务需求到项目架构 · 03 / 32** · [本篇目录](../catalog#capstone) · [运行与复现](../reference#capstone) · [下载示例工程](/workshop.zip)

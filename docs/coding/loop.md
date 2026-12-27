@@ -4,11 +4,11 @@
 
 本章用一个能逐步复现的简化模型说明 **观察、选择动作、执行、验证和停止**。不同产品的工具、模型与内部实现会变化，以下教学回放不代表某个产品的私有实现。
 
-## 先动一次执行循环
+## 同一补丁的两条执行记录
 
 需求是按用户查调查记录，每页取两条。按时间与编号排好后，04 属于 Bob，其余 03、02、01 都属于 Alice。两种输入下，Alice 的第一页都应该是 03、02。
 
-先点“下一步”走完混合身份的过程，再换成单一身份。留意为什么候选补丁完全相同，智能体却收到了不同的反馈。
+混合身份的输入包含 Bob 的 04，第一次观察只得到 03。单一身份的输入删去了 04，同一候选立刻通过。下面的回放可以逐步查看每轮拿到的反馈。
 
 <CodingLab mode="loop" />
 
@@ -35,56 +35,71 @@
 
 执行器只接受已经登记的检查。`revision` 代表当前候选版本。若模型随后又改了一行代码，第一次测试结论就不能证明新版本正确。真实工程可记录工作树差异或提交标识，避免把旧结果误贴到新补丁上。
 
-## 手写一个有停止条件的循环
+## 有次数剩余，为什么也要停
 
-这次不请求在线模型。用两个确定的候选程序模拟“第一次提议”和“根据反例修正”。复制到 PyCharm 运行，代码只对内存里的教学数据操作。为了专注控制流程，这里假设输入已经排序好。
+下面是纯 Python 的本地模拟。`revision` 是候选版本，`turn` 是第几次尝试。版本 1 先切片，版本 2 先筛选。`start_failure` 用来模拟第二次连测试进程都没能启动，`keep_old` 表示修复策略一直给旧方案。
+
+`check` 成功执行才会返回列表。启动异常走 `except` 分支，单列未运行的用例。这里刻意把一次执行失败和一次断言失败分开。
 
 ```python [repair_loop.py]
 rows = [("04", "bob"), ("03", "alice"), ("02", "alice"), ("01", "alice")]
-expected = ["03", "02"]
 
-def check(revision, sample):
-    def visible(items):
-        return [key for key, owner in items if owner == "alice"]
-
+def check(sample, revision, unavailable):
+    if unavailable:
+        raise FileNotFoundError("测试解释器不存在")
     if revision == 1:
-        actual = visible(sample[:2])
-    elif revision == 2:
-        actual = visible(sample)[:2]
-    else:
-        raise ValueError("未知候选版本")
-    return actual, actual == expected
+        return [key for key, user in sample[:2] if user == "alice"]
+    return [key for key, user in sample if user == "alice"][:2]
 
-def run(sample, budget):
+def run(sample, budget, start_failure=False, keep_old=False):
     revision = 1
-    for _ in range(budget):
-        actual, passed = check(revision, sample)
-        print(revision, actual, passed)
-        if passed:
+    for turn in range(1, budget + 1):
+        try:
+            actual = check(sample, revision, start_failure and turn == 2)
+        except FileNotFoundError:
+            print(turn, "history_first_page 未启动", "剩余", budget - turn)
+            return "BLOCKED"
+        print(turn, actual)
+        if actual == ["03", "02"]:
             return "REVIEW"
-        if revision == 2:
+        if turn == 2:
             return "NEED_HELP"
-        revision = 2
+        if not keep_old:
+            revision = 2
     return "BUDGET_EXHAUSTED"
 
 print(run(rows, 2))
 print(run(rows[1:], 2))
 print(run(rows, 1))
+print(run(rows, 4, start_failure=True))
+print(run(rows, 10, keep_old=True))
 ```
 
 ```text
-1 ['03'] False
-2 ['03', '02'] True
+1 ['03']
+2 ['03', '02']
 REVIEW
-1 ['03', '02'] True
+1 ['03', '02']
 REVIEW
-1 ['03'] False
+1 ['03']
 BUDGET_EXHAUSTED
+1 ['03']
+2 history_first_page 未启动 剩余 2
+BLOCKED
+1 ['03']
+2 ['03']
+NEED_HELP
 ```
 
-第一轮失败后，`revision = 2` 模拟一次修复决策。第二种输入没有 Bob，旧实现也获得了 REVIEW。第三次把测试预算减到一次，修复方案虽然已经被选中，却没有接受测试，执行器必须停止并说明缺少证据。
+| 输入 | 程序看见什么 | 交给下一位的信息 |
+|---|---|---|
+| 全部行，两次机会 | 第二版才满足断言 | 当前样本通过，可审查 |
+| 去掉 04 | 第一版直接通过 | 样本无法识别先截断的错误 |
+| 全部行，一次机会 | 只跑完旧版 | 新版没测，预算用完 |
+| 第二次启动失败 | 第一版少一条，第二版没有结果 | `history_first_page` 在版本 2 未执行，需修复测试环境 |
+| 十次机会，策略重复 | 连续两次都只拿到 03 | 示例设了两次无效尝试就停的规则，还剩八次也不继续 |
 
-`REVIEW` 的意思是当前样本通过，交给人检查。练习中没有自动合并或自动发布动作。
+`REVIEW` 只表示当前检查通过，后面还有人工审查。[第 32 章](./workshop)的独立执行器用 `REVIEW_REQUIRED` 表达同一含义。两处停止策略不同，这里的 `BLOCKED` 是教学循环显式处理的启动错误。
 
 ## 失败以后应该做什么
 
@@ -98,27 +113,12 @@ BUDGET_EXHAUSTED
 
 实际系统还应设置总时限、工具调用上限和预算。只限制模型轮数，仍然可能卡在某次耗时很长的工具调用里。可以回看[第六篇的执行控制](../agent/limits)。
 
-::: details 自测 · 怎样区分“测试失败”和“没跑测试”？
+::: details 怎样区分“测试失败”和“没跑测试”？
 至少分开记录是否启动、是否执行目标用例、预期与实测值、对应补丁版本。启动失败或者没有收集到任何用例，都不能写作“断言不成立”，也不能当作通过。
 :::
 
-::: details 面试追问 · 两次执行的 REVIEW 都能接受吗？
+::: details 两次执行的 REVIEW 都能接受吗？
 两次都可以交给人工审查。第一次已经有混合身份的反例，第二次缺少这个输入。审查者可以要求第二次增加反例，并检查第一份补丁有没有遗漏游标、排序和返回字段等条件。
-:::
-
-## 自己动手
-
-把第二个候选改成依然只取一条，运行混合用户输入。然后把运行预算从 2 增加到 10，预测会不会出现十次失败。
-
-::: details 参考解法与验收
-只改 `elif revision == 2` 下的语句，并在脚本末尾追加一次调用。
-
-```python
-# 将第二个候选的计算替换为 actual = visible(sample)[:1]
-print(run(rows, 10))
-```
-
-最后三行依次是 `1 ['03'] False`、`2 ['03'] False`、`NEED_HELP`。没有第三个候选可尝试，预算还有余量也必须停止。若出现 `REVIEW`，检查是否改错了分支，或误把 `expected` 一并改成一条。
 :::
 
 **AI Coding 基础与底层原理** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)

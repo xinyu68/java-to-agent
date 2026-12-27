@@ -1,98 +1,173 @@
 # pytest、夹具与参数化
 
-每次改解析器都靠 Run 面板肉眼比较，很容易漏掉只有空格的标题和 Windows 换行符。把这些边界保存为可重复执行的例子。
+文档导入时，第一行 `# 指南` 是标题，下面的文字是正文。只写了标题、还没写正文的草稿，也应该能导入。今天看到程序打印 `('指南', '')` 很放心。过几天有人收紧了校验，悄悄把这类草稿也挡住了，谁会提醒我们？
 
-## 两个函数为什么会运行五次
+可以把期望结果也写进 Python，让程序每次运行时自己比较。先看最小的一次比较。
 
-解析器要求第一行以 `# ` 开头且标题去掉空白后非空。它返回标题和正文组成的元组，非法输入抛出 `ValueError("首行需要一级标题")`。熟悉 JUnit 参数化测试的话，可以把装饰器中的每个值看成一次独立调用。
+## 一条 assert 在检查什么
 
-::: details 查看本页用到的 parse 实现
-<<< @/../examples/engineering/importer/parser.py [importer/parser.py]
-:::
+`assert` 读作“断言”。后面跟一个条件。正常运行 Python 时，条件成立就继续，条件不成立就在这一行抛出 `AssertionError`。所以通过时，`assert` 自己不会打印任何东西。
 
-在 PyCharm 创建一个空目录，按[包结构](./layout)将上面几行放到 `importer/parser.py`，在 `importer` 旁边建 `test_parser.py`。确认当前解释器已安装 pytest。在 **Settings** 搜索 **Default test runner** 选择 pytest，右键测试文件选择 **Run pytest**。
-
-<<< @/../examples/engineering/test_e12_parser.py#basic [engineering/test_e12_parser.py]
-
-| 用例输入 | 通过条件 |
-|---|---|
-| 空字符串、普通正文、`"#   "` | 分别抛出带“一级标题”的 ValueError |
-| 标题和正文用 `\n` 分隔 | 返回 `("指南", "说明")` |
-| 两行用 `\r\n` 分隔 | 读文件时换行被统一，返回同一元组 |
-
-第一组 3 条，第二组 2 条，目前这两组的预期结果是 `5 passed`。表里前三条抛异常正是测试通过的条件。
-
-## 为什么每个用例彼此独立
-
-`parametrize` 把多组输入展开为独立用例。`pytest.raises` 围住预期会出错的那一行，`match` 检查异常说明。`tmp_path` 是 pytest 按函数参数名注入的夹具，每个测试得到独立临时目录。可以把夹具理解为准备测试资源的工厂。
-
-假设有人把解析器改成只检查 `# ` 前缀。此时第三个输入会被接受，报告中出现 `DID NOT RAISE`，表示预期抛出的异常没有出现。另四个用例仍然可以通过。
-
-## 五条都通过，正文里的换行还在吗
-
-先只看 `"# 指南\r\n说明"`。标题和正文之间的分隔符在解析时就被取走了。无论文件读取时是否转换了换行，正文都只有两个字。这个例子无法回答“多行代码上传后，正文内部是否仍有原来的换行”。
-
-把输入改成 `"# A\r\n甲\r\n乙"`，按以下约定设计一条测试。① 直接传字符串要保留正文内部的字符。② 作为文本文件读取时接受统一换行。③ 需要保留内部 CRLF 时，先按字节读出再解码。三次都要验证标题为 A。
-
-先在自己的 `test_parser.py` 里写断言。文件用 `write_bytes` 写入，避免平台对写入的换行再做一次转换。
-
-::: details 参考测试 · 把第一处差异固定下来
-<<< @/../examples/engineering/test_e12_parser.py#newline [engineering/test_e12_parser.py]
-:::
-
-| 输入途径 | 刚传给 `parse` 的值 | 返回的正文 | 字符数 |
-|---|---|---|---|
-| 原始字符串 | `'# A\r\n甲\r\n乙'` | `'甲\r\n乙'` | 4 |
-| `read_text` | `'# A\n甲\n乙'` | `'甲\n乙'` | 3 |
-| `read_bytes` 后 `decode` | `'# A\r\n甲\r\n乙'` | `'甲\r\n乙'` | 4 |
-
-`read_text` 默认按通用换行规则读取，先把 `\r\n` 和单独的 `\r` 转成 `\n`。原始字符串那一路，`partition("\n")` 切出的首段是 `"# A\r"`，标题清理时去掉了末尾的 `\r`。`body.strip()` 只清理两端，内部的 `\r\n` 仍在。三种输入都能提取正确标题，正文却不同。
-
-### 练一次从失败报告回到代码
-
-1. 把练习里的 `assert from_text == ("A", "甲\n乙")` 暂改为 `assert from_text == direct`。右键 Debug 这个测试，停在断言前。
-2. 观察 `repr(from_text[1])` 和 `repr(direct[1])`，失败报告里的 `At index 1 diff` 指向元组的第二个元素。进一步比较 `repr(source.read_text(encoding="utf-8"))` 和 `repr(raw)`，能看到调用 `parse` 前差异已出现。
-3. 恢复预期。整份配套 `test_e12_parser.py` 现在应显示 `6 passed`。
-
-这项测试只涉及正文内部换行。若要求下载后每个字节都和上传时一致，应另存原始字节。解析会丢掉标题标记和首尾空白，无法从解析结果可靠地还原完整文件。[解码实战](./debug)还会检查正文看起来一样、首字节却不同的输入。
-
-## 用异步测试证明只有失败项被重放
-
-把导入流程分成三层来测。底层解析函数直接传字符串，验证标题和异常。中间层[批处理器](./queue)需要调度和重放，替换昂贵的网络请求。最外层只选少量样例启动[回环 HTTP 服务](./network)，检查真实字节和连接行为。每一层失败时指向的问题都不同。
-
-在 PyCharm 运行 `test_e12a_async.py` 中的 `test_replay_only_failure`。文件使用 `asyncio`、`from unittest.mock import AsyncMock, call` 和 `from e11a_pipeline import Report, run_batch`。
-
-<<< @/../examples/engineering/test_e12a_async.py#replay [test_e12a_async.py]
-
-| 输入 | 模拟结果 | 断言重点 |
-|---|---|---|
-| 第一次发出 1、2、3 | 标题 A、超时、标题 C | 1 和 3 成功，2 单独进入失败集合 |
-| 只重放失败集合 | 标题 B | 新报告仅含 2，失败集合为空 |
-| 汇总等待记录 | 1、2、3、2 | 成功项没有再次产生调用 |
-
-外层是普通测试函数，`asyncio.run` 在单个测试中管理一个事件循环，两个批次共享同一个异步场景。每个测试重新建事件、连接等资源，避免复用绑定到已关闭循环的对象。这个写法不需要安装异步测试插件。
-
-::: details 如果漏写 await，为什么只断言调用次数不够？
-调用 AsyncMock 会生成一个可等待的对象。调用次数增加时，异步结果可能还没有被消费。检查 `await_args_list` 和最终报告能同时验证交互与结果。这里限定一个 worker 使按顺序提供的故障可重复。多 worker 测试可以按文档编号决定失败，改用逐项计数和集合断言。
-:::
-
-::: details 自测 · 如果异常类型对了，消息改成“无法解析”，测试会通过吗？
-前三条都会失败。`match="一级标题"` 会对异常说明做正则匹配。若调用方只关心类型，就不必把提示文案也固定在断言里。
-:::
-
-## 自己动手
-
-在 PyCharm 的 Settings 搜索 **Default test runner**，选 pytest。安装好 pytest 后，右键 `test_e12_parser.py` 选 **Run pytest**，展开每个参数化用例。要查看传入值，用函数左侧的绿色三角选择 Debug。
-
-为只有标题、正文为空的输入加一条测试。预期返回空字符串还是抛异常？
-
-::: details 展开参考解法与验收结果
 ```python
-def test_only_heading():
+title = "# 指南".removeprefix("# ")
+assert title == "指南"
+print("标题通过检查")
+```
+
+```text
+标题通过检查
+```
+
+这段检查有个缺口。`"指南".removeprefix("# ")` 也会得到 `"指南"`。原文根本没有标题标记，结果仍能通过。测试得同时说明哪些文档需要接受、哪些需要拒绝。
+
+下面用一个短函数代表实际解析器。`partition("\n")` 按第一个换行符拆成三段，分别是换行前的部分、分隔符、剩余内容。中间那段用 `_` 接住，表示以后用不到。找不到换行时，后两段都是空字符串。`strip()` 清理两端的空白，正文内部保持原样。
+
+```python
+def parse(text: str) -> tuple[str, str]:
+    first, _, body = text.partition("\n")
+    title = first.removeprefix("# ").strip()
+    if not first.startswith("# ") or not title:
+        raise ValueError("首行需要一级标题")
+    return title, body.strip()
+
+
+print(parse("# 指南\n说明"))
+print(parse("# 指南"))
+try:
+    parse("指南")
+except ValueError as exc:
+    print(exc)
+```
+
+```text
+('指南', '说明')
+('指南', '')
+首行需要一级标题
+```
+
+函数里用 `raise ValueError` 拒绝坏输入。测试里用 `assert` 检查函数兑现了约定。两者用途不同。Python 在优化模式下可能省略 `assert`，所以不能靠它拦截真实上传的非法文档。
+
+## 谁来调用测试函数
+
+**pytest** 是一个测试工具。它会寻找符合命名规则的文件和函数，逐个调用，再把通过和失败的情况列出来。例如 `test_draft.py` 里的 `test_only_title`，文件名和函数名都以 `test_` 开头。
+
+下面是整份 `test_draft.py`。这里关心的是解析草稿，测试直接比较返回的整个元组。少拆出一个字段、两项顺序反了，或者正文从空字符串变成 `None`，比较都会失败。
+
+```python
+def parse(text: str) -> tuple[str, str]:
+    first, _, body = text.partition("\n")
+    title = first.removeprefix("# ").strip()
+    if not first.startswith("# ") or not title:
+        raise ValueError("首行需要一级标题")
+    return title, body.strip()
+
+
+def test_only_title():
     assert parse("# 指南") == ("指南", "")
 ```
 
-本章解析器允许先录入标题。在六条配套用例后补上这一条应有 7 个测试结果。如果发布时要求正文，单独在发布环节校验。
+```text
+1 passed
+```
+
+明明没有调用 `test_only_title()`，怎么有一条结果？pytest 负责调用。直接把它当普通脚本运行，只会定义两个函数，什么也不会打印。后面每份测试文件都独立运行，展示的是 pytest 的结果摘要，省去了进度和耗时。
+
+::: details 在 PyCharm 里运行单份测试文件
+当前项目解释器的 **Python Packages** 里需要有 `pytest`。在 **Settings** 搜索 **Default test runner**，选择 **pytest**。用测试文件左侧的运行图标或右键文件选 **Run pytest**，就能在结果树看到测试名字。文件名用 `test_draft.py` 这类名字，`pytest.py` 会和安装的包重名。
+
+选中单个函数运行，结果只包含这一个函数对应的用例。下一节起有些函数会对应多个用例。整页的测试文件互不依赖，不需要拼在一起。
 :::
 
-延伸阅读 · [pytest 参数化](https://docs.pytest.org/en/stable/how-to/parametrize.html) · [tmp_path 夹具](https://docs.pytest.org/en/stable/how-to/tmp_path.html) · [文本读取中的 newline](https://docs.python.org/zh-cn/3.12/library/functions.html#open)
+## pytest.raises 与参数化，抛了异常为什么测试通过
+
+空字符串、没有标记的普通正文、只有空格的标题都应该被拒绝。这里出现两个 pytest 写法。
+
+- `with pytest.raises(ValueError, match="一级标题")` 表示期待缩进块抛出 `ValueError`，消息还要匹配“一级标题”这个正则表达式。这里用普通文字，包含这几个字就满足条件。只有调用解析器的那一行放在块里，可以确定异常来自哪里。
+- `@pytest.mark.parametrize("text", [...])` 是个装饰器，告诉 pytest 把列表里的值依次传给紧跟着的函数。引号里的 `"text"` 和函数参数 `text` 对应。pytest 会给每个值单独记一条结果。
+
+完整的 `test_titles.py` 如下。
+
+```python
+import pytest
+
+
+def parse(text: str) -> tuple[str, str]:
+    first, _, body = text.partition("\n")
+    title = first.removeprefix("# ").strip()
+    if not first.startswith("# ") or not title:
+        raise ValueError("首行需要一级标题")
+    return title, body.strip()
+
+
+@pytest.mark.parametrize("text", ["", "普通正文", "#   "])
+def test_bad_title(text):
+    with pytest.raises(ValueError, match="一级标题"):
+        parse(text)
+```
+
+```text
+3 passed
+```
+
+前两个输入连 `# ` 前缀都没有。第三个有前缀，去掉前缀和两端空白后却只剩空字符串。这个例子专门检查 `or not title` 这一半条件。
+
+如果解析器只检查前缀，前两条仍会通过，第三条会报告 `DID NOT RAISE`。意思是本来应该抛出异常，结果函数正常返回了。如果仍然抛出 `ValueError`，消息却变成“无法解析”，就会在 `match` 那一步失败。只有提示文字也属于约定时，才值得把它写进断言。
+
+## tmp_path 夹具怎样隔离文件
+
+还有两类文档内容相同，换行方式不同。`\n` 是一个换行字符，`\r\n` 是回车和换行两个字符。文件读进 Python 后，两者会有什么区别？
+
+pytest 可以在调用测试前准备好需要的资源。这种安排叫**夹具**（fixture）。内置的 `tmp_path` 夹具提供一个临时目录，类型是 `pathlib.Path`。测试函数的参数写成 `tmp_path`，pytest 就会按名字把目录传进来。每条用例各有自己的目录，所以都写 `guide.md` 也不会互相覆盖。
+
+`test_files.py` 中的另一个参数 `separator` 来自装饰器。先把字符串用 `encode` 编成字节，再用 `write_bytes` 原样写入，避免写入时平台又替换换行。接着才按文本读取。
+
+```python
+import pytest
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n"])
+def test_read_file(tmp_path, separator):
+    source = tmp_path / "guide.md"
+    raw = "# 指南" + separator + "说明"
+    source.write_bytes(raw.encode("utf-8"))
+
+    assert source.read_text(encoding="utf-8") == "# 指南\n说明"
+```
+
+```text
+2 passed
+```
+
+两条输入都读到了同一个字符串。默认的 `read_text` 会把 `\r\n` 和单独的 `\r` 统一读成 `\n`。如果直接调用函数传字符串，就没有经过这个步骤。
+
+## 五条都通过，正文里的换行还在吗
+
+把前三条坏标题和两条文件用例放在一起，一共有五条。但“指南”和“说明”之间的换行会被 `partition` 拆走，正文只剩两个字。无论中间有没有转换换行，拿到的正文都是“说明”。要看清差异，正文里还需要**第二处换行**。
+
+下面是一份完整的 `test_e12_reading.py`。前两个测试函数检查五种输入，文件用例还把读出的内容交给了解析器。第三个函数把同一份两行正文沿三条路径送进去。
+
+<<< @/../examples/engineering/test_e12_reading.py [engineering/test_e12_reading.py]
+
+```text
+6 passed
+```
+
+最后一个函数只有一条用例，里面有三个断言。第一个断言失败时，这条用例就停在第一行，后两条断言不会执行。pytest 统计的是用例数，不能靠数 `assert` 得出通过数。
+
+| 传给解析器的来源 | 解析前的字符串 | 返回的正文 | 正文字符数 |
+|---|---|---|---|
+| 原始字符串 | `'# A\r\n甲\r\n乙'` | `'甲\r\n乙'` | 4 |
+| 文件按文本读 | `'# A\n甲\n乙'` | `'甲\n乙'` | 3 |
+| 读字节再解码 | `'# A\r\n甲\r\n乙'` | `'甲\r\n乙'` | 4 |
+
+第一条路径中，`partition("\n")` 切出的首段其实是 `"# A\r"`，`strip()` 清除了标题末尾的回车。正文里夹在甲乙之间的回车则保留了下来。
+
+如果误以为三次结果完全相同，pytest 比较元组时可能提示 `At index 1 diff`。下标从 0 开始，1 指向正文。先看 `repr` 展示的控制字符，再沿着表格向左找，差异在进入解析器之前就已经出现了。要让用户下载原文件，还得另存原始字节，解析后的标题和正文已经不包含最初的标记和首尾空白。
+
+## 同样的结果，过程也正确吗
+
+假设用[上一章的队列](./queue)读三份新文档，只有编号 2 首次读取超时。最后三份都成功，仍有两种可能。程序只重读了 2，或者把全部文档又读了一遍。光断言结果字典无法发现多余请求。这里需要能记录调用过程的工具。
+
+下一章的 [Mock 与外部依赖](./mock)会用一份完整的异步测试展示如何同时验证结果和调用次数。实际工程里，文本规则可以直接传字符串，文件行为交给临时目录，调度行为用可控的读取函数，只有需要验证连接和真实字节流时才启动[回环服务](./network)。
+
+延伸阅读 · [pytest 断言和预期异常](https://docs.pytest.org/en/stable/how-to/assert.html) · [参数化](https://docs.pytest.org/en/stable/how-to/parametrize.html) · [tmp_path](https://docs.pytest.org/en/stable/how-to/tmp_path.html) · [Python 文本换行](https://docs.python.org/zh-cn/3.12/library/functions.html#open) · [PyCharm 的 pytest 支持](https://www.jetbrains.com/help/pycharm/pytest.html)

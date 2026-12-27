@@ -33,7 +33,7 @@ compare ── 需要引用 ──→ search
 | `chosen` | `plan` | 控制进入 `read` 还是 `compare` |
 | `observations` | `read` | 下一轮计划和核对 |
 | `facts` | `compare` | 查规则、生成报告、判断是否复核 |
-| `clause` | `search` | 生成并验证引用 |
+| `clause`、`extra_rule` | `search` | 主条款与按需补查的回放依据 |
 | `note` | 人工恢复 `review` | 更新复核结果 |
 
 图里的 `facts.status` 是业务结论，如 `unknown` 或 `duplicate`。对外任务的 `state` 是调查进度，如 `DONE`、`WAITING_REVIEW`、`REVIEWED`。人工留下意见后，任务进度会改变，原始业务结论不会因此自动变成 `matched`。
@@ -62,7 +62,15 @@ compare ── 需要引用 ──→ search
 
 `plan` 只决定下一步。`read` 执行完一定回到 `plan`。`after_compare` 在基线模式或没有可见记录时直接去 `report`，其他情况去 `search`。`after_report` 遇到需复核的业务状态或必须引用却没有有效条款时，进入 `review`。
 
-<<< @/../examples/reconcile/agent.py#edges
+在代码里，`add_edge("read", "plan")` 指定读完后总要回到计划节点。`add_conditional_edges("compare", after_compare)` 则会先调用判断函数，再把它返回的名字当成下一站。比如 REC-017 发生业务超时时，`compare` 先保留未知结论，`search` 查 R05，`report` 交给 `review`。
+
+::: details 图的完整构造函数，包括读数、核对、检索、分支与中断
+
+这段代码定义了 `build` 和它内部的节点。它属于 `reconcile.agent` 模块，依赖该模块开头导入的类型与前几章的查询、核对函数。下方的“两次调查”示例给出完整的调用入口。
+
+<<< @/../examples/reconcile/agent.py#edges [reconcile/agent.py · build]
+
+:::
 
 `compile(checkpointer=saver)` 把规则编译成可运行的图，并让每次推进拥有可保存的状态。入口为每个调查生成随机任务号，同时作为 `configurable.thread_id`。同一订单允许多次调查，不能只用订单号做线程标识，否则重查 10:12 的结果可能污染 10:05 的历史。
 
@@ -70,53 +78,34 @@ compare ── 需要引用 ──→ search
 
 这里读取的是配套版本默认返回字典中的 `__interrupt__`。只有在图执行完或正常中断后才构造任务结果。节点抛出的未处理异常需要调用方处理，不能直接记为 `DONE`。除最多两次流水读取外，本例还设置了 16 步图递归上限，避免接错边时持续循环。
 
-## 在 PyCharm 查看两条轨迹
+## 当第一次查询就失败
 
-在配套工程根目录新建 `exercise_19.py`。先把断点放在 `read` 最后一行，再放在 `ledger.compare` 中判断 `timeout` 的那一行。
+两次调查都遇到业务端超时。只有问题文本不同，离线选择器因此交换了查询顺序。两条路径共用同一段 `read`，这个例子能暴露“后一次写入覆盖了前一次观察”的问题。
 
-```python [exercise_19.py]
+```python
 from pathlib import Path
 from tempfile import TemporaryDirectory
-
 from reconcile import agent, ledger
 
 with TemporaryDirectory() as folder:
     db = Path(folder) / "graph.db"
     ledger.seed(db)
-    for fault in ("", "timeout"):
-        steps = []
-        task = agent.investigate(db, "REC-017", fault=fault, on_step=steps.append)
-        print(" → ".join(steps))
-        print(task["rule"], task["facts"]["business_cents"])
+    for question in ("查扣减", "到账"):
+        row = agent.investigate(db, "REC-017", question=question, fault="timeout")
+        print(row["trace"][:3])
+        print(row["evidence"], row["status"], row["state"])
 ```
 
-```text [离线输出]
-account → business → compare:wait → rules → report:offline → DONE
-R02-v1 0
-account → business → business_unknown → compare:unknown → rules → report:offline → WAITING_REVIEW
-R05-v1 None
+```text
+['account', 'business', 'business_unknown']
+['TX-10086'] unknown WAITING_REVIEW
+['business', 'business_unknown', 'account']
+['TX-10086'] unknown WAITING_REVIEW
 ```
 
-`on_step` 给前端的是人工选出的进度事件。内部的 `plan` 没有单独发事件，所以事件数不会等于图执行的节点数。遇到 `business_unknown` 时先看业务适配器和返回范围，看到 `missing_rule` 时检查检索与版本。
+第一行里账户记录已经拿到，写入业务失败时要保留它。第三行里业务先超时，`business_unknown` 是失败通知，不消耗第三次流水额度。图看到业务键已经存在，就转去查账户。最终两次都只掌握 TX-10086，无法计算差额。
 
-最后还有一处时间顺序值得调试。程序先将终态写进轨迹，提交任务表，再对外通知 `DONE` 或 `WAITING_REVIEW`。如果先发出事件，页面收到通知就打开详情，可能在数据库提交前读到空结果。`test_terminal_event_after_commit` 在回调中立刻重新查询任务，用来防止这个时序错误。
-
-::: details 自测 · 为什么业务查询失败后仍然要保留账户侧的读取？
-复核人员仍需要确认已知证据。即使先查业务并超时，`business` 这个键已经存在，下一次只能选择剩余的账户查询。两侧都尝试过以后，已知 TX-10086 被保留，业务结果仍是未知。
-:::
-
-::: details 动手题与参考解法 · 让业务查询最先超时
-把脚本中 `investigate` 的参数改为 `question="何时到账", fault="timeout"`，并去掉外层循环。追加以下断言。
-
-```python
-assert steps[:3] == ["business", "business_unknown", "account"]
-assert task["evidence"] == ["TX-10086"]
-assert task["status"] == "unknown"
-assert task["state"] == "WAITING_REVIEW"
-```
-
-如果第一个断言失败，先看问题文本是否触发了离线选择器。如果证据丢失，再检查 `read` 返回的字典是否保留上一次观察。
-:::
+之后两次的轨迹都接着出现 `compare:unknown → rules → report:offline → WAITING_REVIEW`。调查图的 `search` 内部还支持上一章的回放补查。这里是未知状态，读到 R05 就够了，不能按两侧已对齐处理。
 
 延伸阅读 · [LangGraph 的持久化模型](https://docs.langchain.com/oss/python/langgraph/persistence) · [下一章用新进程恢复](./resume)
 

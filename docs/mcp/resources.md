@@ -19,12 +19,16 @@ Java 项目中常用路由模板表示一组地址。MCP 也允许声明 URI 模
 <<< @/../examples/mcp_labs/m09_resources.py [mcp_labs/m09_resources.py]
 
 ```text
-rules://guide/index
-rules://orders/{topic}
-text/plain A1 普通订单允许延迟 15 分钟。
+rules://guide/index rules://orders/{topic}
+v1 普通订单允许延迟 15 分钟。
+模板相同 True
+当前 普通订单允许延迟 20 分钟。
+指定 v1 旧引用已失效
 ```
 
-第一行是目录资源的 URI，第二行保留了占位符，第三行才是读取具体内容后的 MIME 类型与原文。把 `rules://orders/delivery` 改成 `rules://orders/presale`，同一模板就能返回另一份资料。
+第一行左边是固定的目录地址，右边是一个带占位符的模板。`topic` 取 delivery 时，`resources/read` 真正读取的是 `rules://orders/delivery`。示例用 JSON 同时携带版本号和条款正文。
+
+`rows["delivery"]` 从版本 1 切到 2，地址和模板完全一样。`resolve` 没指定版本时读取当前内容，指定版本时则核对预期版本。服务没有保留历史正文，也就不能拿 20 分钟冒充旧引用的 15 分钟。这个版本检查是应用约定。
 
 ## 地址、内容与访问控制
 
@@ -32,11 +36,11 @@ text/plain A1 普通订单允许延迟 15 分钟。
 
 模板变量只映射到服务端已知的两个主题。不能把未经检查的输入直接当成本机路径。若不同租户、角色或日期能看到不同版本，每次读取都应重新确认访问范围。缓存资料时也要考虑身份隔离与版本失效。
 
-::: details 自测 · 只调用 list_resources，为什么看不到每一篇订单条款？
+::: details 只调用 list_resources，为什么看不到每一篇订单条款？
 这里只有目录是固定资源。模板单独列举。应用要取得实际 topic，再用具体 URI 发起读取。模板本身不等于完整的可用主题清单。
 :::
 
-::: details 面试追问 · 知识库已经能返回文档了，Resource 还能做什么？
+::: details 知识库已经能返回文档了，Resource 还能做什么？
 检索工具可以返回引用地址和摘要。应用需要展示原文时，再按地址读取授权范围内的内容。若要求事后复核，引用应保留版本信息，避免最新内容覆盖历史依据。
 :::
 
@@ -57,13 +61,9 @@ text/plain A1 普通订单允许延迟 15 分钟。
 资源地址和它的变更时间本身就可能是私有信息。SDK 默认的订阅处理不会调用你的读取函数。服务应单独限制可订阅范围，未经审核的敏感资源可以禁用通知。[服务端订阅说明](https://py.sdk.modelcontextprotocol.io/handlers/subscriptions/)给出了相应边界。
 :::
 
-## 自己动手
+## 如果用户已经失去阅读权限
 
-在 PyCharm 中运行 `mcp_labs/m09_resources.py`。保留模板不动，先打开预售规则，再改为读取固定资源 `rules://guide/index`。
-
-::: details 展开参考解法与验收结果
-第一次读取预期为 text/plain 和 A2 的发货日说明，第二次读取应显示两个可用主题。比较二者的 URI，确认固定资源没有依赖 topic 参数。
-:::
+`allowed` 记录当前授权主题。即便之前读取成功，下一次也要重新检查。移除 delivery 之后再请求同一地址，SDK 收到资源错误。宿主还要清理已有的内容副本与派生摘要。规则修改需要更新版本，权限撤销需要阻止继续展示，两者的处理不同。
 
 **Resources、Prompts 与 MCP Client** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
 

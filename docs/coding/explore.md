@@ -6,7 +6,7 @@
 
 ## 第一步，从运行配置反查入口
 
-同一个仓库里保留了多个阶段的教学工程。打开 PyCharm 的运行配置，先看脚本名。IDEA 中看运行的主类及所在模块。以下表格可以当作手边没有工程时的索引。
+同一个仓库保留了多个阶段的教学工程。PyCharm 的启动脚本、IDEA 的主类与模块名，能帮我们把旧入口和新入口分开。
 
 | 运行目标 | 关键代码 | 负责什么 |
 |---|---|---|
@@ -15,7 +15,7 @@
 | 本篇 `main_history.py` | `coding/history/api.py` 的 `history_app` | 在独立的临时库上增加列表，端口 8030 |
 | 本篇 `HistoryApplication` | `coding/history/java` 的 `HistoryController` | 独立演练 Java 列表转发，端口 8031 |
 
-课堂工程已经放入参考解法。初次阅读时可以先把后两行盖住，自己从前两行找出应当增加功能的位置。本篇的独立入口保留原教程的运行方式，实际工作的改动应遵循已有服务的模块边界。
+前两行能受理任务、按已知编号读取详情。后两行提供新增的列表能力。本篇的独立入口保留原教程的运行方式，实际工作的改动应遵循已有服务的模块边界。
 
 ## 第二步，找对 HTTP 方法和路由
 
@@ -33,7 +33,7 @@ def get(uid: str, user: User):
 
 `POST /tasks` 给出新任务号，`GET /tasks/{uid}` 要求调用者先知道任务号。两者都不能满足“找回忘记任务号的历史记录”。所以补一个 `GET /tasks` 可以保留原有两条路由。
 
-不想靠肉眼猜时，可以让 Python 直接输出应用注册的端点。把下面文件放到含 `main_history.py` 的配套工程根目录，用 PyCharm 运行。它创建临时库，只检查路由，不发送网络请求。
+下面的配套代码创建临时库，把两套应用中以 `/tasks` 开头的“方法、路径”放进集合。`after - before` 表示只在新版出现，反过来就是被删除的路由。它不发送网络请求。
 
 ```python [read_routes.py]
 from pathlib import Path
@@ -68,7 +68,7 @@ with TemporaryDirectory() as folder:
 
 ## 第三步，沿数据来源继续跟踪
 
-在 PyCharm 对 `store.get` 跳转到定义。如果动态类型让 IDE 无法精确跳转，就搜索 `class HybridStore`，再顺着父类找到 `production/jobs.py` 的 `Store`。读下面的简化节选。
+第十篇里 `store.get` 的实现沿着 `HybridStore` 的继承关系落到 `production/jobs.py` 的 `Store`。下面只保留查阅所需的代码。
 
 ```python [production/jobs.py · 查询详情的关键条件]
 select(jobs).where(jobs.c.id == uid, jobs.c.owner == owner)
@@ -97,21 +97,21 @@ select(jobs).where(jobs.c.id == uid, jobs.c.owner == owner)
 | 本篇增加了 GET 列表 | 上方脚本的集合差 | Java 是否真的把参数转到这一端 |
 | Java 端没有负责排序 | 本篇 `HistoryController.list` 只转发 | 上游结果是否具有稳定顺序 |
 
-::: details 自测 · 为什么搜到了数据库表也不能立即开始改？
+::: details 为什么搜到了数据库表也不能立即开始改？
 同一张任务表被多个教程阶段复用。若在共享的查询方法里顺手改动排序、鉴权或返回结构，其他章节的行为也可能变化。需要识别所有调用方，并决定新查询写在独立模块还是共享存储层。
 :::
 
-::: details 面试追问 · 如果项目有数百个模块，如何控制阅读成本？
+::: details 如果项目有数百个模块，如何控制阅读成本？
 以一次可观察的请求为起点，沿实际启动配置、路由、业务逻辑和最终存储逐层取证。对异步边界再查任务创建与消费。记录已经排除的路径，让下一轮分析从尚未确认的点继续。
 :::
 
-## 自己动手
+## 从请求头追到两条查询
 
-在 IDE 中查找 `HybridStore`、`identity`、`jobs`。暂时不用 AI，写出“用户身份进入 SQL 条件”的路径。然后给 Agent 一条反问，要求它指出这条路径中哪项属于课堂假设。
+以 Alice 带着游标 04 的请求为例。Java 入口先核对 `X-Demo-Key` 的数量与可识别值，再转发 `demo-a`。Python 的 `history_app` 调用 `agent.api.identity`，得到 `alice`。从这里往下，列表查询和锚点查询使用的都是服务端解析出的身份。
 
-::: details 参考解法与验收
-本篇 Java 入口接收 `X-Demo-Key`，校验后转发。Python 列表端点要求一个请求头，再调用 `agent.api.identity` 映射成 alice 或 bob。`list_tasks` 用 owner 限定数据。课堂口令是公开的合成身份开关，不能用于真实登录。只传任务号、游标或请求体中的用户字段都不能替代身份校验。
-:::
+Bob 拥有 04，当前身份查不到锚点，于是 `list_tasks` 抛出 `InvalidCursor`。路由把这个结果映射为 422。即使 Alice 知道完整任务号，身份也不会变成 Bob。
+
+`demo-a` 和 `demo-b` 是公开的课堂开关，只用于演示身份传递。真实系统需要用自己的认证机制确定调用者。
 
 **AI 辅助需求分析与系统设计** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)
 

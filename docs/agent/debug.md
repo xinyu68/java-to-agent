@@ -38,11 +38,11 @@ A17 的输出看不出问题。T30 在旧逻辑里同样转入 review，修复�
 
 修复顺序是先冻结失败样本、复现错误，再只改造成信息丢失的地方。用一个正例和一个反例验证，最后重新运行跨用户与审批回归。
 
-::: details 自测 · 仅修改提示词能修好吗？
+::: details 仅修改提示词能修好吗？
 工具已经抹去了成功与失败的区别。除非还有可信的旁路信息，否则提示词无法恢复丢失的事实。
 :::
 
-::: details 面试追问 · 出了错误该保留哪些排查材料？
+::: details 出了错误该保留哪些排查材料？
 保留脱敏任务编号、节点、工具状态、证据版本、首次偏离点和修复前后测试。避免把完整订单或敏感对话放进共享记录。
 :::
 
@@ -52,7 +52,7 @@ A17 的输出看不出问题。T30 在旧逻辑里同样转入 review，修复�
 
 <<< @/../examples/agent/selection.py [agent/selection.py · 两个入口共用的检查]
 
-在 PyCharm 运行 `try_agent_failures.py`。它让本机 OpenAI SDK 读取合成 HTTP 响应，走和 `try_agent.py` 相同的选择器，不调用付费服务。
+`try_agent_failures.py` 让本机 OpenAI SDK 读取合成 HTTP 响应，走和 `try_agent.py` 相同的选择器，不调用付费服务。
 
 ```text
 ok query_payment
@@ -68,13 +68,25 @@ wrong stop
 
 在真实环境先记录模型修订、协议、终止原因、候选工具名、响应项目类型和失败阶段。用虚构值重建最小样本，保留字段形状和顺序，去掉凭据、私有正文和订单信息。先在回放里复现，再决定是否需要重新发起模型请求。这里的检查只适用于本篇**无参数单次读取**。有参数的工具需换成自身的严格 Schema。
 
-## 自己动手
+## 在数据转换前保留超时
 
-在 PyCharm 中运行 `agent_labs/a27_debug.py`。先把 `broken` 中的 timeout 单独分支为 unknown，再给两种输入加断言。
+下面这一步只负责解释发放系统的观察。付款已确认、订单为普通商品、规则有效且已超期是本例的前提。
 
-::: details 展开参考解法与验收结果
-在转列表前加 `if result == "timeout": return "unknown"`。断言 `broken("timeout") == "unknown"`、`broken("empty") == "review"`。这只修复当前两种 10:20 输入，完整判断仍需要时间、类型和规则。
-:::
+```python
+def route(result):
+    return {"empty": "review", "sent": "delivered"}.get(result, "unknown")
+
+for value in ("empty", "timeout", "sent"):
+    print(value, route(value))
+```
+
+```text
+empty review
+timeout unknown
+sent delivered
+```
+
+超时和未识别的状态都保留未知。如果适配器先把它们压成一个空列表，后面的判断已经无法还原差别。
 
 **测试、评测与综合实战** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

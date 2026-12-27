@@ -4,8 +4,8 @@ from time import perf_counter
 from .protocol import READ, RULE, feedback, refused, select_call
 
 
+# region two_calls
 async def answer(client, model, question, lookup):
-    # region two_calls
     start = perf_counter()
     items = [{"role": "user", "content": question.model_dump_json()}]
     common = dict(model=model, instructions=RULE, store=False, tools=[READ],
@@ -24,7 +24,6 @@ async def answer(client, model, question, lookup):
     stream = await client.responses.create(
         **common, input=items, tool_choice="none", stream=True,
     )
-    # endregion two_calls
     parts = []
     first_ms = None
     async with stream:
@@ -49,3 +48,4 @@ async def answer(client, model, question, lookup):
                                 "response.refusal.delta"}:
                 raise ValueError("没有可用的完整回答")
     raise ValueError("缺少完成事件")
+# endregion two_calls

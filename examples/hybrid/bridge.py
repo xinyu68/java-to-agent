@@ -14,6 +14,31 @@ PATHS = {"query_order": "order", "query_payment": "payment", "query_delivery": "
 KEYS = {"alice": "demo-a", "bob": "demo-b"}
 
 
+# region contract
+def check_delivery_schema(tool):
+    schema = tool.input_schema
+    fields = schema.get("properties", {})
+    if (tool.name != "query_delivery" or schema.get("type") != "object"
+            or not isinstance(fields, dict) or set(fields) != {"order_id"}
+            or not isinstance(fields["order_id"], dict)
+            or schema.get("required") != ["order_id"] or schema.get("additionalProperties") is not False
+            or fields["order_id"].get("type") != "string"):
+        raise ReadFailure("invalid_tool_schema")
+
+
+def delivery_payload(reply):
+    if reply.is_error or len(reply.content) != 1 or reply.content[0].type != "text":
+        raise ReadFailure("invalid_tool_reply")
+    try:
+        data = json.loads(reply.content[0].text)
+    except ValueError as exc:
+        raise ReadFailure("invalid_tool_reply") from exc
+    if not isinstance(data, dict):
+        raise ReadFailure("invalid_payload")
+    return data
+# endregion contract
+
+
 class ToolRouter:
     def __init__(self, owner, http, local, delivery_mcp=None):
         if delivery_mcp is not None and owner != "alice":
@@ -32,12 +57,7 @@ class ToolRouter:
         if name == "query_delivery" and self.delivery_mcp is not None:
             try:
                 reply = await self.delivery_mcp.call_tool(name, arguments)
-                if reply.is_error or len(reply.content) != 1 or reply.content[0].type != "text":
-                    raise ReadFailure("invalid_tool_reply")
-                data = json.loads(reply.content[0].text)
-                if not isinstance(data, dict):
-                    raise ReadFailure("invalid_payload")
-                return CallToolResult(content=[], structured_content=data)
+                return CallToolResult(content=[], structured_content=delivery_payload(reply))
             except (ValueError, httpx.HTTPError) as exc:
                 raise ReadFailure("invalid_tool_reply") from exc
         headers = {"Authorization": f"Bearer {self.key}"}

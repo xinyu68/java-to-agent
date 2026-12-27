@@ -228,7 +228,7 @@ const cost = computed(() => jobs.reduce((n, job) => n + job[3], 0) + loads.value
           <b :class="{ warn: s.questions.includes(i) === (i === 2) }">{{ i === 2 ? '排除' : s.questions.includes(i) ? '已想到' : '待补充' }} · {{ question }}</b>
           {{ answer }}
         </div>
-        <small>这是本次练习的约定，业务方也可以确认其他规则。不能仅从一句原话推断具体上限。</small>
+        <small>这是本例的约定，业务方也可以确认其他规则。不能仅从一句原话推断具体上限。</small>
       </div>
     </template>
 

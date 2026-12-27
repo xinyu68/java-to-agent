@@ -9,7 +9,7 @@
 3. 复核人作出决定。后端验证身份、任务归属和待办版本，再在原线程提交 `Command(resume=...)`。
 4. 当前节点从头执行。到达同一个 interrupt 时，表达式获得恢复值，继续完成后续代码。
 
-用 PyCharm 打开 [配套工程](/workshop.zip)中的 `document-workshop`，选择 Python 3.12 项目解释器。右键运行 `agent_labs/a18_approval.py`，先观察前四行。`reenter()` 故意拒绝一次，注意“进入复核节点”出现几次。
+`agent_labs/a18_approval.py` 先模拟了一次拒绝。下面是它的审批函数。`interrupt` 第一次会暂停，恢复后才将人的选择交给 `answer`。`reenter()` 是这段示例的入口。
 
 <<< @/../examples/agent_labs/a18_approval.py#review [agent_labs/a18_approval.py · 第一次拒绝]
 
@@ -22,7 +22,7 @@
 
 两次打印来自同一个节点。首次调用在等待点暂停，第二次重走中断前的代码。因此不能在打印的位置直接发通知、扣库存或创建工单。把不可逆动作移到审批通过后的独立节点，再加幂等约束。
 
-在 `answer = interrupt(...)` 处打断点。第一次停下时还没有 answer。继续执行到 `paused` 赋值结束，在调试器中查看 `graph.get_state(cfg).interrupts[0].value`，里面只有问题和订单号。第二次停下后单步越过这行，answer 才成为 `"reject"`。
+第一次执行 `answer = interrupt(...)` 时节点暂停，还没有 `answer`。此时 `graph.get_state(cfg).interrupts[0].value` 是上面打印的订单号和复核问题。第二次进入同一节点，`interrupt` 才返回 `"reject"`，函数继续执行并给出“拒绝”。
 
 类比 Spring 服务，首次请求保存待办，第二次请求根据任务号处理这条待办。等待期间不应该一直占用一个线程或开启数据库事务。LangGraph 在这里会重放节点开头的代码，局部变量也要重新建立。
 
@@ -35,11 +35,11 @@
 
 实战接口只接收 approve 或 reject。调用者只能提交决定，不能带入一份替换过的业务状态。
 
-::: details 自测 · 换成新的 thread_id 再传 approve 能恢复原任务吗？
+::: details 换成新的 thread_id 再传 approve 能恢复原任务吗？
 不能，新线程找不到原来的待审批检查点。应用层应拒绝不存在或不属于当前身份的任务。
 :::
 
-::: details 面试追问 · 审批要等三天，如何处理证据变化？
+::: details 审批要等三天，如何处理证据变化？
 保存待审批动作的版本、证据时间与范围。执行前再查订单和授权。关键事实改变时废弃旧决定，按需发起新的复核。下一个实验只改变发放事实。
 :::
 
@@ -57,7 +57,7 @@
 
 <<< @/../examples/agent_labs/a18_approval.py#recheck [agent_labs/a18_approval.py · 模拟等待期间的变化]
 
-先预测三次实验的写入次数。最容易犯的错误是在批准后再次读取 `s["facts"]["query_delivery"]`。那是先前保存的空记录，对三组输入都会给出相同结论。
+最容易犯的错误是在批准后再次读取 `s["facts"]["query_delivery"]`。那是先前保存的空记录，对三组输入都会给出相同结论。
 
 ### 一次批准后还要经过哪两道检查
 
@@ -73,7 +73,33 @@
 ['empty', 'timeout'] stale 写入调用 0 发放证据已变化或无法确认，旧审批失效，未建单。
 ```
 
-在 `delivery = latest` 处打断点，看 `reads` 中只有第一次查询。再到 `check_delivery` 停下，检查收到的新值。sent 代表已补发，timeout 代表当前无法核实，二者都不允许沿用旧批准。`stale` 说明旧提议失效，具体原因可从新 facts 和 recheck 事件读取。
+### 一个审批，为什么有三种结果？
+
+| 恢复前的证据 | 恢复时收到 | 发放系统重新返回 | 最终状态 | 建单调用 |
+|---|---|---|---|---:|
+| 10:20 查空 | 同意 | sent，期间已经补发 | stale，原审批不再适用 | 0 |
+| 10:20 查空 | 同意 | empty，仍没有记录 | ticketed | 1 |
+| 10:20 查空 | 同意 | timeout，暂时核实不了 | stale，需要重新确认 | 0 |
+
+三行的检查点里都是同一份旧事实。真正影响结果的是 `check_delivery` 收到的新值。第一行已经补发，第三行暂时查不到，两行都不应创建工单，面向用户的原因却不同。
+
+::: details 可选 · 配套工程中只看三次重查和写入次数
+
+```python
+from agent_labs.a18_approval import simulate
+
+for value in ("sent", "empty", "timeout"):
+    print(simulate(value))
+```
+
+```text
+(['empty', 'sent'], 'stale', 0)
+(['empty', 'empty'], 'ticketed', 1)
+(['empty', 'timeout'], 'stale', 0)
+```
+
+列表中左边是挂起前的结果，右边是批准后重查的结果。最后一列统计模拟写入器的调用次数。真正的 SQLite 落库与重复提交见[幂等性](./idempotency)。
+:::
 
 这仍有时间窗口。重新读取与正式写入之间可能又发生变化，重启后也可能直接从 ticket 节点恢复。真实系统要在写入侧比较业务版本或执行条件更新，配合幂等回执。课堂只演示单个动态中断、任务归属、发放重查和写入防重。
 
@@ -81,13 +107,9 @@
 恢复时节点从开头执行。把邮件通知直接放在 interrupt 前就可能重复发送。用单独节点和可去重的业务事件表示通知，复核节点只负责等待输入与解释决定。参见 [LangGraph 中断](https://docs.langchain.com/oss/python/langgraph/interrupts)。
 :::
 
-## 自己动手
+## 如果复核人点了拒绝
 
-先把 `reenter` 中的 `reject` 改为 `approve`，再改成 `"false"`。然后在 `simulate` 中把恢复决定改为 `reject`，预测是否还会查询发放。
-
-::: details 展开参考解法与验收结果
-只有精确的 approve 会返回允许。字符串 false 也应该拒绝。`simulate` 拒绝后应只留下 `["empty"]`，状态 rejected，写入 0 次。恢复原决定，在 `tests/test_agent_practice.py` 运行 `test_fresh_delivery`，三组断言均应通过。
-:::
+只有精确匹配 `approve` 的决定才能通过本页第一个示例。“false”即使是非空字符串，也不能作为同意的依据。完整流程收到 `reject` 后直接结束，状态为 `rejected`，只有挂起前的一次发放查询，没有第二次读取，也不会创建工单。
 
 **状态持久化与可靠性** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

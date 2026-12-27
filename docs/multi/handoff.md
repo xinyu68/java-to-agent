@@ -48,11 +48,11 @@ WHERE tenant_id = :tenant_id AND session_id = :session_id
 
 **补齐成对消息。** 如果使用模型的工具调用触发交接，而且把该调用写入后续消息历史，要保留带对应 `tool_call_id` 的工具响应。只传一个悬空的调用给下一个模型，可能导致消息序列校验失败。交接摘要应单独列出已核实事实与待办，避免复制整段对话。
 
-::: details 自测 · 用户说“把我转给管理员”，能否直接写入 active？
+::: details 用户说“把我转给管理员”，能否直接写入 active？
 不能。用户表达的是意愿，服务端还要检查允许的转移、当前处理阶段与身份范围。进入新的接待角色也不改变用户原本的业务权限。
 :::
 
-::: details 面试追问 · 流程允许回到上一位专员时，如何防止互相转交？
+::: details 流程允许回到上一位专员时，如何防止互相转交？
 记录交接原因、缺失项和当前证据版本。同一问题没有新证据时不再转回，并设置全局交接次数上限。用尽预算后暂停并说明缺少的材料。
 :::
 
@@ -74,30 +74,21 @@ WHERE tenant_id = :tenant_id AND session_id = :session_id
 甲、乙都有可能获胜。Java 用 MyBatis 也可以根据 update 返回的行数做相同判断。再做一次独立核对，确认规则服务只有一条记录。
 
 ::: details 同时按下按钮的实验怎么跑
-在 PyCharm 运行 `verify_a2a.py`。下方代码通过屏障把两个 HTTP 客户端放到同一起点。即使网络调度恰好将两次请求排成先后，另一个 test_stale_copy 仍会固定使用同一个旧版本验证条件更新。
+`verify_a2a.py` 中的下方代码通过屏障把两个 HTTP 客户端放到同一起点。即使网络调度恰好将两次请求排成先后，另一个 test_stale_copy 仍会固定使用同一个旧版本验证条件更新。
 
 <<< @/../examples/verify_a2a.py#compete [verify_a2a.py · 两个请求争抢一次委派]
 :::
 
 应用若在提交后、发 HTTP 前停机，状态就可能停在 inflight。必须有持久化的待发记录、超时核查与接收方去重策略，才能安全恢复。这一步不能从“只有一次本地更新成功”直接推导。
 
-## 自己动手
+## 交接失败以后，下一条消息由谁处理
 
-在 PyCharm 打开 `multi_labs/u16_handoff.py`，把已核实的发放状态换成 timeout。检查交接失败后，谁仍然持有处理权。
+| 原角色和版本 | 付款与发放证据 | 交给 policy 的结果 | 新角色和版本 |
+|---|---|---|---|
+| trade，1 | paid、empty | 材料齐全 | policy，2 |
+| trade，1 | paid、timeout | missing_evidence | trade，1 |
 
-::: details 展开参考解法与验收结果
-保留第一次转交给 trade 的调用和第一行打印。把它们之后的入口代码替换为以下内容，保持入口内缩进。
-
-```py
-session = replace(session, evidence=("paid", "timeout"))
-try:
-    session = transfer(session, "policy", 1)
-except ValueError as error:
-    print(error, session.active, session.revision)
-```
-
-应看到 `missing_evidence trade 1`。由于等号右侧抛出异常，原 session 仍是交易角色，交接版本没有增加。
-:::
+`session = transfer(...)` 先计算等号右侧。第二行在返回新对象前就抛出异常，赋值没有发生。原来的 `session` 仍然指向交易角色。此时继续追问商品页的发货日会让用户困惑，当前需要说明的是发放查询尚无确定结果。
 
 **多智能体协作模式** · [本篇目录](../catalog#multi) · [实验环境与复现](../reference#multi)
 

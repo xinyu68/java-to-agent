@@ -14,7 +14,7 @@
 | `GET /api/batch?at=10:05` | 按订单号排序，返回每单一份结果 | 数组，可再按 `status` 筛选 |
 | `GET /api/rows?order_id=REC-017&at=10:05` | 查看该时点的流水证据 | 数组，没有可见流水时为 `[]` |
 
-批量查询只覆盖当时至少有一条可见记录的订单。双侧都没出现的订单不会凭空出现在结果里。`status` 省略会列出全部状态，包含正常对齐的订单。
+批量查询只覆盖当时至少有一条可见记录的订单。双侧都没出现的订单不会凭空出现在结果里。未指定筛选条件时列出所有状态，包含正常对齐的订单。可选的 `review_only=true` 与 `status` 取交集，先筛选再分页，详见[第 30 章](./iteration)。
 
 ## 先分组求结果，再筛选分页
 
@@ -32,7 +32,7 @@
 
 ## 不启动服务也能验证完整请求
 
-在 PyCharm 打开配套工程，在 `main_reconcile.py` 旁创建 `check_query.py`。`create_app` 会给临时数据库装入合成数据，`TestClient` 在当前进程中执行真实的路由、校验与数据访问，不需要配置模型。
+下面的配套示例把列表里的 `at` 原样带到详情。`create_app` 会给临时数据库装入合成数据，`TestClient` 在当前进程中执行真实的路由、校验与数据访问，不需要配置模型。
 
 ```python [check_query.py]
 from pathlib import Path
@@ -52,6 +52,12 @@ with TemporaryDirectory() as folder:
             evidence = [row["tx_id"] for row in details.json()]
             print(at, first["order_id"], first["status"], evidence)
             assert first["proof"] == evidence
+        for at in ("10:20", "10:05"):
+            for offset in (0, 1):
+                params = {"at": at, "status": "matched", "offset": offset, "limit": 1}
+                rows = client.get("/api/batch", params=params).raise_for_status().json()
+                print(at, offset, [row["order_id"] for row in rows])
+        print(client.get("/api/rows?order_id=REC-099&at=10:20").json())
         print(client.get("/api/batch?limit=0").status_code)
         print(client.get("/api/rows?at=9:00").status_code)
 ```
@@ -59,19 +65,33 @@ with TemporaryDirectory() as folder:
 ```text
 10:05 REC-017 wait ['TX-10086']
 10:20 REC-017 matched ['TX-10086', 'BZ-017']
+10:20 0 ['REC-017']
+10:20 1 ['REC-022']
+10:05 0 ['REC-022']
+10:05 1 []
+[]
 422
 422
 ```
 
+前两行是同一个订单的两份独立快照。后面四行先筛 `matched`，再跳过 `offset` 笔，每次只取一笔。
+
+| 时点 | 第一页 | 第二页 | 为什么不同 |
+|---|---|---|---|
+| 10:20 | REC-017 | REC-022 | 此时 017 两侧都齐 |
+| 10:05 | REC-022 | 空 | 017 当时还在等待 |
+
+若先分页再筛状态，10:20 跳过第一项后只取到 REC-018，再筛 `matched` 就成了空页。反过来，不能用 10:20 的第一页去质疑 10:05 的详情。接着的一行 `[]` 是访问当前租户不可见的 REC-099，也没有泄露对方记录。
+
 两个 422 经过的路径不同。`limit=0` 被 FastAPI 参数校验拒绝，请求未进入处理函数。字符串 `9:00` 到达流水读取层后，由 `minute` 抛出 `ValueError`，应用统一映射为 422。客户端处理 `detail` 时需要兼容校验错误列表和单条错误消息。
 
-::: details 断点排查 · 第一次看见两条记录时从哪里查起？
+::: details 第一次看见两条记录时从哪里查起？
 先在详情路由检查 `at` 和 `order_id`。两者都对，再去 `ledger.rows` 看 SQL 的时间条件究竟是 `visible` 还是 `occurred`。若数据库返回一条，界面却有两条，检查状态缓存与列表选中项。没必要先修改模型提示词。
 :::
 
-## 用工作台重放一遍
+## 带有方向的差额如何读
 
-在 PyCharm 运行 `main_reconcile.py`，等服务启动后打开 [本机 API 文档](http://127.0.0.1:8022/docs)。展开 `GET /api/batch`，点 **Try it out**，填入 `at=10:20`、`status=amount`、`limit=1`，执行后核对第一条记录。初始样本的关键字段如下。
+在初始样本里，`GET /api/batch?at=10:20&status=amount&limit=1` 返回的第一笔是 REC-018。账户减业务为 10000 − 9000，得到正的 1000 分。
 
 ```json [响应第一项节选]
 {
@@ -86,23 +106,7 @@ with TemporaryDirectory() as folder:
 
 页面显示的是本机工作台数据。导入过其他样本时，条目与顺序可能改变。需要稳定复现时用上面的临时库实验。
 
-## PyCharm 练习 · 写一个能识别分页顺序的测试
-
-在 `check_query.py` 的客户端代码块内补一条请求。只看 `matched`，跳过第一单，取下一单。再确认查询另一个租户的 REC-099 拿不到明细。
-
-::: details 参考解法与验收
-```python
-params = {"at": "10:20", "status": "matched", "offset": 1, "limit": 1}
-page = client.get("/api/batch", params=params)
-assert [r["order_id"] for r in page.json()] == ["REC-022"]
-other = client.get("/api/rows", params={"order_id": "REC-099", "at": "10:20"})
-assert other.status_code == 200 and other.json() == []
-```
-
-初始快照中 `matched` 的两个订单是 REC-017 和 REC-022。先分页再过滤会拿到 REC-018，过滤后为空，该断言就能揭露错误。
-:::
-
-::: details 自测 · limit=1 能让数据库只处理一条订单吗？
+::: details limit=1 能让数据库只处理一条订单吗？
 当前实现仍会加载当前租户所有可见流水，逐单计算后才切片。优点是容易检查每笔订单完整性，代价是内存和计算量随流水数增长。数据量变大时，可在固定批次上生成带快照号的订单级结果，为状态和订单号建索引，按快照翻页，点详情时沿用同一快照。新增数据另开批次，避免翻页过程中发生漂移。
 :::
 

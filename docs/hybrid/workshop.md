@@ -4,9 +4,11 @@
 
 > 我已经付款 20 分钟了，为什么还没到账？你能帮我处理吗？
 
-先写下你愿意向用户承诺的内容。查空并不证明最终失败，工单创建也不代表商品已经发放。比较可信的回答是“已确认付款，暂未查到发放记录，已超过普通商品的等待时间。可以提交人工复核”。只有拿到真实回执后，才告诉用户工单已创建。
+这时能确定用户已经付款，暂时还不知道商品最终是否到账。查空并不证明最终失败，工单创建也不代表商品已经发放。比较可信的回答是“已确认付款，暂未查到发放记录，已超过普通商品的等待时间。可以提交人工复核”。只有拿到真实回执后，才告诉用户工单已创建。
 
-## 第一轮，把服务接通
+## 从用户提问到一份回执
+
+::: details 可选复现 · 本机各入口与启动顺序
 
 从[配套工程](/workshop.zip)解压出 `document-workshop`。默认使用合成订单、课堂规则和离线选择器。首次导入与安装依赖需要联网，运行案例不需要购买模型服务。
 
@@ -16,9 +18,13 @@
 | 2 | PyCharm，工程根目录，Python 3.12 | `main_hybrid.py` | 8020 启动完成 |
 | 3 | 保留两个服务，另开 PyCharm 运行窗口 | `verify_hybrid.py` | 出现下方五行关键信息 |
 
+:::
+
+`verify_hybrid.py` 自动提交新任务、等待调查、注入故障并完成审批。下面节选一次本机实测，省略随机编号的大部分字符。
+
 ```text [示例输出，追踪号和票号已缩写]
-调查 WAITING_APPROVAL review unknown presale trace_id 9593…
-写入后中断 504 → APPROVING → SUCCEEDED，相同票号 T-a1c3…
+调查 WAITING_APPROVAL review unknown presale trace_id 7f1d…
+写入后中断 504 → APPROVING → SUCCEEDED，相同票号 T-b180…
 取消后拒绝审批
 开发 状态与证据 20/20
 预留 状态与证据 10/10
@@ -28,9 +34,9 @@
 
 最后两行是**单独的图回归**。20 道开发题和 10 道预留题通过 Java 的真实只读接口取证，Python 逐项检查结论、规则证据、角色权限与读取顺序。它们没有逐题写入工单，也没有评测在线模型回答质量。
 
-## 第二轮，在失败处停住
+## 第一次 504，为什么还能找回原来的票
 
-在 IDEA 的 `TaskController.approve` 中，给 `X-Demo-Lose-Reply` 的分支加断点。若要长时间停留，请单步执行请求，避免验证脚本先达到客户端超时。真实写入和模拟断点的位置如下。
+时间线里的 T-7 是便于跟踪的短编号。沿着原来的 `task_id` 查询，就能把一次 HTTP 故障和后续审批串起来。
 
 ```text [同一次审批]
 Python 已把任务改为 APPROVING
@@ -44,34 +50,33 @@ Java 写入 H2 工单 T-7
 Java 用原业务键读回 T-7，Python 确认成功
 ```
 
-在 PyCharm 运行下面的短脚本可以逐步观察中间状态。把 `uid` 换成你刚刚通过[第 16 章](./async)创建的待审批任务号。用已经成功的任务号会直接读到已有回执。
+## 前一份任务已经取消，这次演示怎样独立开始
 
-```python [recover_ticket.py]
-import httpx
-
-uid = input("待审批任务号 ").strip()
-path = f"/tasks/{uid}"
-with httpx.Client(base_url="http://127.0.0.1:8021", trust_env=False,
-                  headers={"X-Demo-Key": "demo-a"}, timeout=10) as api:
-    before = api.get(path).raise_for_status().json()
-    assert before["status"] == "WAITING_APPROVAL"
-    failed = api.post(path + "/approve", headers={"X-Demo-Lose-Reply": "1"})
-    print(failed.status_code, api.get(path).json()["status"])
-    first = api.post(path + "/approve").raise_for_status().json()
-    second = api.post(path + "/approve").raise_for_status().json()
-    print(first["status"], len(first["receipts"]), first["receipts"] == second["receipts"])
-```
+第 16 章的任务可能已经被取消，也可能早已成功。`verify_hybrid_paths.py` 会先读状态。只要不是 `WAITING_APPROVAL` 就直接返回，不发起审批请求。接下来换新键提交一笔 A17，时钟为第 20 分钟，使用新返回的任务号。没有需要从上页拷贝的编号。
 
 ```text
-504 APPROVING
-SUCCEEDED 1 True
+CANCELLED 不能演练，未发起审批
+新任务 /tasks/5ebc…
+写入后中断 504 → APPROVING → SUCCEEDED，相同票号 T-38ca…
+SUCCEEDED 不能演练，未发起审批
 ```
 
-相同回执还不够证明数据库里只有一行。再运行 IDEA 里的 `BusinessTest.approvalReusesCommittedTicket`，观察故障后恢复和数据库计数断言。一个检查外部行为，一个检查内部不变量。
+脚本开头的取消只作用于它刚刚创建的临时样本。最后一行是再次尝试进入演示时的保护。即便一次成功重放返回了相同的回执，仍需要用[上一组 H2 测试](./business)确认票数。
 
-## 第三轮，验证故障边界
+::: details 实际如何跳过旧任务，创建新样本
 
-| 要推翻的错误假设 | 如何复现 | 应该观察到 |
+`create` 每次生成一个独立提交键。这里显式调用 `tick` 推进任务，前面章节的旧进程和数据库都不参与本次验证。
+
+<<< @/../examples/verify_hybrid_paths.py#fresh [verify_hybrid_paths.py · 独立样本]
+
+`replay` 只在演示起点处要求待审批。故障发生后会继续恢复同一任务，不能因为状态变化又从头开始。
+
+<<< @/../examples/verify_hybrid.py#replay [verify_hybrid.py · 同一次审批]
+:::
+
+## 同一条链路上的六种故障
+
+| 要推翻的错误假设 | 对照条件或测试 | 观察结果 |
 |---|---|---|
 | 同一键能提交不同内容 | 保持键不变，改 minute | 409 |
 | 知道任务号就能拿到结果 | 用 demo-b 查看 demo-a 的任务和事件流 | 404 |
@@ -88,40 +93,34 @@ SUCCEEDED 1 True
 <<< @/../examples/tests/test_hybrid.py
 :::
 
-## 第四轮，换一个工具入口
+## 发放查询改走 MCP 后，哪些结果仍应一致
 
-保留 8021，在另一个 IDEA 项目中以 JDK 21 运行 `hybrid/ai` 的 `AiApplication`。再用 PyCharm 运行 `verify_hybrid_mcp.py`。除了四笔订单状态，还要看到 `LangGraph + Java MCP review unknown`。最后一行检验两笔订单确实在图中走过 Java MCP。若只看到工具列表，继续查[第 19 章的联调步骤](./mcp-client)。
+[第 19 章](./mcp-client)的独立测试让 Java 21 服务从 8022 提供工具，其余业务读取仍在 8021。结果是 `LangGraph + Java MCP review unknown`。A17 和 T30 的结论与原来一致。这两笔只对照了取数方式，不能替代上面单独核过的审批、取消和回执。
 
 ## 架构复盘
 
 如果从头再做一次，只有一个 Java 团队、两次查询、一条固定规则，可以先让 Java 直接完成判断。加入 Python 的原因应当是已有可复用的图、检索、评测或模型工程积累。引入 MCP 的理由可以是多个客户端需要复用同一工具契约。这两项选择彼此独立。
 
-当前练习没有实现真实登录、自动对账、多机数据库高可用或在线模型效果评估。若准备把它发展成个人项目，可以挑一项补齐，并准备好改动前后对照与失败样本。面试时明确区分实际做过的验证和未来设计。
+这份项目能验证跨进程请求、确定性调查、断线恢复与唯一写入。真实登录、自动对账、多机数据库高可用和线上模型效果没有在本例中实现。
 
-::: details 自测 · 哪几个结果不能写成“成功率 100%”？
+::: details 哪几个结果不能写成“成功率 100%”？
 30 条合成题通过，只反映固定策略在这组样本的状态与证据契约。它无法代表线上流量、供应商可用性、长尾权限策略和真实用户满意度。工单场景还需独立核实副作用数量。
 :::
 
-::: details 面试追问 · 如果只能保留一个最能说明工程能力的演示呢？
+::: details 如果只能保留一个最能说明工程能力的演示呢？
 演示“业务写入成功但上游未收到确认”。画出两个数据库的状态，现场注入 504，再重放请求，最后展示唯一约束和 SQL 计数。补充说明跨任务重复开单、报告版本与人工对账仍需业务规则约束。
 :::
 
-## 自己动手
+## 最后看一分钟的差异
 
-在独立练习副本给回归集新增两道边界题。不要修改原预留集，新增一组即可。两道题都查询 A17 两次和 T30 一次，时间分别为 15 与 16 分钟。
+同一份 A17、T30、A17 通过 Java 的只读接口实际查询了两次。两次都只有两条报告。
 
-::: details 参考解法与验收
-在 `verify_hybrid.py` 的 `regression` 中增加一组 cases，把它也交给同一段评分循环。
+| 当前时点 | A17 | T30 | 后续动作 |
+|---|---|---|---|
+| 10:15 | wait | unknown | 没有待审批项 |
+| 10:16 | review | unknown | A17 等待人工决定 |
 
-```python
-extra = [
-    ("alice", 15, "A17 A17 T30", "wait unknown"),
-    ("alice", 16, "A17 A17 T30", "review unknown"),
-]
-```
-
-把遍历列表改为 `[("开发", DEV), ("新增", extra), ("预留", HOLDOUT)]`。预期新增 2/2。解释为什么 A17 的相邻时点会变、T30 不变、每批只有两份结果，再试着故意写错其中一行，确认验证能捕获错误。
-:::
+这一分钟没有改变发放记录。它只让 A17 从“仍在宽限期”变成“可以提交复核”。T30 仍然缺少事实，不能因为时间多过了一分钟就断言漏发。
 
 **Java + Python 企业 AI 应用综合实战** · [本篇目录](../catalog#hybrid) · [实验环境与复现](../reference#hybrid)
 

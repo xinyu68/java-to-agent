@@ -50,24 +50,58 @@ Java → 调查图         BZ-018，9000 分
 
 把一次没有收益的实验也留下。比如六题检索里重排前后 Hit@3 都是 6/6，第一名却仍有错误。这比只保留最高分更有助于下一位开发者决定是否继续投入。
 
-## PyCharm 动手 · 给另一个人一份可读报告
+## 一份评测报告必须能解释失败
 
-在 `document-workshop` 根目录运行下列代码，不会写入现有工作台。想做成自己的记录，可将输出整理到 `reconcile/delivery.md` 的副本。
+报告如果只保留一个绿色的“全部通过”，很难知道是没有失败，还是导出时丢了失败项。下面故意复制并改错一道题的期望值。原题要求 10:05 的 REC-017 处于 `wait`，副本却写成了 `matched`。系统本身完全不变。
+
+`dataclasses.replace` 复制不可变题目，只替换一个字段。`patch.object` 在代码块内暂时把开发集换成副本，退出后自动恢复。每轮都调用 `evaluate.run`，再从导出的 JSON 读回结果。临时目录关闭后文件自动清理。
 
 ```python
-from reconcile.evaluate import run
+import json
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from reconcile import evaluate
 
-for group in run("smoke"):
-    slowest = max(group["cases"], key=lambda row: row["elapsed_ms"])
-    print(group["mode"], group["passed"], "/", group["total"])
-    print("最慢样本", slowest["id"], slowest["elapsed_ms"], "ms")
-    print("未通过", [x["id"] for x in group["cases"] if not x["ok"]])
+def export(folder, name):
+    reports = evaluate.run("dev")
+    file = Path(folder) / (name + ".json")
+    file.write_text(json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8")
+    for report in json.loads(file.read_text(encoding="utf-8")):
+        errors = [(c["id"], c["reason"]) for c in report["cases"] if not c["ok"]]
+        print(name, report["mode"], report["passed"], report["total"], errors)
+
+with TemporaryDirectory() as folder:
+    incorrect = replace(evaluate.DEV[0], expected="matched")
+    with patch.object(evaluate, "DEV", [incorrect, *evaluate.DEV[1:]]):
+        export(folder, "副本")
+    export(folder, "恢复")
 ```
 
-::: details 验收与自测 · 这些数字能写成线上成绩吗
-默认应看到每组 8/8，最慢题与耗时可能不同。明确标注离线模式、本机数据、样本数量和版本。不能用课堂试验推断线上吞吐量或真实用户改善幅度。自己做过的独立变更、教程自带实现和未完成的设想应分开写。
+```text
+副本 rules 19 20 [('dev-01', '状态')]
+副本 workflow 19 20 [('dev-01', '状态')]
+副本 agent 19 20 [('dev-01', '状态')]
+恢复 rules 20 20 []
+恢复 workflow 20 20 []
+恢复 agent 20 20 []
+```
 
-让另一个人从新目录复现一遍，故意不给任何模型密钥。确认不会触发真实付费调用，并检查导出的报告和截图中没有账号、凭据、机器路径或非教学数据。这一步出现的第一个问题就是 README 下次该改的地方。
-:::
+分母不变，三种实现都在同一题失败。报告里的 `expected=matched`、`actual=wait` 把分歧精确到状态。回看原始可见时间，10:05 确实看不到 BZ-017，错的是改动过的答案。只改模型提示词没有理由解决这个问题。
+
+## 一个能被复核的交付摘要
+
+| 项目 | 本次记录 |
+|---|---|
+| 运行范围 | 2026-12-27，本机 Python 3.12，合成数据，离线选择器，未发付费模型请求 |
+| 业务题 | 三种模式各 20/20、10/10。8 道冒烟题是开发集子集 |
+| 路径题 | `routes-v1`，两组各 6 道。纯规则各 5/6，漏回放依据。其余两种各 6/6 |
+| 耗时 | 本次开发题 Agent 中位 26.61 ms，最慢 dev-18 为 45.72 ms，不含排队和人工处理 |
+| 检索 | 六个小样本，混合与重排均为 6/6，仍有“双扣”排第一出错 |
+| 失败和回退 | 旧接口忽略 `review_only`，副本回退后从 4 笔回到 7 笔，重新应用后恢复 |
+| 环境限制 | 服务进程和本机数据库已联调，容器整组启动、真实用户流量与供应商账单没有实测 |
+
+示例工程中的 `reconcile/delivery.md` 保留相同口径。若用作作品说明，教程提供的实现、本人验证过的行为和个人新增设计需要分开列出。公开内容只保留教学数据与可解释的结果，移除账号、本机路径和凭据。
 
 **项目交付与独立开发验收 · 31 / 32** · [本篇目录](../catalog#capstone) · [运行与复现](../reference#capstone) · [下载示例工程](/workshop.zip)

@@ -1,6 +1,7 @@
 package lab.ai;
 
 import java.util.List;
+import java.util.Map;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
@@ -16,6 +17,9 @@ import org.springframework.ai.vectorstore.SimpleVectorStore;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class RulesTest {
+    static final String COMMON = "A1 普通商品需检查付款后经过的分钟数";
+    static final String PRESALE = "A2 预售商品先查约定日期";
+
     static class Keywords implements EmbeddingModel {
         float[] encode(String text) {
             return new float[] { text.contains("普通") ? 1 : 0, text.contains("预售") ? 1 : 0, 0.1f };
@@ -32,22 +36,43 @@ class RulesTest {
         }
     }
 
+    static SimpleVectorStore index(EmbeddingModel model) {
+        var store = SimpleVectorStore.builder(model).build();
+        store.add(List.of(new Document("A1", COMMON, Map.of("scope", "shared")),
+                new Document("A2", PRESALE, Map.of("scope", "presale"))));
+        return store;
+    }
+
+    static SearchRequest scope(String question, boolean canReadPresale, double minimum) {
+        var query = SearchRequest.builder().query(question).topK(1).similarityThreshold(minimum);
+        if (!canReadPresale) {
+            query.filterExpression("scope == 'shared'");
+        }
+        return query.build();
+    }
+
+    static List<String> check(SimpleVectorStore store, SearchRequest query, List<String> expected) {
+        var candidates = store.similaritySearch(query).stream().map(Document::getId).toList();
+        assertEquals(expected, candidates);
+
+        var advisor = QuestionAnswerAdvisor.builder(store).searchRequest(query).build();
+        var client = ChatClient.builder(prompt -> ReplayModel.reply("收到问题"))
+                .defaultAdvisors(advisor).build();
+        var response = client.prompt().user(query.getQuery()).call().chatClientResponse();
+        var docs = (List<?>) response.context().get(QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS);
+        var citations = docs.stream().map(Document.class::cast).map(Document::getId).toList();
+        assertEquals(expected, citations);
+        return citations;
+    }
+
     @Test
     void retrieval() {
-        var store = SimpleVectorStore.builder(new Keywords()).build();
-        store.add(List.of(new Document("A1 普通商品需检查付款后经过的分钟数"),
-                new Document("A2 预售商品先查约定日期")));
-        var search = SearchRequest.builder().topK(1).similarityThreshold(0.8).build();
-        var advisor = QuestionAnswerAdvisor.builder(store).searchRequest(search).build();
-        var client = ChatClient.builder(prompt -> {
-            String augmented = prompt.getUserMessage().getText();
-            return ReplayModel.reply(augmented.contains("A2 预售商品先查约定日期")
-                    ? "命中 A2" : "没有 A2 证据");
-        }).defaultAdvisors(advisor).build();
-        String hit = client.prompt().user("预售商品怎么查？").call().content();
-        String miss = client.prompt().user("发票怎么开？").call().content();
-        assertEquals("命中 A2", hit);
-        assertEquals("没有 A2 证据", miss);
-        System.out.println(hit + " / " + miss);
+        var store = index(new Keywords());
+        var blocked = check(store, scope(PRESALE, false, 0.8), List.of());
+        var hit = check(store, scope("预售商品怎么查？", true, 0.8), List.of("A2"));
+        var miss = check(store, scope("发票怎么开？", true, 0.8), List.of());
+        check(store, scope("预订的商品怎么查？", true, 0.8), List.of());
+        check(store, scope("普通商品怎么查？", false, 0.8), List.of("A1"));
+        System.out.println("受限原文 " + blocked + " 预售 " + hit + " 发票 " + miss);
     }
 }

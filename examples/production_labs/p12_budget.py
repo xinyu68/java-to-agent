@@ -40,6 +40,21 @@ class Wallet:
             return True
 
 
+# region reconcile
+def reconcile():
+    ledger = Wallet(5000)
+    if not ledger.reserve("J3/primary", 2400) or not ledger.reserve("J3/backup", 2400):
+        raise ValueError("额度不足")
+    print("两次预留", ledger.free, ledger.pending)
+    ledger.settle("J3/backup", 1600)
+    print("备用已结", ledger.free, ledger.pending)
+    ledger.settle("J3/primary", 800)
+    print("主用补账", ledger.free, ledger.pending)
+    print("重复补账", ledger.settle("J3/primary", 800), ledger.free)
+    return ledger
+# endregion reconcile
+
+
 if __name__ == "__main__":
     account = Wallet(4000)
     bound = charge(800, 400)
@@ -51,3 +66,4 @@ if __name__ == "__main__":
     print("重复结算", account.settle(winner, charge(800, 200)))
     print("可用毫点", account.free)
     print("允许下一笔", account.reserve("c", bound))
+    reconcile()

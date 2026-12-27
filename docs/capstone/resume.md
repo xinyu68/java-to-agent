@@ -23,15 +23,15 @@
 
 两个文件放在同一个可写目录。仅拷走任务表仍然能看到“待复核”，但无法找到正确的等待位置。部署时要将整个数据目录持久化，并在停止写入后做一致性备份。这里没有跨两个 SQLite 文件的分布式事务。
 
-可以直接运行 `tests/test_reconcile_agent.py` 里的 `test_missing_checkpoint_must_not_complete`。测试只在自己的临时目录把检查点移到备用文件，确认恢复请求被拒绝，原任务仍在等待。排查这类问题时，先检查目录挂载与文件是否配套，再考虑重放意见。
+配套测试 `test_missing_checkpoint_must_not_complete` 在临时目录把检查点移到备用文件，恢复请求被拒绝，原任务仍在等待。排查这类问题时，先检查目录挂载与文件是否配套，再考虑重放意见。
 
 调查任务以随机 `task_id` 标识，每次新排查获得新的编号。恢复请求使用原编号。网页端把“重新调查”和“提交复核”做成两个动作，正是因为它们的业务语义不同。
 
 <ReconcileLab kind="resume" />
 
-## 在 PyCharm 做一次真正的重启
+## 两个进程共享的只有磁盘记录
 
-在[配套工程](/workshop.zip)项目根目录新建下面两个脚本。两个脚本都从自己的文件位置找到同一个新建练习目录。只使用合成数据，练习目录不要加入版本库。
+下面两份脚本通过同一个演示目录交接。第一份产生任务，把随机编号放进 `task.txt`。第二份只拿到这个编号和磁盘上的两份数据库，不依赖第一份脚本在内存中保留的对象。
 
 ```python [pause_case.py]
 from pathlib import Path
@@ -47,7 +47,11 @@ case = agent.investigate(db, "REC-018")
 print(case["status"], case["state"], case["facts"]["diff_cents"])
 ```
 
-右键运行，看到 `amount WAITING_REVIEW 1000` 后让程序正常退出。接下来只运行第二个脚本。重跑第一个脚本会新建一份调查，并把 `task.txt` 指向新任务。
+```text [第一个进程结束前]
+amount WAITING_REVIEW 1000
+```
+
+第二份脚本只恢复旧任务。再次运行第一份会新建调查，`task.txt` 也会指向另一个编号。
 
 ```python [resume_case.py]
 from pathlib import Path
@@ -67,7 +71,7 @@ amount REVIEWED 已核对，保留异常
 1
 ```
 
-`amount` 仍在，因为原始差额没有改变。`REVIEWED` 只说明已经留下意见。把意见换成另一个值再提交，程序会拒绝覆盖。重新打开 `agent.detail(db, task_id)` 检查原意见仍在。
+`amount` 仍在，因为原始差额没有改变。`REVIEWED` 只说明已经留下意见。不同意见再次提交会被拒绝，`agent.detail(db, task_id)` 读到的仍是首次意见。
 
 ## 两个请求同时进来怎么办
 
@@ -92,16 +96,33 @@ amount REVIEWED 已核对，保留异常
 
 `tests/test_reconcile_agent.py` 的 `test_recover_after_checkpoint_before_projection` 专门模拟这个窗口。它直接推进图，故意不更新页面读取的任务表，然后重放同一意见。若两个持久化文件都损坏，或者任务调查尚未生成可见记录，本例没有承诺自动修复。恢复逻辑只覆盖已存在的待复核任务。
 
-::: details 自测 · 只用订单号作为幂等键会有什么问题？
+::: details 只用订单号作为幂等键会有什么问题？
 同一订单在 10:05 与 10:20 可以有两次合理的独立调查。按订单号去重会把第二次调查当成重复请求。这里把一次调查的 `task_id` 作为一次意见写入的边界，同一任务的重放才应该返回已有结果。
 :::
 
-::: details 动手题与参考解法 · 在不同 Python 进程之间验证结果
-在 PyCharm 找到 `tests/test_reconcile_agent.py`，运行下面的测试。它不依赖前面的手工练习目录，使用 pytest 创建的独立临时库。第二个进程用同一解释器重新导入模块并恢复任务，父进程再提交相同意见并断言没有第二条记录。
+## 甲乙同时提交，谁说了算
+
+假定甲先拿到写锁。等乙拿到锁时，它会重新读取任务，看到的已经是 `REVIEWED`，因此无法写入“乙”。如果乙先拿到锁，下表中的名字就会互换。
+
+| 时刻 | 提交 | 观察到的结果 | 已保存的意见 | REVIEWED 次数 |
+|---|---|---|---|---:|
+| 两个线程同时出发 | 甲、乙 | 只接受一份，另一份收到状态错误 | 甲 | 1 |
+| 新进程读到原任务号 | 甲 | 返回老记录 | 甲 | 1 |
+| 再看差额 | 无 | `amount` 仍差 1 000 分 | 甲 | 1 |
+
+`Barrier(2)` 让两个线程都就绪后再发起请求。断言接受两种赢家，却不接受“两份都成功”或“两份都丢失”。子进程拿到实际胜出的内容再次提交，所以无须猜测线程调度顺序。
+
+::: details 并发提交和新进程重放的完整测试
+
+<<< @/../examples/tests/test_reconcile_agent.py#race
+
+:::
+
+::: details 若第一次恢复就在另一个进程中进行
 
 <<< @/../examples/tests/test_reconcile_agent.py#recovery
 
-继续运行 `test_concurrent_review`，验证两个线程同时提交相同意见时只留下一个结果。把租户换为 `demo-b` 应得到 `LookupError`，即使知道任务编号也不能读取或代替其他租户复核。
+这里父进程留下待复核任务，子进程首次提交，父进程再读到同一个结果。改变租户会得到 `LookupError`，知道编号也不能代替其他租户复核。
 :::
 
 延伸阅读 · [LangGraph 的中断与恢复语义](https://docs.langchain.com/oss/python/langgraph/interrupts) · [下一章将业务读取切换到 Java](./java)

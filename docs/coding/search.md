@@ -35,7 +35,7 @@ Python 标准库的 `ast.parse` 可以把源码转成抽象语法树。阅读代
 | `service.list_tasks(...)` | `Call`，其中函数为 `Attribute` | 需要进一步解析接收者 |
 | `"list_tasks"` | `Constant` | 单纯的字符串 |
 
-以下小程序在 PyCharm 中可以直接运行，无需教学工程。
+下面的独立示例只解析字符串，里面的导入和调用都不会真正执行。
 
 ```python [find_calls.py]
 import ast
@@ -55,15 +55,15 @@ for node in ast.walk(ast.parse(source)):
 4 Attribute service.list_tasks
 ```
 
-两个调用都能找到，但它们未必调用同一个函数。教学检索器只报告名字一致的直接调用，避免把所有同名方法都当成同一条依赖。
+两个调用都能找到，但它们未必调用同一个函数。`Name` 告诉我们这里直接用了一个名字。还要看这个名字在调用之前指向什么。`Attribute` 则需要另外确认对象类型，本例没有自动认定这种调用。
 
-## 在配套代码里逐步执行
+## 从定义找调用位置
 
 <<< @/../examples/coding/mini/repo.py
 
-先看 `checkout`。这里的名字表示创建教学副本，不会执行 Git 命令。只接受新建的空目录，以独占创建方式写入固定样本。`locate` 先在文件中做字符串筛选，再通过 AST 收集定义与直接调用。找到多份定义时停止，请人澄清目标，避免默认改搜索结果的第一条。
+先看 `checkout`。这里的名字表示创建教学副本，不会执行 Git 命令。只接受新建的空目录，以独占创建方式写入固定样本。`locate` 先用字符串筛选可能有定义的文件，再从语法树里寻找唯一的定义。第二遍扫描会检查每个课堂文件中的导入、别名、调用和重新赋值。找到多份定义时停止，请人澄清目标，避免默认改搜索结果的第一条。
 
-在工程根目录新建一个练习脚本，运行后手动对照源文件。
+实际读取一份临时副本，输出依次是定义位置、调用点和函数签名。
 
 ```python [inspect_context.py]
 from pathlib import Path
@@ -93,21 +93,48 @@ def list_tasks(rows, owner, limit):
 
 这个小程序每次线性扫描，遇到大仓库并不划算。可以按文件版本缓存符号、导入边和调用位置，变更时只更新受影响的条目。防止取回旧分支的定义比简单地增加返回条数更重要。
 
-::: details 自测 · ast.parse 会执行待分析模块里的代码吗？
+::: details ast.parse 会执行待分析模块里的代码吗？
 本例只解析文本，没有导入目标模块。解析也可能因语法或输入规模失败。对外部仓库要限制文件范围和大小，解析失败时标记未覆盖的文件。
 :::
 
-::: details 面试追问 · 能否根据这里返回的 callers 断言已经找到了全部调用方？
+::: details 能否根据这里返回的 callers 断言已经找到了全部调用方？
 不能。它既会漏掉别名和属性调用，也可能把被局部变量遮蔽的同名函数误判成目标。当前样本只有直接调用才能得出预期结果。真实迁移还需使用语言服务、依赖解析和回归测试。
 :::
 
-## 自己动手
+## 两次都写 fetch，为什么只认第一次
 
-在独立的 `find_calls.py` 里将导入改为 `from history import list_tasks as fetch`，并把第三行改为 `page = fetch(rows, user, 2)`。试着预测文本检索和结构检索分别能看到什么。
+下面是被分析的 `api.py` 文本。第一行把 `history.list_tasks` 在本文件里叫作 `fetch`。第三行把名字重新绑定到 `fallback`。直接搜索 `list_tasks(` 会漏掉第二行，搜索 `fetch(` 却会多算第四行。
 
-::: details 参考解法与验收
-文件仍有 list_tasks，因为导入行保留原名。调用节点的名字变成 fetch，当前匹配直接名称的实现会漏掉这条边。可以先解析 ImportFrom 的别名建立局部映射，再加入同名覆盖的反例。不要为了通过一个样本把所有 fetch 调用都归给 list_tasks。
-:::
+```python [作为检索输入的四行源码]
+from history import list_tasks as fetch
+first = fetch(rows, user, 2)
+fetch = fallback
+second = fetch(rows, user, 2)
+```
+
+这个可独立在配套环境运行的例子用 `calls_in` 解析上面四行。参数里的 `history` 和 `list_tasks` 分别是模块名和原函数名。
+
+```python [inspect_alias.py]
+from coding.mini.repo import calls_in
+
+source = """from history import list_tasks as fetch
+first = fetch(rows, user, 2)
+fetch = fallback
+second = fetch(rows, user, 2)"""
+print(calls_in(source, "history", "list_tasks"))
+```
+
+```text
+[2]
+```
+
+`test_alias_reassignment_and_stale_line` 还把四行包在一个函数里，让导入和重新赋值都发生在函数内部。多出一行函数定义，结果变为 `api.py:3`，仍只有第一次调用。
+
+## 行号不是函数身份
+
+同一个测试在 `history.py` 顶部增加两个空行，旧结果仍写着第 1 行。再次运行 `locate` 后定义位于第 3 行，函数正文和外部调用位置未改。旧行号随文件版本过期，不能拿着它直接执行替换。
+
+这个检索器只处理样本中的显式导入、简单赋值与直接调用。遇到条件分支、跨模块再导出、运行时动态绑定等情况需要额外证据。没有找到调用点并不能证明没有人依赖它。
 
 **从零开发一个 Coding Agent** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)
 

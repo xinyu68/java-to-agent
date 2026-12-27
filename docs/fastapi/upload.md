@@ -4,23 +4,21 @@
 
 ## multipart 和 JSON 走不同的解析路径
 
-`UploadFile` 从 multipart 表单取文件。`files={"file": (...) }` 的键要对应参数名。需要同时传标题等字段时，可以使用 `Form` 参数。客户端使用 `data=` 配合 `files=`。不能让同一份请求体同时按普通 JSON 和表单来解析。
+文件表单的编码名称是 `multipart/form-data`。一份正文切成若干部分，每部分都有自己的名字。这里使用[项目环境](../engineering/environment)中的 `python-multipart` 0.0.34 解析表单，FastAPI 把其中一个文件包装成 `UploadFile`。`files={"file": (...) }` 的键要对应参数名。需要同时传标题等字段时，可以使用 `Form` 参数。客户端使用 `data=` 配合 `files=`。不能让同一份请求体同时按普通 JSON 和表单来解析。
+
+下面的脚本先从 `/sample` 取得一段固定字节，再把它作为 `note.md` 上传。`Response` 让服务直接发送附件，`.content` 读出原始字节。`await file.read(LIMIT + 1)` 最多读到上限外一字节，刚好能区分“正好装满”和“已经超限”。
 
 <<< @/../examples/web/f12_upload.py [web/f12_upload.py]
+
+```text
+{'bytes': 8, 'chars': 4}
+```
 
 ## 先看一次真正传了什么
 
 样本是 `"# 接口"`。井号和空格各占 1 字节，两个汉字按 UTF-8 各占 3 字节，所以应当打印 `{'bytes': 8, 'chars': 4}`。`client.get("/sample").content` 拿到字节，`files=` 负责按表单格式封装。不要手工把 Content-Type 固定为 `application/json`。
 
-在 `print(result.json())` 前面加以下三行，对照请求头和发送的内容。只在这个公开样本上打印请求体。
-
-```python
-print(result.request.headers["content-type"])
-print(result.request.content.decode("utf-8"))
-print(result.status_code)
-```
-
-将随机的边界字符串缩写为 `demo`，保留和字段绑定有关的部分，三处打印可以这样读。
+客户端会自动生成分隔符。下面把随机边界缩写为 `demo`，第一行是请求头，接下来是文件部分，最后的 200 是服务器的响应状态。
 
 ```text
 multipart/form-data; boundary=demo
@@ -43,19 +41,21 @@ Content-Type: text/markdown
 3. 扩展名只能表示声明的格式。再做 UTF-8 解码，错误时给 422。真实系统还需按业务校验空正文、容许的文档格式和访问权限。
 4. 下载通过 `Content-Disposition` 告诉浏览器按附件处理。大文件可从受控位置用 FileResponse 返回，避免一次读入内存。
 
-`/sample` 返回固定示例，练习响应头。它不会保存上传结果。后面还会用同一份输入做一次真正的上传和按编号下载。
+`/sample` 返回固定的示例附件。它不会保存上传结果。后面还会用同一份输入做一次真正的上传和按编号下载。
 
 假设三个文件的表单字段名都正确。`image.png` 即使仅有 1 字节，也会先被扩展名检查拒绝，得到 415。`note.md` 有 1025 字节时会在解码前得到 413。若它只有一个字节 `0xff`，长度检查通过，到解码时才得到 422。
 
-::: details 自测 · 若在样本最前面加 UTF-8 BOM，bytes 和 chars 分别变成多少？
+::: details 同一个文件带上 UTF-8 字节序标记（BOM）后，字符数会变吗？
 结果是 `{"bytes":11,"chars":4}`。BOM 占三个原始字节，`len(data)` 会计入它们。`utf-8-sig` 在解码时去除开头的 BOM，文本仍然只有四个字符。
 :::
 
 ## 文件变大后，分块读还有两个陷阱
 
-运行 `web/f12_blocks.py`。把上限缩到 12 字节，每次只取 4 字节，恰好能看清边界。第一份文件是“接口规范”，UTF-8 编码下每个字占 3 字节。第一块读到了完整的“接”和“口”的第一个字节，若直接对每块分别 `decode`，合法文本也会报错。
+`web/f12_blocks.py` 把上限缩到 12 字节，每次只取 4 字节，恰好能看清边界。第一份文件是“接口规范”，UTF-8 编码下每个字占 3 字节。第一块读到了完整的“接”和“口”的第一个字节，若直接对每块分别 `decode`，合法文本也会报错。
 
-<<< @/../examples/web/f12_blocks.py#read [web/f12_blocks.py]
+`codecs.getincrementaldecoder(...)` 返回一种能记住残缺字节的解码器类，后面再跟一对括号创建实例。`while block := await file.read(4)` 先取最多 4 字节存入 `block`，再判断是否非空。`"xb"` 表示新建二进制文件，已经存在就报错。程序在临时目录里存放数据，三次分别传入完整文本、13 个字节的内容、一份缺少末尾字节的文本。
+
+<<< @/../examples/web/f12_blocks.py [web/f12_blocks.py]
 
 ```text
 200 {'bytes': 12, 'chars': 4}
@@ -73,7 +73,7 @@ Content-Type: text/markdown
 
 ## 上传 9 个字节，为什么只下载了 6 个
 
-假设有人为了验证“原稿没有丢”，直接写 `assert download.content == raw`。把一份带 BOM 和 Windows 换行的 Markdown 交给文档柜，这条断言会失败。先在 PyCharm 新建一个空文件，只用 Python 就能定位差异。
+假设有人为了验证“原稿没有丢”，直接写 `assert download.content == raw`。把一份带 BOM 和 Windows 换行的 Markdown 交给文档柜，这条断言会失败。这个差异在进入网络之前就能用 Python 解释。`hex(" ")` 每个字节显示成两位十六进制数，`repr` 保留换行符的写法。
 
 ```python
 raw = "# A\r\nB".encode("utf-8-sig")
@@ -106,31 +106,31 @@ A '# A\r\nB'
 
 从任意目录读入文本时，`read_text` 的换行转换可能让两份不同的字节序列看上去相同。这里直接构造字节，比较下载响应的 `.content`。Java 中也可以先用字节数组断言，再用字符集解码检查标题。
 
-在 PyCharm 打开解压后的配套工程根目录，找到 `tests/test_web_foundations.py`。先在 `test_text_file` 中给 `record = result.json()` 和 `download = api.get(url)` 打断点，右键测试函数选择 **Debug**。`tmp_path` 是 pytest 创建的独立目录，`TestClient` 直接调用本机应用。无需启动 HTTP 端口。
+配套 `tests/test_web_foundations.py` 里，`test_text_file` 使用 pytest 创建的独立目录 `tmp_path`，由 `TestClient` 调用文档柜。`note.md` 中带标记的 `# A\r\nB` 上传后得到 201 和标题 A。下载的内容仍是 `# A\r\nB`，没有开头那三个字节。
 
-::: details 先预测标题是 note 还是 A，再看测试
-需要 `from fastapi.testclient import TestClient` 和 `from shelf.app import create_app as create_shelf`。把以下内容放入测试文件即可复跑。
+::: details 测试节选 · 标题来自文件名还是第一行
+
+`create_shelf` 是 `shelf.app.create_app` 在这个测试中的别名，负责在指定位置创建一个文档服务。
 
 <<< @/../examples/tests/test_web_foundations.py#text_file [tests/test_web_foundations.py]
 
-`shelf/routes.py` 中的 `upload` 先检查扩展名和字节数，再解码并提取标题。这里得到 A，若首行改成 `"普通段落"` 则取文件名主干 `note`。`download` 按保存的正文生成响应。把下载断言里的 `\r\n` 改成 `\n`，测试应该失败。这样就能捕捉换行被悄悄替换的错误。
+`shelf/routes.py` 中的 `upload` 先检查扩展名和字节数，再解码并提取标题。这里得到 A，若首行改成 `"普通段落"` 则取文件名主干 `note`。`download` 按保存的正文生成响应。如果保存时把 `\r\n` 变成 `\n`，下载只剩 5 字节，会在这里被发现。
 
-再运行同文件里的 `test_byte_limit_includes_bom`。在这 9 个字节后面补 65,527 个 ASCII 字节，恰好得到 65,536，返回 201。多加一个字节返回 413，列表仍只有一条记录。这个限制针对文件本身，和整个表单的总字节数分开计算。
+同文件的 `test_byte_limit_includes_bom` 在 9 字节后追加 65,527 个 ASCII 字节，恰好得到 65,536，返回 201。多一个字节得到 413，列表中仍只有一条。这个限制针对文件本身，和整个表单的总字节数分开计算。
 :::
 
-## 自己动手
+## 两个 422，原因在哪里
 
-在 PyCharm 运行 `f12_upload.py`，先观察一次请求体。然后用 `b"a" * 1024` 等字节串替换 `data`，将原来针对 8 字节的断言改为核对状态码。
+回到第一段的 1,024 字节小接口。表单名、大小和编码的检查顺序不同。下面是同一路径下的五次结果。
 
-分别上传 1024 字节、1025 字节和含非法 UTF-8 字节的文件，再把参数名改成 `document`。验证每种错误。
+| 字段与内容 | 结果 | 走到了哪一步 |
+| --- | --- | --- |
+| `file`，`a.md`，1,024 个 ASCII 字母 | 200，字符数 1,024 | 允许等于上限 |
+| `file`，`a.md`，1,025 个 ASCII 字母 | 413 | 多读出的一个字节已证明过大 |
+| `file`，`a.md`，单字节 `0xff` | 422，`detail` 是“需要 UTF-8” | 已进入路由，解码失败 |
+| `document`，`a.md`，合法文本 | 422，`detail` 是错误列表 | 缺少名为 `file` 的表单项，尚未进入路由 |
+| `file`，`a.png`，仅一字节 | 415 | 扩展名先被拒绝 |
 
-::: details 展开参考解法与验收结果
-```python
-for raw, status in [(b"a" * 1024, 200), (b"a" * 1025, 413), (b"\xff", 422)]:
-    assert client.post("/upload", files={"file": ("a.md", raw)}).status_code == status
-```
-
-参数名写错也会返回 422，但此时 `detail` 是包含缺失字段位置的数组。解码失败则是路由主动抛出的说明文本。
-:::
+下一章从[把文档保存到 SQLite](./orm)开始，解释为什么两次请求能读到同一份数据。
 
 延伸阅读 · [文件上传](https://fastapi.tiangolo.com/zh/tutorial/request-files/) · [Python 3.12 的 UTF-8 签名处理](https://docs.python.org/3.12/library/codecs.html#encodings-and-unicode)

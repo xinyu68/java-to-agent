@@ -2,7 +2,7 @@
 
 上传文件后浏览器断线。重新点击导入，屏幕显示“新增 0 条，重复 4 条”。第一次到底成功了没有？如果文件里有一条金额被改过，还能直接跳过吗？
 
-本章把重复投递、冲突和坏数据分开处理。准备下面这份合成文件，保存为 UTF-8 编码的 `sample.csv`。配套工程在 `reconcile/sample.csv` 提供了相同的记录。
+本章把重复投递、冲突和坏数据分开处理。下面是下载包中 `reconcile/sample.csv` 的完整内容，使用 UTF-8 编码。
 
 ```text [sample.csv]
 order_id,side,tx_id,cents,occurred,visible
@@ -14,7 +14,7 @@ REC-102,business,BZ-102,4500,10:04,10:04
 
 ## 先让输入格式可验证
 
-在 PyCharm 新建 `read_one.py`，用一个带引号的金额观察 CSV 解析器如何工作。
+金额里有逗号时，直接拆字符串会怎样？这段只用 Python 标准库。
 
 ```python [read_one.py]
 import csv
@@ -48,7 +48,7 @@ print(len(fields), repr(fields[3]), fields[3].isascii() and fields[3].isdigit())
 
 ## 同一个编号第二次出现怎么办
 
-把 `tenant + tx_id` 作为本练习的幂等键，先查询已经入库的六个字段。只看流水号不看内容，会吞掉最危险的一类错误。
+把 `tenant + tx_id` 作为本例的幂等键，先查询已经入库的六个字段。只看流水号不看内容，会吞掉最危险的一类错误。
 
 | 原记录 | 这次收到 | 应做的操作 |
 |---|---|---|
@@ -59,7 +59,7 @@ print(len(fields), repr(fields[3]), fields[3].isascii() and fields[3].isdigit())
 
 <<< @/../examples/reconcile/ledger.py#import [reconcile/ledger.py]
 
-按下面的顺序跟一次断点。
+一批数据会依次经过四个位置。
 
 1. 开事务之前完成格式校验。最后一行有错时，不占用写事务，也不写入前面的行。
 2. `BEGIN IMMEDIATE` 在查旧记录之前申请 SQLite 写事务，防止两个导入者同时看见“还没有”。并发写入可能等待或因繁忙失败，调用方需要保留失败信息。
@@ -70,14 +70,14 @@ print(len(fields), repr(fields[3]), fields[3].isascii() and fields[3].isdigit())
 
 ## 在临时数据库里重放
 
-在 PyCharm 打开配套工程根目录，在 `main_reconcile.py` 同级创建 `retry_import.py`。这次不启动服务，不接触工作台的数据。
+下面用配套的 `ledger` 读取包内样本。`ledger.__file__` 指向模块文件，`with_name` 取同一目录里的 CSV。数据库位于临时目录，不会写入工作台。
 
 ```python [retry_import.py]
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from reconcile import ledger
 
-text = (Path(__file__).parent / "reconcile" / "sample.csv").read_text(encoding="utf-8")
+text = Path(ledger.__file__).with_name("sample.csv").read_text(encoding="utf-8")
 with TemporaryDirectory() as folder:
     db = Path(folder) / "ledger.db"
     print(ledger.import_csv(db, text))
@@ -93,35 +93,42 @@ with TemporaryDirectory() as folder:
 
 四条记录已经持久化，10:05 却只能看见三条。业务流水 BZ-101 要到 10:19 才可见，不能用历史查询的条数判断导入是否成功。
 
-::: details 自测 · 两个文件内容完全一样，文件名不同，可以各导一遍吗？
+::: details 两个文件内容完全一样，文件名不同，可以各导一遍吗？
 可以，第二次会计为重复。同样地，文件名保持不变也可能发生内容冲突。文件名适合定位批次，无法代替一条流水的业务身份。
 :::
 
-## 自己动手 · 验证中途回滚
+## 前一行是新的，后一行冲突，数据库会剩什么
 
-把下面两条记录放进同一个新批次。第一条是新流水，第二条与已保存的 TX-101 发生冲突。目标是在失败后仍能重新查询原始四条，且 REC-103 不存在。
+本例先保存 TX-101 的 2400 分，再完整重放两次。最后一批先加入全新的 TX-103，后面跟着同一 TX-101 的另一个金额。两条都能通过单行格式检查，冲突出现在往数据库里写的阶段。
 
-::: details 参考解法与验收
-把下列代码放在前面 `with TemporaryDirectory()` 内，接在三条打印语句之后。
+```python [rollback.py]
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from reconcile import ledger
 
-```python
-batch = (
-    "order_id,side,tx_id,cents,occurred,visible\n"
-    "REC-103,account,TX-103,6000,10:03,10:03\n"
-    "REC-101,account,TX-101,2500,10:00,10:00\n"
-)
-try:
-    ledger.import_csv(db, batch)
-except ValueError as exc:
-    print(exc)
-else:
-    raise AssertionError("应当拒绝同号改金额")
-assert ledger.rows(db, "REC-103", "10:20") == []
-assert len(ledger.rows(db, None, "10:20")) == 4
+head = ",".join(ledger.FIELDS) + "\n"
+old = "REC-101,account,TX-101,2400,10:00,10:00"
+new = "REC-103,account,TX-103,6000,10:03,10:03"
+with TemporaryDirectory() as folder:
+    db = Path(folder) / "ledger.db"
+    for _ in range(3):
+        print(ledger.import_csv(db, head + old))
+    try:
+        ledger.import_csv(db, head + new + "\n" + old.replace("2400", "2500"))
+    except ValueError as exc:
+        print(exc)
+    print([(r["tx_id"], r["cents"]) for r in ledger.rows(db, None, "10:20")])
 ```
 
-预期出现 `流水号 TX-101 已有不同内容，整批回滚`。再运行 `tests/test_reconcile_ledger.py` 中的 `test_concurrent_import`，核对两个并发提交的新增数恰好为 0 和 1。
-:::
+```text
+{'inserted': 1, 'duplicates': 0}
+{'inserted': 0, 'duplicates': 1}
+{'inserted': 0, 'duplicates': 1}
+流水号 TX-101 已有不同内容，整批回滚
+[('TX-101', 2400)]
+```
+
+最后一行重新查询数据库。TX-103 没留下，TX-101 还是 2400。两个结果合在一起，才说明同号冲突没有覆盖旧数据，也没有让本批较早的写入单独提交。
 
 延伸阅读 · [Python 的 CSV 模块](https://docs.python.org/zh-cn/3.12/library/csv.html) · [SQLite 事务模式](https://www.sqlite.org/lang_transaction.html) · [连接上下文管理器](https://docs.python.org/zh-cn/3.12/library/sqlite3.html#how-to-use-the-connection-context-manager)
 

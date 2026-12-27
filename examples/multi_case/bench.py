@@ -52,6 +52,20 @@ NEEDS = {
 }
 
 
+# region scope
+def allowed_trace(tools, expected, *, fixed):
+    """题目标注决定必要动作。只有固定的对照组可做额外的只读查询。"""
+    required = set(READS[:len(NEEDS[expected])])
+    optional = set()
+    if fixed and expected != "not_found":
+        optional = set(READS) - required
+    elif expected == "unpaid" and "query_delivery" in tools:
+        if "query_payment" in tools and tools.index("query_delivery") < tools.index("query_payment"):
+            optional = {"query_delivery"}
+    return required <= set(tools) <= required | optional
+# endregion scope
+
+
 def supported(row, expected):
     facts = row["facts"]
     for event in row["trace"]:
@@ -64,10 +78,18 @@ def supported(row, expected):
         return False
     if set(tools) != set(facts) or not set(tools) <= set(READS):
         return False
-    if expected == "not_found" and len(tools) != 1:
+    roles = {e["role"] for e in row["trace"] if "tool" in e}
+    if "fixed" in roles and roles != {"fixed"}:
+        return False
+    if not allowed_trace(tools, expected, fixed=roles == {"fixed"}):
         return False
     if "search_rules" in tools and (len(tools) != 4 or tools[-1] != "search_rules"):
         return False
+    if expected == "unpaid" and "query_delivery" in facts and facts["query_delivery"] != "empty":
+        return False
+    if "search_rules" in tools and len(NEEDS[expected]) < 4:
+        if facts["search_rules"] != {"id": "A1", "text": APPROVED["A1"]}:
+            return False
     for key, target in zip(READS, NEEDS[expected]):
         value = facts.get(key)
         if key == "search_rules" and target:
@@ -80,7 +102,7 @@ def supported(row, expected):
 
 
 def score(rows, orders, expected):
-    if [r["order"] for r in rows] != list(dict.fromkeys(orders)):
+    if len(rows) != len(expected) or [r["order"] for r in rows] != list(dict.fromkeys(orders)):
         return False, False
     right = [r["status"] for r in rows] == expected
     evidence = all(supported(row, answer) for row, answer in zip(rows, expected, strict=True))

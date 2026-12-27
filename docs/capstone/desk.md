@@ -4,9 +4,7 @@
 
 ## 先认出三种状态
 
-在 PyCharm 用 Python 3.12 打开[配套工程](/workshop.zip)的 `document-workshop` 根目录，按[环境说明](../basics/pycharm)安装依赖。运行 `main_reconcile.py`，等服务启动，打开[本机智能排查页](http://127.0.0.1:8022/#agent)。默认模式只读合成数据，模型调用离线模拟。页面脚本随下载包提供，不用单独启动前端服务器。电脑不在身边时直接阅读下面的输入和回包即可。
-
-选择 **Agent 调查**、**正常运行**，输入 `REC-017`、`10:05` 和“已经扣减，为什么还没有到账？”，点击 **开始排查**。页面会出现下面三类信息。
+用户在智能排查页输入 `REC-017`、`10:05` 和“已经扣减，为什么还没有到账？”。策略为 Agent 调查，业务查询正常。页面会出现三类信息。
 
 | 区域 | 对应值 | 怎么理解 |
 |---|---|---|
@@ -14,7 +12,7 @@
 | 执行轨迹 | `business → account → compare:wait → rules → report:offline → DONE` | 离线策略遇到“到账”优先读取业务侧，最终完成这次排查 |
 | 排查报告 | `status=wait`、`rule=R02-v1`、`action=10:15 起复查` | 这笔订单仍处于宽限期，需要到时再次查询 |
 
-**任务可以是 DONE，订单仍然是 wait。** 再将“故障模拟”切换为“业务查询超时”。此时订单状态变为 `unknown`，任务状态变为 `WAITING_REVIEW`，报告将显示复核入口。两次排查各有一个任务编号。
+**任务可以是 DONE，订单仍然是 wait。** 同一输入遇到业务查询超时时，订单状态变为 `unknown`，任务状态变为 `WAITING_REVIEW`，报告将显示复核入口。两次排查各有一个任务编号。
 
 ## 从八个页面找到对应接口
 
@@ -41,16 +39,16 @@
 {"order":"REC-017","at":"10:05","question":"已经扣减，为什么还没有到账？"}
 ```
 
-服务端返回 NDJSON，每一行都是一个独立 JSON 对象。下面保留完整的进度行，最后一行只摘录报告中的四个字段。
+服务端返回 NDJSON，每一行都是一个独立 JSON 对象。每个步骤都带任务号，最终报告也携带同一编号。下例把长编号简写为 A，报告只保留与本段相关的字段。
 
 ```text [离线响应节选]
-{"step":"business"}
-{"step":"account"}
-{"step":"compare:wait"}
-{"step":"rules"}
-{"step":"report:offline"}
-{"step":"DONE"}
-{"result":{"order":"REC-017","state":"DONE","status":"wait","evidence":["TX-10086"]}}
+{"task_id":"A","step":"business"}
+{"task_id":"A","step":"account"}
+{"task_id":"A","step":"compare:wait"}
+{"task_id":"A","step":"rules"}
+{"task_id":"A","step":"report:offline"}
+{"task_id":"A","step":"DONE"}
+{"result":{"task_id":"A","order":"REC-017","state":"DONE","status":"wait","evidence":["TX-10086"]}}
 ```
 
 阅读 `reconcile/app.py` 时，把 `work` 看成生产者，`lines` 看成消费者。生产者在图执行期间通过回调投递进度，成功时写入结果，失败时写入错误。最后的 `None` 是进程内部的结束标记，不会发送给浏览器。
@@ -64,9 +62,9 @@ FastAPI 的 `StreamingResponse` 负责把迭代器逐次产生的内容发给客
 一条事件可能拆成两次读取，一次读取也可能带回多行。假设浏览器依次收到以下三段已经解码的文本，`\n` 代表换行符。
 
 ```text
-第一段  {"step":"bus
-第二段  iness"}\n{"step":"account"}\n{"ste
-第三段  p":"rules"}\n
+第一段  {"task_id":"A","step":"bus
+第二段  iness"}\n{"task_id":"A","step":"account"}\n{"ste
+第三段  p":"rules","task_id":"A"}\n
 ```
 
 第一段结束时没有完整行，先保存。第二段拼接后能取出两条事件，剩下的 `{"ste` 留给第三段。再往下一层，中文的 UTF-8 字节也可能被切开，因此先做增量解码，再做按行拆分。
@@ -78,7 +76,7 @@ FastAPI 的 `StreamingResponse` 负责把迭代器逐次产生的内容发给客
 1. `reader.read()` 返回本次的字节块和结束标志。没有新的数据时需要等待。[MDN 读取流](https://developer.mozilla.org/zh-CN/docs/Web/API/ReadableStreamDefaultReader/read)
 2. `decoder.decode(value, { stream: !done })` 在后面还有数据时保留未完成的字符，流结束时完成解码。[MDN 增量解码](https://developer.mozilla.org/zh-CN/docs/Web/API/TextDecoder/decode)
 3. `pending` 保存上次未拼完的文本。流未结束就把最后一段暂存起来。流结束时也尝试解析最后一行，残缺 JSON 会抛错。
-4. `step` 只更新进度。即使看到 DONE，最后没有 `result` 也不能把这次请求当作拿到完整报告。若收到 `error`，直接进入错误处理。
+4. `step` 只更新进度。即使看到 DONE，最后没有 `result` 也不能把这次请求当作拿到完整报告。进度和报告还要属于同一任务，报告中的状态要与最后一步相符。若收到 `error`、错配或重复结果，直接进入错误处理。
 
 ## 页面只保留必要状态
 
@@ -88,60 +86,68 @@ FastAPI 的 `StreamingResponse` 负责把迭代器逐次产生的内容发给客
 
 先清空上次报告，再发送请求。否则第二次排查失败时，旧报告可能还显示在新问题下方。收到结果后刷新历史列表，待复核计数也随之变化。[Vue 响应式基础](https://cn.vuejs.org/guide/essentials/reactivity-fundamentals.html)
 
-::: details 自测 · HTTP 返回 200，最后看到了 DONE，但网络在报告前断开。现在能直接重发吗？
+::: details HTTP 返回 200，最后看到了 DONE，但网络在报告前断开。现在能直接重发吗？
 先去系统监控刷新任务列表，按订单号、排查时刻和策略检查是否已经保存。每次新建排查都会生成新任务，直接重发可能创建第二个复核任务。若要保证同一次用户操作在断线重试后仍只有一个任务，需要客户端请求编号和服务端幂等记录。恢复接口对重复意见的处理并不能保护新建接口。
 :::
 
-## PyCharm 动手 · 给进度流补一道验收
+## 半个汉字和半行 JSON 分别怎么处理
 
-新建 `check_stream.py`，本题只用标准库。给定三段任意切分的字节，逐行读取中文进度和最后的结果。再去掉最后一行，确认程序无法返回成功。
+“已”在 UTF-8 中占三个字节。假定第一块数据只带了它的第一个字节，单独解码这一块就会失败。浏览器采用增量解码，下面的 Python 示例换一种思路，先把字节积累到换行符再解码。UTF-8 的多字节字符内部不会出现换行字节。
 
-```python
-raw = '{"step":"已查账户"}\n{"step":"DONE"}\n{"result":{"status":"wait"}}\n'.encode()
-cut = raw.index("已".encode()) + 1
-parts = [raw[:cut], raw[cut:cut + 6], raw[cut + 6:]]
-```
-
-::: details 参考解法与验收
-接在刚才的输入下面。用增量解码器保留半个字符，用列表解包保留半行文本。
+这是一个更严格的日志读取器，只接受每行都有换行的输入。为突出分块问题，例子只保留中文进度和结果状态，实际工作台还核验任务号等字段。
 
 ```python
-import codecs
 import json
 
 def collect(parts):
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    pending = ""
+    pending = b""
     steps = []
     result = None
-    for chunk in parts:
-        pending += decoder.decode(chunk)
-        *lines, pending = pending.split("\n")
-        for line in lines:
-            if not line.strip():
-                continue
-            event = json.loads(line)
-            if "error" in event:
-                raise ValueError(event["error"])
+    for part in parts:
+        pending += part
+        while b"\n" in pending:
+            line, pending = pending.split(b"\n", 1)
+            event = json.loads(line.decode("utf-8"))
+            if result is not None:
+                raise ValueError("报告后还有事件")
             if "step" in event:
                 steps.append(event["step"])
-            if "result" in event:
+            elif "result" in event:
                 result = event["result"]
-    pending += decoder.decode(b"", final=True)
-    if pending.strip() or result is None:
+            else:
+                raise ValueError("排查失败")
+    if pending or result is None:
         raise ValueError("缺少完整报告")
-    return steps, result
+    return steps, result["status"]
 
-assert collect(parts) == (["已查账户", "DONE"], {"status": "wait"})
-try:
-    collect([raw.split(b'{"result"')[0]])
-except ValueError as error:
-    print(error)
-else:
-    raise AssertionError("只有进度却被当成成功")
+raw = '{"step":"已查账户"}\n{"step":"DONE"}\n{"result":{"status":"wait"}}\n'.encode()
+cut = raw.index("已".encode()) + 1
+for data in (raw, raw[:-1], raw.split(b'{"result"')[0], raw + raw.splitlines(True)[-1]):
+    try:
+        print(collect([data[:cut], data[cut:]]))
+    except ValueError as error:
+        print(error)
 ```
 
-运行后应打印“缺少完整报告”，第一条断言必须通过。这道练习额外要求最后一行也带换行。工作台可以接收最后一行完整但缺少换行的 JSON。把两种约定分别写成测试，就能避免将来换客户端时出现分歧。
+```text
+(['已查账户', 'DONE'], 'wait')
+缺少完整报告
+缺少完整报告
+报告后还有事件
+```
+
+| 输入 | 上面的 Python 日志示例 | 工作台浏览器代码 |
+|---|---|---|
+| 汉字分两块，末行完整且带换行 | 一份报告 | 一份报告 |
+| 只少最后的换行 | 拒绝，缓冲区还有字节 | 流结束时再解析一次，接受完整 JSON |
+| 只有 DONE，缺结果 | 拒绝 | 拒绝 |
+| 最后一条结果重复 | 拒绝 | 拒绝 |
+
+本机还用实际 `readReport` 读取了带任务号的测试流。带换行和不带换行各遍历每个字节边界，共 301 种切分位置。替换任务号、终态错配、缺失和重复报告都被拒绝。两种读取约定可以不同，但都必须拿到一份完整且可信的报告。
+
+::: details 可选的工作台入口
+
+[配套工程](/workshop.zip)中的 `main_reconcile.py` 是 PyCharm 入口。默认使用合成数据和离线模型，[智能排查页](http://127.0.0.1:8022/#agent)由同一个服务提供，不需要另起前端服务器。
 :::
 
 **Java 与 Python 联调及工作台 · 23 / 32** · [本篇目录](../catalog#capstone) · [运行与复现](../reference#capstone) · [下载示例工程](/workshop.zip)

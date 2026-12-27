@@ -8,6 +8,8 @@
 应用 app → 路由 router → 业务 filter_titles → 数据集合
 ```
 
+`APIRouter` 用来收集同一组接口。它像一张小路由表，`prefix` 是本组共用的路径开头。`app.include_router` 把这组接口接到应用上，还可以在外面再加版本前缀。下面的 `casefold()` 会把字符串转成便于忽略大小写比较的形式。
+
 <<< @/../examples/web/f09_routers.py [web/f09_routers.py]
 
 ```text
@@ -37,13 +39,46 @@
 
 最后一种可以直接验证 `filter_titles(["API 指南", "日志"], "SQL")`。这样能把匹配逻辑和路由配置分开排查。
 
-::: details 自测 · 只改 tags 中的“文档”为“检索”，客户端路径要跟着改吗？
-不用。标签只影响接口文档的归类。要改路径，应找 `include_router`、`APIRouter` 和装饰器上的三段路径。
-:::
+## 搜索和数量为什么可以共享一份数据
+
+下面 `titles` 同时供两个接口读取。`q` 没有默认值，搜索时必填。数量接口没有这个参数，因此不带 `q` 也能得到结果。
+
+```python
+from fastapi import APIRouter, FastAPI
+from fastapi.testclient import TestClient
+
+titles = ["API 指南", "日志"]
+router = APIRouter(prefix="/documents", tags=["检索"])
+
+
+@router.get("/search")
+def search(q: str):
+    return [title for title in titles if q.casefold() in title.casefold()]
+
+
+@router.get("/count")
+def count():
+    return {"total": len(titles)}
+
+
+app = FastAPI()
+app.include_router(router, prefix="/v1")
+
+with TestClient(app) as client:
+    print(client.get("/v1/documents/search?q=api").json())
+    print(client.get("/v1/documents/count").json())
+```
+
+```text
+['API 指南']
+{'total': 2}
+```
+
+数量是全部两篇，第一条请求只是返回了一份筛选结果，并没有改掉原列表。`tags` 从“文档”换成“检索”仅改变文档分组。
 
 ## 把一次检索拆成可独立验证的职责
 
-打开 `web/f04_contract.py`。本实验把各层放在同一个文件，先练习改变一项规则时该碰哪些函数。
+回到[前面的检索请求](./params)。下面摘自 `web/f04_contract.py`。`Search` 保存输入，`Note` 是只读数据类，`View` 只给客户端标题。`issubset` 用来检查用户要求的标签能否在文档中全部找到。
 
 <<< @/../examples/web/f04_contract.py#core [web/f04_contract.py]
 
@@ -52,19 +87,28 @@
 - `select_notes` 负责标题命中且标签全部满足的规则。路由负责切出指定数量，并通过输出 DTO `View` 对外隐藏批注。
 
 ::: details 不启动 Web 服务，怎样验证“所有标签”被误改成了“任一标签”？
-在文件里临时加入下面的断言。`前端` 不存在，即使 `后端` 命中也不能返回记录。
+同一份《接口规范》拥有“接口”和“后端”两个标签。三次查询的关键词都为“接口”。只看标签这一步，用集合就能说明差别。
 
 ```python
-criteria = Search(query="接口", where={"tags": ["后端", "前端"]})
-assert select_notes(load("alice", 3), criteria) == []
+tags = {"接口", "后端"}
+for required in [{"后端"}, {"后端", "前端"}, set()]:
+    print("全部满足", required.issubset(tags), "至少一个", bool(required & tags))
 ```
+
+```text
+全部满足 True 至少一个 True
+全部满足 False 至少一个 True
+全部满足 True 至少一个 False
+```
+
+第二行只满足了“后端”，按全部满足就不应命中。第三行没有额外筛选条件，因此应放行。
 
 这是针对业务规则的用例。路由前缀是否正确仍要发 HTTP 请求检查。数据量变大时将过滤和分页下推到仓储的 SQL 中，保留同一组输入输出用例，避免先取一页再过滤导致页面不满。
 :::
 
-## 从空目录写出创建与查询
+## 从创建到查询，四个文件共用哪一份数据
 
-前两个例子只查固定数据。现在加上写入，用两个请求检验分层是否真的有效。请先给自己留一个不看答案的尝试机会。新应用不挂 `/v1`，也不沿用上例的搜索路径。
+前两个例子只查固定数据。现在增加写入，先看请求和结果。这个独立应用不挂 `/v1`。
 
 | 输入，默认带 `X-Reader: alice` | 预期 |
 |---|---|
@@ -74,9 +118,9 @@ assert select_notes(load("alice", 3), criteria) == []
 | 查 `/documents/oops` | 422，路径变量不能转成整数 |
 | 提交空白标题 | 422，下一份有效文档应拿到 2 号 |
 
-在 PyCharm 已安装本篇依赖的项目中新建一个练习目录。右键目录新建 **Python Package**，命名为 `f09_documents`。入口文件和包并列。若从下载包开始，下面这些文件已经在 `web` 目录里，可以在另一个空目录从头写，再用它们核对。
+下面是配套工程 `web` 目录中的一组文件。入口 `f09_run.py` 与普通包 `f09_documents` 同级，`__init__.py` 标记包边界。后面按从存储到调用的顺序展示文件，整组运行只用一个入口。
 
-```text [练习目录]
+```text [文件位置]
 f09_run.py
 f09_documents/
     __init__.py
@@ -85,22 +129,11 @@ f09_documents/
     routes.py
 ```
 
-### 第一步　先让业务测试通过
+### 仓储保存数据，业务函数决定规则
 
-实现 `MemoryStore.insert(owner, title)` 和 `get(owner, number)`。编号从 1 递增，文档保留 `id`、`title`、`owner`。用 `(owner, number)` 当键，每次查询都要提供读者。让 `service.create` 负责去除首尾空白和拒绝空标题，`service.find` 负责把查不到的 `None` 变成领域异常。
+`MemoryStore.insert(owner, title)` 从 1 开始分配编号，用 `(owner, number)` 当键。`service.create` 负责去掉标题两端的空白和拒绝空标题，`service.find` 负责把查不到的 `None` 转成领域异常。两者都能在不启动服务器时使用。
 
-在 `f09_run.py` 先写这个验收。运行时无需端口，还不需要导入 FastAPI。
-
-```python [f09_run.py]
-from f09_documents import service
-from f09_documents.repository import MemoryStore
-
-store = MemoryStore()
-doc = service.create(store, "alice", " A ")
-assert (doc.id, doc.title) == (1, "A")
-assert service.find(store, "alice", doc.id) == doc
-assert store.get("bob", doc.id) is None
-```
+当 `service.create(store, "alice", " A ")` 返回 1 号文档，`store.get("alice", 1)` 能命中，`store.get("bob", 1)` 查的是另一个键，得到 `None`。
 
 ::: details 对照仓储与业务函数
 <<< @/../examples/web/f09_documents/repository.py [f09_documents/repository.py]
@@ -116,7 +149,7 @@ assert store.get("bob", doc.id) is None
 
 路由有两种输入。`store` 在组装应用时确定，两个接口必须共享。`owner` 要到每次请求才知道，沿用[上一章的依赖](./depends)。在新应用中，读者名只是用于演示的请求头，不能用来验证真实身份。
 
-先实现 `build_router(store)`。它创建一个 `APIRouter(prefix="/documents")`，注册路径 `""` 和 `"/{document_id}"` 后返回这个路由组。两个内部函数用闭包引用同一个仓储。`Draft` 只接收标题，`View` 只公开编号和标题。给创建接口指定 201，并把领域异常翻译成 HTTP 错误。
+`build_router(store)` 创建一个 `APIRouter(prefix="/documents")`，注册路径 `""` 和 `"/{document_id}"` 后返回这个路由组。两个内部函数用闭包引用同一个仓储。`Draft` 只接收标题，`View` 只公开编号和标题。成功创建返回 201，失败时由路由把领域异常翻译成 HTTP 错误。
 
 ::: details 对照两个接口的完整实现
 <<< @/../examples/web/f09_documents/routes.py [f09_documents/routes.py]
@@ -126,7 +159,7 @@ assert store.get("bob", doc.id) is None
 
 ### 第三步　只在入口组装，连续发送两个请求
 
-把 `f09_run.py` 换成使用 `TestClient` 的版本。注意创建和查询要用**同一个应用**。从创建响应中取 `id` 拼到 URL 上，避免刚好在空库中猜对编号。用 `GET /documents/8` 和 `GET /documents/oops` 验证哪一种会进入 `service.find`。
+`f09_run.py` 只组装一次应用。客户端从创建响应中取出 `id` 拼到查询地址上，这样即使数据库不是空的，查询的也是刚创建的那一篇。
 
 ::: details 对照组装、断言和实际输出
 <<< @/../examples/web/f09_run.py [web/f09_run.py]
@@ -139,28 +172,10 @@ assert store.get("bob", doc.id) is None
 查 8 会走到 `find` 然后抛出 `MissingDocument`。传 `oops` 时路径校验失败，路由函数还没调用。在 PyCharm 的 `MemoryStore.insert` 和 `get` 里观察 `id(self)`，正常创建和查询看到的是同一个实例。
 :::
 
-::: details 故障实验 · 创建返回 201，紧接着查询为什么是 404？
-在 `detail` 中临时把 `service.find(store, owner, document_id)` 改成 `service.find(MemoryStore(), owner, document_id)`。GET 拿到一份空仓储，断点里 `self.rows` 是空字典。换回共享实例后恢复正常。如果两次请求共享同一实例，再查 `owner` 和编号有没有变化。
+### 创建成功，为什么下一秒又查不到
 
-内存版本只用来练组装。进程重启会清空数据，不同进程也不会自动共享。换数据库时保留上面的 HTTP 验收，再补一条重开后仍能查询的用例，见[接口测试](./testing)。
-:::
+假如详情接口调用的是 `service.find(MemoryStore(), owner, document_id)`，每次查询都会创建一个空仓储。POST 写入的那份仓储还在，GET 却从另一份空字典里找。于是 201 后立刻出现 404。两个接口通过闭包引用同一个 `store`，就能消除这个差异。
 
-## 自己动手
-
-在 PyCharm 运行 `f09_routers.py`，用三个 URL 各发一次请求，先打印状态码和响应，再决定哪些情况应该在 `filter_titles` 处停下。
-
-增加 `GET /v1/documents/count`，返回 2。把列表提成供两个接口读的同一个数据源。
-
-::: details 展开参考解法与验收结果
-先定义 `titles = ["API 指南", "日志"]`，查询函数改用它。然后在 `include_router` 之前写出以下函数。
-
-```python
-@router.get("/count")
-def count():
-    return {"total": len(titles)}
-```
-
-测试 `client.get("/v1/documents/count").json()["total"] == 2`。
-:::
+同一进程共享实例只能解决眼前的问题。换进程、重启时内存数据都不可靠。[接口测试](./testing)会展示关闭应用再打开后，怎样证明文档真的存下来了。
 
 延伸阅读 · [大型应用的多文件结构](https://fastapi.tiangolo.com/zh/tutorial/bigger-applications/)

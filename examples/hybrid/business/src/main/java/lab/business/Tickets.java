@@ -1,5 +1,6 @@
 package lab.business;
 
+import java.util.List;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,5 +28,23 @@ public class Tickets {
                             "WHERE owner_id = ? AND task_id = ? AND order_id = ?",
                     String.class, owner, taskId, order);
         }
+    }
+
+    /**
+     * 按已核验的复核顺序对照业务账本，不接受换单、换号或缺少记录
+     */
+    boolean matches(String owner, String taskId, List<String> orders, List<String> receipts) {
+        if (orders.size() != receipts.size()) {
+            return false;
+        }
+        for (int i = 0; i < orders.size(); i++) {
+            List<String> actual = db.queryForList("SELECT ticket_id FROM tickets " +
+                    "WHERE owner_id = ? AND task_id = ? AND order_id = ?",
+                    String.class, owner, taskId, orders.get(i));
+            if (actual.size() != 1 || !actual.get(0).equals(receipts.get(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 }

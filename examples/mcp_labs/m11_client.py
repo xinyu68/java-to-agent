@@ -18,7 +18,11 @@ async def tool_names(client):
         return []
     names = []
     cursor = None
+    seen = set()
     while True:
+        if cursor in seen or len(seen) >= 32:
+            raise ValueError("游标重复或页数超限")
+        seen.add(cursor)
         page = await client.list_tools(cursor=cursor)
         names.extend(tool.name for tool in page.tools)
         cursor = page.next_cursor

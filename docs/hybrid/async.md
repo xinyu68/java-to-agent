@@ -10,7 +10,7 @@
 | `task_id` | Python 第一次成功写库 | 看进度、订阅事件、取消和审批，都带这个号 |
 | `trace_id` | 本次调用的追踪入口 | 用于排障，同一个任务的重试可以有新链路 |
 
-试读下面的报文。例子里的 `minute` 是从教学时钟 10:00 起算的分钟数，便于复现临界值。真实系统应从可信的支付时间和服务端时钟计算。
+下面是一笔实际格式的提交。例子里的 `minute` 是从教学时钟 10:00 起算的分钟数，便于复现临界值。真实系统应从可信的支付时间和服务端时钟计算。
 
 ```http
 POST /tasks HTTP/1.1
@@ -43,59 +43,41 @@ QUEUED → RUNNING → WAITING_APPROVAL → APPROVING → SUCCEEDED
 - `WAITING_APPROVAL` 允许人选择批准或取消。进入 `APPROVING` 以后，写操作可能已发生，取消返回 409。要补齐回执或进入人工对账。
 - `FAILED` 是任务执行失败。`CANCELLED` 表示停止继续处理。两者都不能推导出支付失败。
 
-## 在 PyCharm 里发两遍
+## 同一份待审批报告，两个按钮谁先生效
 
-按[环境说明](../reference#hybrid)运行 Java 业务服务和 `main_hybrid.py`。在工程根目录新建练习脚本。一次运行生成一个新意图，三次请求共用一个键。
+[第 14 章](./java-client)的同键重试已经解决了“是不是同一个任务”。这里换一个问题。页面打开时，A17 正在等待人工审批，两个窗口分别点了取消和批准。就算两个窗口都读到了 `WAITING_APPROVAL`，最后也只能有一方先改变任务状态。
 
-```python [repeat_submit.py]
-from uuid import uuid4
-import httpx
+Java 真正开票前会向 Python 发 `reserve`。这个内部操作先把任务从待审批推进到 `APPROVING`，表示写入可能开始。下面用两份起点相同、编号不同的任务分别观察两种顺序。
 
-headers = {"X-Demo-Key": "demo-a", "Idempotency-Key": uuid4().hex}
-with httpx.Client(base_url="http://127.0.0.1:8021", headers=headers,
-                  timeout=8, trust_env=False) as api:
-    def send(minute):
-        return api.post("/tasks", json={"orders": ["A17", "T30"], "minute": minute})
+| 时间 | 任务甲，取消先到 | 任务乙，预留先到 |
+|---|---|---|
+| 0 | WAITING_APPROVAL | WAITING_APPROVAL |
+| 1 | cancel 得 200，状态变为 CANCELLED | reserve 得 200，状态变为 APPROVING |
+| 2 | reserve 得 409，没有开票资格 | cancel 得 409，不能假定尚未开票 |
+| 3 | GET 仍为 CANCELLED，回执为空 | GET 仍为 APPROVING，回执为空 |
 
-    first, repeat, changed = send(20), send(20), send(5)
-    print(first.status_code, repeat.status_code, changed.status_code)
-    uid = first.json()["task_id"]
-    print(uid == repeat.json()["task_id"])
-    print(api.get(f"/tasks/{uid}").json()["status"])
-```
+唯一决定先后的是数据库条件更新。甲已经取消，收到 409 的审批者可以停止。乙的用户虽然没看到回执，却不能重新下一个决定。Java 可能恰好停在“工单已写入，确认还没发出”的位置，后续要[对照两端账本](./consistency)。
 
-```text [前两行固定，第三行为一次示例]
-202 202 409
-True
-RUNNING
-```
+::: details 两种顺序各走一次，冲突后重新读取
 
-如果第三行已经是待审批，表明 Worker 在你查询前完成了。SSE 用于尽快展示变更，断线后用 GET 恢复当前快照。教学流遇到待审批、审批中、终态就结束，持续运行中的连接最多取约 4 秒的快照。这个接口没有持久化每个事件，也没有承诺重放所有中间状态。
+`pending` 将一份已保存的 A17 结果设为待审批。`pytest.mark.parametrize` 让同一段测试以两套输入各执行一次，每次分配独立的临时任务库。测试控制的是请求先后顺序，无需靠线程碰巧同时执行。
 
-::: details 自测 · 同一键重发后返回的任务状态不同，算幂等失败吗？
+<<< @/../examples/tests/test_hybrid.py#race [test_hybrid.py · 取消与预留]
+:::
+
+SSE 能及时展示变更，断线后用 GET 恢复最新快照。教学流遇到待审批、审批中或终态就结束，持续运行时最多观察约 4 秒。没有为每个中间状态保留独立事件。
+
+::: details 同一键重发后返回的任务状态不同，算幂等失败吗？
 检查任务号与业务副作用。Worker 可以在两次请求间推进任务。相同意图对应同一个任务，返回较新的快照是允许的。若同一用户和同一键提交另一份请求体，409 能及时暴露客户端错误。
 :::
 
-::: details 面试追问 · 如果用户第二次点击时还没拿到任务号呢？
+::: details 如果用户第二次点击时还没拿到任务号呢？
 在第一次发包前保存意图和键。尚未拿到任务号就用原键重提相同请求体。客户端若每次点击都新建键，服务端无法仅靠任务去重解决重复点击，还要定义业务层的唯一范围。
 :::
 
-## 自己动手
+## 跨账号查询放在哪里检查
 
-把第三个调用替换成 GET 查询，再把身份切成 `demo-b`。从 Java 入口检查能否看见前一位用户的结果。回到原身份，取消任务并申请审批。
-
-::: details 参考解法与验收
-在上面 `with` 块内追加以下代码。该批次包含 A17 的 20 分钟样本，未审批前可以取消。
-
-```python
-    path = f"/tasks/{uid}"
-    print(api.get(path, headers={"X-Demo-Key": "demo-b"}).status_code)
-    print(api.post(path + "/cancel").json()["status"])
-    print(api.post(path + "/approve").status_code)
-```
-
-预期依次为 `404`、`CANCELLED`、`409`。若第一次就收到 422，检查请求键字符和 `minute` 是否为整数。若返回 502，先看 Python 是否监听 8020。
-:::
+Alice 受理后，Bob 就算拿着相同任务号，通过 Java 请求 GET 也会得到 404。查询和订阅都要重新核对身份。直到用户有权读这份报告，页面才应展示下一步可选操作。
 
 **Java 调用 Python AI 服务** · [本篇目录](../catalog#hybrid) · [实验环境与复现](../reference#hybrid)
 

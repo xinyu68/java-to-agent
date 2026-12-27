@@ -42,14 +42,16 @@ const windowPlan = computed(() => {
 
 const skills = [
   { key:'订单', name:'order-query', sample:'订单 A17 属于普通商品吗？', text:'只返回订单类型，不能据此判断支付状态。' },
-  { key:'支付', name:'payment-check', sample:'查一下 A17 的支付状态', text:'核对支付状态，保留订单号，到账情况另查。' },
+  { key:'支付', aliases:['扣款'], name:'payment-check', sample:'查一下 A17 的支付状态', text:'核对支付状态，保留订单号，到账情况另查。' },
   { key:'退款', name:'refund-analysis', sample:'请帮我查退款进度', blocked:true },
   { key:'报告', name:'report-generator', sample:'把这批异常汇总成报告', text:'按订单分组，标出缺失证据，等待复核。' },
 ]
 const prompts = [...skills, { key:'未匹配', sample:'怎么修改头像？' }]
 const request = ref(skills[0].sample)
 const loaded = ref(false)
-const matches = computed(() => skills.filter(skill => request.value.includes(skill.key)))
+const matches = computed(() => skills.filter(skill =>
+  [skill.key, ...(skill.aliases ?? [])].some(word => request.value.includes(word))
+))
 const candidate = computed(() => matches.value.length === 1 ? matches.value[0] : null)
 function changeRequest(text) {
   request.value = text
@@ -185,7 +187,7 @@ function reset() {
         </div>
         <div class="outcome">合计 {{ windowPlan.used }} token。{{ windowPlan.note }}</div>
       </div>
-      <small>离线估算，长度为教学设定。先保证当前证据，再给旧历史分配剩余空间。试试把预算从 1900 降到 700。</small>
+      <small>长度为离线估算。预算从 1900 降到 700 时，优先保留当前证据，余下空间才留给历史记录。</small>
     </template>
 
     <template v-else-if="mode==='skills'">
@@ -193,7 +195,7 @@ function reset() {
         <button v-for="item in prompts" :key="item.key" :aria-pressed="request===item.sample"
                 @click="changeRequest(item.sample)">{{ item.key }}</button>
       </div>
-      <label>修改需求，试试同时写入“支付”和“报告”
+      <label>需求描述，例如“查询支付并生成报告”
         <input type="text" :value="request" @input="changeRequest($event.target.value)"
                maxlength="64" autocomplete="off" placeholder="输入虚构需求" aria-label="技能匹配需求">
       </label>

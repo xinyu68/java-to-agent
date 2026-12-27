@@ -42,11 +42,11 @@ extra_forbidden
 
 综合项目里，专员选择器只看到商品类型和候选条款，底层读取函数用受控的订单编号访问第七篇的服务。二者的输入可以不同。需要排查某个角色到底看见了什么时，重点检查构造模型请求的那一行。
 
-::: details 自测 · 只要 ref 正确，能接收格式合法的任何条款吗？
+::: details 只要 ref 正确，能接收格式合法的任何条款吗？
 不能。还要核对商品类型、有效期、适用主体以及真实检索到的原文。这里的映射表只覆盖单一版本的两个教学条款。
 :::
 
-::: details 面试追问 · 同一笔订单重试后，第一次的回复晚到了怎么办？
+::: details 同一笔订单重试后，第一次的回复晚到了怎么办？
 为每次尝试分配独立标识。接收结果时对照当前仍在等待的尝试，使用条件更新，避免先读后写的竞争。迟到回复可以记录为诊断事件，不能覆盖已经采信的结论。
 :::
 
@@ -68,25 +68,18 @@ print(current(issued, ("J7", 3, "canceled")))
 
 在[A2A 实验](./a2a)中，先核对远端任务 ID 与 contextId，再检查预期状态与交付件。跨服务调用采用规则端专用凭据，Alice 的凭据不能直接访问规则服务。
 
-## 自己动手
+## 同一条消息，有四种被拒绝的位置
 
-在 PyCharm 运行 `multi_labs/u18_isolation.py`。尝试在主流程新增 `debug_note`，再让专员返回一个不存在的条款 A9。先预测哪些信息能出现在请求中。
+对于已查空的普通订单，主任务 J7 可以携带自己的 `debug_note`。`project` 只取两个字段，发出的是 `{"ref":"J7","kind":"普通"}`，接收方看不到内部备注。
 
-::: details 展开参考解法与验收结果
-把下面的代码加到主程序中，放在 state 完成初始化之后。
+| 输入变化 | 最早发现问题的位置 | 结果 |
+|---|---|---|
+| 发放查询超时 | `project` | 不发出规则请求 |
+| 收到 J7、A9 | `Reply` 校验 | `literal_error`，条款不在枚举中 |
+| 收到 J8、A1 | 核对任务编号 | 任务不匹配 |
+| 收到 J7、A2 | 核对商品类型 | 规则不适用 |
 
-```python
-state["debug_note"] = "仅主流程可见"
-query = project(state)
-assert set(query.model_dump()) == {"ref", "kind"}
-try:
-    accept(query, {"ref": query.ref, "rule": "A9"})
-except ValidationError as exc:
-    print(exc.errors()[0]["type"])
-```
-
-断言通过，输出 literal_error。接着把 delivery 改成 timeout，确认 project 在发送请求前拒绝该任务。
-:::
+只有 J7 和 A1 同时符合当前任务与商品类型。字段合法、属于这次调用、适用于本笔订单，需要依次成立。
 
 **LangGraph 多智能体工程实践** · [本篇目录](../catalog#multi) · [实验环境与复现](../reference#multi)
 

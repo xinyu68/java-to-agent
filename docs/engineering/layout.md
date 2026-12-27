@@ -1,50 +1,138 @@
 # 包结构与职责划分
 
-单个脚本里，读文件、拼字典、打印结果放在一起很方便。一旦希望同一份逻辑既能批量导入，也能被 HTTP 接口调用，最先要拆开的是 I/O 和业务判断。
+[上一篇的文档索引](../basics/document-index)要从文件里取出标题。后来又有个需求，用户粘贴一段 Markdown，也要预览标题。预览时手里已经有文字了，还需要先把它存成文件吗？
+
+两条路径在“拿到一段字符串”这一步相遇。把这一步之后的工作交给同一个函数，文件和粘贴框就能按同一套规则识别标题。这一章先在一个文件里看懂函数，再看它搬到另一个文件后，调用方怎么找到它。全章只用 Python 3.12 自带的功能。
 
 ## 先定义模块的输入输出
 
-我们先只写一个可复用的解析函数。输入一段文本，返回标题与正文。如果没有合法标题，抛一个带原因的异常。这个函数不用知道文件从哪来，也不需要启动 FastAPI。
+我们只支持一种简单的文档格式。首行以 `# ` 开头，井号后有一个空格，去掉这个标记后还得有标题。余下的文字是正文，允许还没写。比如下面这份文档。
 
-<<< @/../examples/engineering/importer/parser.py [importer/parser.py]
+```text [示例文档]
+# 接口规范
 
-先把文件留在一边，拿一行字符串走一遍这个函数。
+返回 JSON。
+```
+
+字符串里用 `\n` 表示换行。`partition("\n")` 只在**第一个**换行符处切一次，返回三个值。中间那个值就是分隔符。没有换行时，整段原文都在第一项。
 
 ```python
-print(parse("# 接口规范\n\n  返回 JSON。\n"))
+text = "# 接口规范\n\n返回 JSON。"
+print(text.partition("\n"))
+print("# 草稿".partition("\n"))
+```
+
+```text
+('# 接口规范', '\n', '\n返回 JSON。')
+('# 草稿', '', '')
+```
+
+第一行输出的第三项还带着一个换行。接下来用 `strip()` 清理正文两端的空白。`first, _, body` 把三个值分别交给三个变量，`_` 也是变量名，表示这里不关心分隔符本身。
+
+## 一份可以直接读完的程序
+
+`text: str` 表示函数接收字符串，`-> tuple[str, str]` 表示正常返回时会得到一对字符串，顺序是标题、正文。格式不对时，`raise` 抛出异常，调用方自己决定如何向用户展示。
+
+```python
+def parse(text: str) -> tuple[str, str]:
+    first, _, body = text.partition("\n")
+    title = first.removeprefix("# ").strip()
+    if not first.startswith("# ") or not title:
+        raise ValueError("首行需要一级标题")
+    return title, body.strip()
+
+
+for text in ("# 接口规范\n\n返回 JSON。", "# 草稿", "接口规范", "#   "):
+    try:
+        print(parse(text))
+    except ValueError as error:
+        print(error)
 ```
 
 ```text
 ('接口规范', '返回 JSON。')
+('草稿', '')
+首行需要一级标题
+首行需要一级标题
 ```
 
-`partition` 只在第一个换行处分开，得到 `"# 接口规范"`、`"\n"` 和 `"\n  返回 JSON。\n"`。中间的分隔符赋给 `_`，后面不再用它。标题去掉前缀，两端清除空白，正文内部的排版保留。
+最后两次看起来一样，失败的原因却不同。
+
+| 首行 | 去前缀再清理空白 | 判断过程 |
+| --- | --- | --- |
+| `# 接口规范` | `'接口规范'` | 标记和标题都在 |
+| `# 草稿` | `'草稿'` | 没有正文也可以 |
+| `接口规范` | `'接口规范'` | `removeprefix` 找不到前缀会原样返回，所以还得用 `startswith` 检查 |
+| 井号后全是空格 | `''` | 有标记，标题为空，`not title` 成立 |
+
+这里的 `strip()` 会去掉正文开头的缩进。如果后续要原样保留代码片段，就应该约定保留原始 `body`。这也是把解析规则集中在一处的好处，两个入口会同时遵守同一份约定。
 
 ## 从一个空目录开始
 
-在 PyCharm 新建普通 Python 项目，选 Python 3.12。右键项目根目录，选择 **New → Python Package**，命名为 `importer`。在包里新建 `parser.py`，写入上面的函数。再在包的**外面**建 `batch.py`，目录如下。
+Python 里，一个能被导入的 `.py` 文件就是一种**模块**。把相关模块放进同一目录，可以组成**包**。这里用带 `__init__.py` 的普通包，这个文件留空即可。
 
-```text [练习目录]
-batch.py
-importer/
-  __init__.py
-  parser.py
+```text [同一个项目里的两个源文件和一个空文件]
+demo/
+├── batch.py
+└── importer/
+    ├── __init__.py
+    └── parser.py
 ```
 
-先在 `batch.py` 写最短的一条调用，右键 Run。要验证模块从哪里加载，可在 `parse` 首行设断点再 Debug。
+上面的单文件例子已经能独立运行。下面这两段合起来是另一份完整的例子，文件名对应上图。PyCharm 的运行入口是最外面的 `batch.py`。
+
+**第一份文件 `importer/parser.py`** 只留下函数定义。被别的文件导入时，Python 会执行模块顶层的语句。把刚才的打印循环留在这里，每个首次导入它的程序都会意外打印那四行。
+
+<<< @/../examples/engineering/importer/parser.py [importer/parser.py]
+
+**第二份文件 `batch.py`** 负责准备输入和展示结果。`from importer.parser import parse` 从左往右读，先找到包 `importer`，再找到模块 `parser`，最后把函数名 `parse` 引入当前文件。函数名后面加上括号才是调用。
 
 ```python [batch.py]
 from importer.parser import parse
 
-title, body = parse("# 甲\n文")
-print(title, len(body))
+
+def main():
+    title, body = parse("# 接口规范\n返回 JSON。")
+    print(title)
+    print(body)
+
+
+if __name__ == "__main__":
+    main()
 ```
 
-应该得到 `甲 1`。如果程序连断点都没进就报 `ModuleNotFoundError`，确认入口和 `importer` 是同级，避免把入口放进包内。整个实验不需要手工修改模块搜索路径。
+```text
+接口规范
+返回 JSON。
+```
+
+当 PyCharm 直接运行 `batch.py`，Python 会把这个文件里的 `__name__` 设成 `"__main__"`，所以最后一行会执行。别的文件执行 `import batch` 时，名字通常是 `"batch"`，可以取到 `batch.main`，却不会自动开始处理文档。只运行 `parser.py` 没有输出也正常，里面只有定义。
 
 ## 用入口组装流程
 
-下载包里的同一结构在 `engineering/` 下，入口名为 `e01_layout.py`。这个入口另外读取了随包提供的文件。若你刚建好空工程，上面的字符串已经可以替代那份文件。
+上面两份文件已经说明了怎样导入函数。真实入口还要做一件事，先从文件读出字符串，然后照旧交给 `parse`。配套工程里的输出是 `guide.md 接口规范 25`。最后一项是正文的字符数，空格和标点也各占一位，标题和文件名都不参与计数。
+
+::: details 配套工程版 · 输入文件、导入位置和完整入口
+
+下面的入口需要两份相邻的材料。`parser.py` 与上面展示的解析器相同，`guide.md` 是文档原文。配套工程已按下图放好，PyCharm 运行的是 `engineering/e01_layout.py`。单独复制入口会缺少解析模块和文档。
+
+```text [配套工程里的相对位置]
+examples/
+├── basics/data/guide.md
+└── engineering/
+    ├── e01_layout.py
+    └── importer/
+        ├── __init__.py
+        └── parser.py
+```
+
+```text [guide.md 的内容]
+# 接口规范
+
+使用 HTTP 传输 JSON。接口查询支持分页。
+```
+
+`__file__` 是当前脚本的文件名。`Path(__file__).resolve()` 得到它的完整位置，`parents[0]` 是所在目录 `engineering`，`parents[1]` 再向上一层到 `examples`。`/` 用来拼接路径。因此无论从哪个工作目录启动，入口都按脚本位置找同一份文档。
 
 <<< @/../examples/engineering/e01_layout.py [engineering/e01_layout.py]
 
@@ -52,113 +140,43 @@ print(title, len(body))
 guide.md 接口规范 25
 ```
 
-这次文件第一行仍是 `# 接口规范`，正文换成了 `使用 HTTP 传输 JSON。接口查询支持分页。` 这段文字。25 是清理后的字符数，包含空格和标点，不含标题。
-
-入口文件承担了类似启动类的工作，决定调用哪个模块、从哪里读数据以及如何展示结果。
-
-`importer/__init__.py` 标识常规包。`parser.py` 只依赖内置字符串操作，入口向内依赖它。将来解析 PDF 时，可以替换读取部分，并保持后续的校验和入库契约。
+`path.name` 只取最后的文件名。`read_text` 打开文件、解码并关闭文件，然后把字符串交给 `parse`。如果漏掉 `guide.md`，程序会停在读取那一步，解析器还没有接到任何文本。
+:::
 
 ## 应当在哪一层处理错误
 
-解析层指出“首行需要一级标题”，批处理层才知道是哪个文件。由批处理层把文件名和异常关联起来，未来用 HTTP 上传同一段文本时，接口层就可以选择合适的响应码。把 `print` 写进解析器会让测试和服务都被迫接受相同的输出形式。
+| 现象 | 走到了哪一步 | 从哪里查起 |
+| --- | --- | --- |
+| `ModuleNotFoundError: No module named 'importer'` | 连入口的第一条导入都没通过 | 看 `batch.py` 和 `importer` 是否同级，PyCharm 运行的是哪个文件 |
+| `ImportError: cannot import name 'parse'` | 已经在找模块内的名字 | 看模块里有没有同名函数，是否发生了相互导入 |
+| `FileNotFoundError` | 路径已拼好，没读到原文 | 对照数据文件的位置与 `parents` 的层级 |
+| `ValueError: 首行需要一级标题` | 原文已交给函数 | 读取成功，入口可提示哪份文档格式不对 |
 
-## 用一个小接口倒过来控制依赖
+解析函数不知道文件名，这恰好让它能接受粘贴的文本。入口知道名字、来源以及失败后是否继续，适合在这里补充上下文。Java 项目里也可以把一个只接收 `String` 的解析方法同时交给 Controller 和定时任务使用。
 
-假设新需求是“既统计文件，也统计 HTTP 上传后已经解码的一段文本”。可以给 `summarize` 传一个实现了 `read() -> str` 的对象。它无需关心输入来自哪里。
+::: details 选修 · 从平铺脚本到 src 布局
 
-<<< @/../examples/engineering/e01a_boundary.py [engineering/e01a_boundary.py]
+小项目可以像上面那样把包和脚本放在同一层。项目准备用作别人的依赖时，也常见下面这种布局。
 
-```text
-('规范', 2)
-('规范', 2)
+```text [可安装项目的一种组织方式]
+demo/
+├── pyproject.toml
+├── src/
+│   └── importer/
+│       ├── __init__.py
+│       └── parser.py
+└── tests/
+    └── test_parser.py
 ```
 
-`Protocol` 让类型检查器按对象的能力判断兼容性。和 Java 的显式接口实现相比，`LocalDocument` 无需写出继承关系，标准库的 `StringIO` 也可以直接传入。它不会在运行时替你验证返回值。这里的两个实现都返回已经解码的文字。若把 `StringIO` 换成 `BytesIO`，解析器会收到字节，错误边界就被推迟到了字符串操作处。
+这里 `src` 是源码根目录。项目配置好打包规则并安装到当前解释器后，使用方依然写 `from importer.parser import parse`。把文件搬到 `src` 里并不会自动完成安装。IDE 额外加入的搜索路径有时会掩盖这个问题，发布前还应确认安装后的包能被导入。
 
-::: details PyCharm 小练习 · 不建文件能不能模拟一次读取失败？
-在 `e01a_boundary.py` 末尾追加下面的类和调用，右键 Run。
-
-```python
-class Unavailable:
-    def read(self) -> str:
-        raise TimeoutError("读取超时")
-
-try:
-    summarize(Unavailable())
-except TimeoutError:
-    print("保留失败原因")
-```
-
-应输出“保留失败原因”。在 `parse` 的第一行打断点，这次失败不会进入解析器。若只需要处理一段现成文本，直接调用 `parse` 即可。出现多个可互换来源时，再引入读取接口。
+业务增多后，可以让 `service.py` 组织多个解析步骤，让 `adapters` 中的模块各自处理磁盘或网络。只要一个函数就够用时，直接像本页这样调用即可。
 :::
 
-## 给每个来源保留一次处理结果
+<a id="用一个小接口倒过来控制依赖"></a>
+<a id="给每个来源保留一次处理结果"></a>
 
-假设读取服务昨天很稳定，今天返回的三份数据里第二份超时。要求每个来源占一行，顺序不变。先在纸上走一遍，关心的指标是 `parse` 被调用几次。
+入口现在只读一份文件。如果有十份文档，第三份读取失败，第十份还能不能得到结果？下一章用[读取接口与批处理](./sources)顺着四份输入看清这个选择。
 
-| 来源 | 读取结果 | 进入解析器 | 摘要 |
-|---|---|---|---|
-| a.md | `"# 甲\n文"` | 是 | 甲，正文长度 1 |
-| b.md | `TimeoutError` | 否 | 读取失败 |
-| c.md | `"# 乙"` | 是 | 乙，正文长度 0 |
-
-在自己的 `batch.py` 里补上 `from typing import Protocol`、前面的 `TextSource` 和练习中的 `Unavailable`。写一个接受 `dict[str, TextSource]` 的函数，返回每个来源的摘要字符串。把 `read` 和 `parse` 分开写，只在当前文件失败时跳过它。先独立完成，再看下面的参考实现。
-
-::: details 对照实现 · 分别处理读取失败和标题错误
-<<< @/../examples/engineering/e01b_batch.py [engineering/e01b_batch.py]
-
-独立练习中保留自己写的 `TextSource`，省略 `from e01a_boundary import TextSource`。配套工程可以直接 Run 这个文件。手工反复调试时每次新建 `StringIO`，同一对象读到结尾后再读会得到空串。
-:::
-
-```text
-a.md 甲 1
-b.md 读取失败
-c.md 乙 0
-```
-
-`TimeoutError` 继承自 `OSError`。它在读取阶段被捕获，`continue` 让本轮直接结束。把 `b.md` 换成 `StringIO("正文")` 后，输出应变成 `b.md 标题错误`，解析器断点命中次数从 2 变为 3。
-
-这里刻意把两个 `try` 分开。`UnicodeDecodeError` 和标题解析错误都属于 `ValueError`，若在同一个 `except ValueError` 里都写“标题错误”，文件编码损坏时会把排查方向带偏。后面到[日志与异常现场](./logging)再给失败补批次号和堆栈。
-
-## 选修 · 从平铺脚本到 src 布局
-
-当前示例把 `e01_layout.py` 与 `importer/` 放在同一层。直接运行文件时，入口所在目录参与模块查找。后续如果多个应用都要安装并使用这套业务能力，可以改成如下独立包。这里展示迁移目标，不需要移动配套工程。
-
-```text [一个准备发布的导入库]
-pyproject.toml
-src/
-  importer/
-    __init__.py
-    parser.py
-    service.py
-    adapters.py
-tests/
-  test_parser.py
-```
-
-| 文件 | 对应的职责 | 允许依赖谁 |
-|---|---|---|
-| `parser.py` | 从 Markdown 提取标题 | 字符串规则 |
-| `service.py` | 定义读取契约，组织解析和统计 | 解析器、读取契约 |
-| `adapters.py` | 从磁盘、对象存储等来源读取 | 对应的 I/O 库 |
-| 应用入口 | 从配置选择实现并处理错误 | 服务和具体适配器 |
-
-`src` 是源码目录，导入路径仍从 `importer` 开始。打包工具需要知道包放在 `src` 下面，开发时通常把项目以可编辑方式安装到选定环境，交付前再测试安装后的包。仅在 IDE 中标记源码根目录，可能让本机跳转和运行都正常，却没有检查发布物中是否真的包含这个包。
-
-延伸阅读 · [Python 打包指南的 src 布局对照](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/)
-
-::: details 自测 · 只传入 "# 标题" 会抛异常吗？
-不会。找不到换行时，`partition` 返回原字符串和两个空串。标题合法，返回 `("标题", "")`。草稿可以先有标题。若发布要求正文非空，可在发布步骤检查 `if not body`，避免草稿导入时被一同拒绝。
-:::
-
-## 自己动手
-
-在 PyCharm 里调试 `e01_layout.py`，在调用 `parse` 时用 Step Into 进入解析器，返回后对照 `title` 和 `body`。
-
-不创建文件，直接在入口里调用 `parse("# 说明\n正文")` 和 `parse("正文")`。为什么第二个输入必须失败？
-
-::: details 展开参考解法与验收结果
-第一个结果为 `('说明', '正文')`。第二个输入没有 `# ` 前缀，解析器抛出 `ValueError`。若上传源允许纯文本，应该单独设计标题来源，避免把第一行正文当标题后丢掉。
-:::
-
-延伸阅读 · [Python 包](https://docs.python.org/zh-cn/3.12/tutorial/modules.html#packages)
+延伸查阅 · [Python 3.12 的模块与包](https://docs.python.org/zh-cn/3.12/tutorial/modules.html#packages) · [PyPA 对两种布局的比较](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/)

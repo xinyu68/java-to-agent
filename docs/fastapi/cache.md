@@ -4,7 +4,9 @@
 
 ## 本机模拟三次读取
 
-本节使用 `fakeredis` 在内存中模拟 Redis 命令，重点观察键名、过期时间和失效逻辑。示例中的字典充当数据源，完整服务默认直接读取 SQLite。无需启动额外进程。
+本节使用 `fakeredis` 2.41.0 在内存中模拟 Redis 命令，重点观察键名、过期时间和失效逻辑。示例中的字典充当数据源，完整服务默认直接读取 SQLite。无需启动额外进程。
+
+`get` 按键取值，没有值时返回 `None`。`set` 缓存一个值，`ex=60` 设置 60 秒过期，`delete` 删除对应的键。`decode_responses=True` 让这里读回的字符串直接是 `str`。下面先读两次，接着把数据源改为第二版，删掉缓存后再读一次。
 
 <<< @/../examples/web/f15_cache.py [web/f15_cache.py]
 
@@ -18,11 +20,37 @@
 
 三次读取有两次需要访问数据源。“回源”行由 `read_title` 内部打印，标题由外层 `print` 打印。假设三次读取都在 60 秒内完成，缓存命中一次，命中率为 1/3。
 
-`decode_responses=True` 让字符串响应直接成为 `str`，`ex=60` 表示最多保存 60 秒。`cached is not None` 可以区分缓存不存在和缓存值恰好为空串。
+缓存剩余寿命常写作 TTL，单位在本例中是秒。`cached is not None` 可以区分缓存不存在和缓存值恰好为空串。
 
 ## 键中为什么要有所有者
 
 同样的编号在不同租户下可能指向不同数据。查询必须先确定当前主体并检查访问范围，缓存键也要包含会影响结果的身份、版本或过滤条件。仅仅把用户 ID 塞进键名不能代替鉴权。
+
+下面两位读者都有 7 号文档。第一次各查一次，后两次交替访问。`ttl` 查询剩余秒数，下面只判断它是否处于有效区间，避免把具体运行时间写成固定答案。
+
+```python
+from fakeredis import FakeRedis
+
+cache = FakeRedis(decode_responses=True)
+records = {("alice", 7): "第二版", ("bob", 7): "另一本书"}
+
+for owner in ("alice", "bob", "bob", "alice"):
+    key = f"docs:v1:{owner}:7"
+    value = cache.get(key)
+    if value is None:
+        value = records[owner, 7]
+        cache.set(key, value, ex=60)
+    print(key, value, 0 <= cache.ttl(key) <= 60)
+```
+
+```text
+docs:v1:alice:7 第二版 True
+docs:v1:bob:7 另一本书 True
+docs:v1:bob:7 另一本书 True
+docs:v1:alice:7 第二版 True
+```
+
+如果只有 `docs:v1:7`，Bob 第一次就会看到 Alice 的记录。这个示例假设读者名在整个系统中唯一。后来加入租户时，同名读者还得带上租户，见[权限与缓存](./oauth)。
 
 ## 并发时会遇到的旧值回填
 
@@ -36,19 +64,21 @@
 
 此时下一次读取会命中旧标题。短 TTL 能缩小错误窗口，但无法提供强一致。对权限撤销等敏感数据应优先查询权威来源。接真实 Redis 时再补连接超时、故障降级、命中率和并发回源测试。
 
-::: details 自测 · 回到串行例子，只删除代码里的 cache.delete 这一行，第三次会打印什么？
+::: details 如果只更新数据源，没有删除缓存，第三次会读到什么？
 只要缓存还没过期，第三次会继续打印“第一版”，且不会出现第二条“回源”。更新数据源不会自动通知这个独立的缓存。
 :::
 
 ## 明明删过缓存，旧值怎么又回来了
 
-在 PyCharm 运行 `web/f15_race.py`。脚本把两个请求按固定顺序交错，不依赖线程调度。
+`web/f15_race.py` 把两个请求按固定顺序交错，不依赖线程调度。
 
 1. A 缓存未命中，查到“第一版”，序列化成 JSON，暂停在回填之前。
 2. B 把数据库更新为“第二版”，递增版本键并删除缓存。此时缓存本来就没有值。
 3. A 继续执行，若无条件写入，后来的读者会重新看到“第一版”，最多可能持续整个新 TTL。
 
-<<< @/../examples/web/f15_race.py#race [web/f15_race.py]
+`pipeline` 可以把多条命令组织到一起。`watch` 记录要关注的键，`multi` 之后准备提交，`execute` 尝试一起执行。若被关注的版本键发生变化，先前的读结果就不适合回填。这里观察到的是客户端抛出 `WatchError`。
+
+<<< @/../examples/web/f15_race.py [web/f15_race.py]
 
 ```text
 revision changed
@@ -60,24 +90,11 @@ revision changed
 ::: details 这样就能保证跨数据库和缓存的一致性吗？
 这个实验只封住了特定的交错顺序。数据库提交后进程可能还没更新 Redis 就崩溃。生产系统可以在同一数据库事务内记录待失效事件，后台重试并监控积压。读多写少时，也要考虑热点键同时过期，按键合并回源请求，给过期时间加小幅随机量。
 
-练习时把 `writer.incr(revision)` 改成 `writer`，只剩删除操作。观察第二轮断言为何失败。实际多写者下重试也要重新检查版本并限制次数。此处使用 FakeRedis，部署前在真实服务验证 [WATCH 与事务](https://redis.io/docs/latest/develop/clients/redis-py/transpipe/)。
+假如写入方只删缓存却没有递增版本，版本键始终没变。即使执行了 `WATCH`，这次旧值也能写回。多写者竞争时，发生冲突需要重新读取并限制重试次数。这里运行的是本地 FakeRedis，不能据此推断真实服务的集群行为和网络耗时。
 :::
 
-## 自己动手
+下一章先解决[该按谁的身份查询](./auth)，再把授权和缓存放在同一个请求中。
 
-在 PyCharm 中给 `f15_cache.py` 的 `cache.get` 和 `cache.set` 打断点，比较删除键前后的执行分支。若单步超过 60 秒，先调长练习用的过期时间。
-
-加入另一个所有者 `bob` 的 7 号记录。连续交替读取双方标题，验证缓存没有串数据。
-
-::: details 展开参考解法与验收结果
-```python
-records["bob", 7] = "另一本书"
-assert read_title("bob", 7) == "另一本书"
-assert read_title("alice", 7) == "第二版"
-assert 0 <= cache.ttl(cache_key("bob", 7)) <= 60
-```
-
-内存模拟器不会验证真实网络延迟和集群行为，切换到远端 Redis 前仍需单独验证这些条件。
-:::
+[Redis WATCH 与事务](https://redis.io/docs/latest/develop/clients/redis-py/transpipe/)
 
 延伸阅读 · [Redis Python 客户端](https://redis.io/docs/latest/develop/clients/redis-py/)

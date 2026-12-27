@@ -12,7 +12,7 @@ class Task(TypedDict, total=False):
 
 
 def investigate(state):
-    return {"delivery": {"A17": "empty", "T30": "timeout"}[state["order"]]}
+    return {"delivery": {"A17": "empty", "T30": "timeout", "D20": "sent"}[state["order"]]}
 
 
 def route(state):
@@ -24,6 +24,8 @@ def specialist(state):
 
 
 def reviewer(state):
+    if state["delivery"] == "sent":
+        return {"result": "delivered"}
     if state["delivery"] == "empty" and state.get("rule") == "A1":
         return {"result": "review"}
     return {"result": "unknown"}
@@ -43,6 +45,6 @@ def build():
 
 if __name__ == "__main__":
     app = build()
-    for order in ("A17", "T30"):
+    for order in ("A17", "T30", "D20"):
         for step in app.stream({"order": order}, stream_mode="updates", version="v1"):
             print(order, step)

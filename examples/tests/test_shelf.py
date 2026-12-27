@@ -112,3 +112,20 @@ def test_download_after_reopen(tmp_path):
         assert response.status_code == 200
         assert response.content == "第一行\r\n第二行\r\n".encode("utf-8")
 # endregion crlf
+
+
+# region stats
+def test_stats(client):
+    assert client.get("/documents/stats").json() == {"total": 0}
+    created = client.post("/documents", json={"title": "A", "body": "B"})
+    assert created.status_code == 201
+    assert client.get("/documents/stats").json() == {"total": 1}
+    assert client.get("/documents/stats", headers=BOB).json() == {"total": 0}
+    assert client.delete(f"/documents/{created.json()['id']}").status_code == 204
+    assert client.get("/documents/stats").json() == {"total": 0}
+# endregion stats
+
+
+def test_stats_requires_identity(tmp_path):
+    with TestClient(create_app(tmp_path / "stats.db")) as anonymous:
+        assert anonymous.get("/documents/stats").status_code == 401

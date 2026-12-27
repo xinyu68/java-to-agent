@@ -2,11 +2,13 @@
 
 蓝队的编辑服务写入《采购指引》，蓝队查询服务读到了它。此时文档已经进入缓存。绿队拿到同一个文档编号，能否读到刚才的内容？
 
-带着这个问题，把[上一章的教学令牌](./auth)、[异步事务](./async-orm)和[缓存](./cache)放进同一个本机服务。先预测三类拒绝分别发生在哪一层，再打开项目单步调试。
+带着这个问题，把[上一章的教学令牌](./auth)、[异步事务](./async-orm)和[缓存](./cache)放进同一个本机服务。沿着一条请求看清三道判断，先看调用者是谁，再看允许做什么，最后看它能操作哪一条数据。
 
 **本章换成租户共享文档。** 上一章的访问者是个人，读取键包含租户、用户名、编号。这里调用者是客户端应用，允许同租户中有读权限的应用共享文档。先做一次无数据库的权限计算，再到临时 SQLite 和 FakeRedis 上验证实际请求。真实 Redis 属于选修环境。
 
 ## 先分清这里有四种判断
+
+OAuth 2.0 是授权框架，JWT（JSON Web Token）是这里使用的令牌格式，RBAC 指基于角色的访问控制。`scope` 表示本次令牌获准的操作范围。三者可以组合使用，一个概念不能替另一个作保证。
 
 | 概念 | 本例怎么做 | 它回答的问题 |
 |---|---|---|
@@ -23,7 +25,7 @@
 正式系统使用受信任的身份服务、受保护的传输、独立凭据和密钥轮换。网页用户登录另学授权码流程与 PKCE，不能把客户端密钥放到浏览器，也不要让前端收集用户密码换取令牌。
 :::
 
-## 第一次推演，编辑主动缩小权限
+## 申请了读取权限，为什么写入时会被拒绝
 
 先看服务端的三张身份卡。客户端不能通过上传文档时多写一个 `tenant` 字段来变更归属。
 
@@ -33,32 +35,18 @@
 | `blue-reader` | blue | reader | read |
 | `green-reader` | green | reader | read |
 
-调用端以 HTTP Basic 提交客户端 ID 和演示口令 `demo-only`，表单的 `grant_type` 是 `client_credentials`。这是应用身份之间的请求，没有用户密码。下面是 `verify_extension.py` 里的实际调用方式。`api` 是已启动的 TestClient。
+调用端以 HTTP Basic 提交客户端 ID 和演示口令 `demo-only`，表单的 `grant_type` 是 `client_credentials`。这是应用身份之间的请求，没有用户密码。`/token` 会返回 `access_token`，客户端随后把它放进 `Authorization: Bearer …` 请求头。下面把两次 HTTP 操作按顺序列出来，省略演示口令的编码和令牌原文。
 
-```python
-result = api.post(
-    "/token",
-    auth=("blue-editor", "demo-only"),
-    data={"grant_type": "client_credentials", "scope": "read"},
-)
-token = result.json()["access_token"]
-response = api.post(
-    "/documents",
-    headers={"Authorization": "Bearer " + token},
-    json={"titles": ["采购指引"]},
-)
-print(result.status_code, response.status_code)
-```
-
-```text
-200 403
-```
+| 时序 | 发送给哪个端点 | 身份和请求内容 | 结果 |
+| --- | --- | --- | --- |
+| 1 | `POST /token` | Basic 客户端 `blue-editor`，表单中 `grant_type=client_credentials`、`scope=read` | 200，签发只读令牌 |
+| 2 | `POST /documents` | 上一步的 Bearer 令牌，JSON 为 `{"titles":["采购指引"]}` | 403，没有写入 |
 
 编辑角色有两个操作，本次只申请了读权限。交集只含 `read`。申请令牌成功，写入仍被拒绝。换成 `blue-reader` 直接申请 `write`，在申请环节就会得到 `400 invalid_scope`。
 
-### 先在空文件写出判定条件
+### 取交集，再判断是否包含全部必需操作
 
-假设令牌已经通过验证，客户端和角色由服务端查到。用 `current` 表示当前角色权限，用 `granted` 表示令牌授权范围，用 `required` 表示接口所需权限。先自己写 `allowed`，再验证下面三个问题。
+假设令牌已经通过验证，客户端和角色由服务端查到。用 `current` 表示当前角色权限，用 `granted` 表示令牌授权范围，用 `required` 表示接口所需权限。获准的操作必须两边都允许，所以取集合的交集。
 
 | 当前角色可用 | 令牌写明 | 接口要求 | 应允许吗 |
 |---|---|---|---|
@@ -66,23 +54,30 @@ print(result.status_code, response.status_code)
 | read | read、write | write | 否，签发后角色权限改变 |
 | read | read、write | read | 是，仍有读取资格 |
 
-::: details 运行三个断言，再给接口加上两个必需范围
+`granted.split()` 把空格分开的令牌范围拆成列表。`intersection` 只留下双方共有的内容。`required <= effective` 对集合表示“所需的每一项都在可用集合里”。这段代码只演示已经确认身份后的授权计算，不接触真实令牌。
+
 ```python
 def allowed(current: set[str], granted: str, required: set[str]) -> bool:
     effective = current.intersection(granted.split())
     return required <= effective
 
 
-assert not allowed({"read", "write"}, "read", {"write"})
-assert not allowed({"read"}, "read write", {"write"})
-assert allowed({"read"}, "read write", {"read"})
-assert not allowed({"read"}, "read write", {"read", "write"})
+print(allowed({"read", "write"}, "read", {"write"}))
+print(allowed({"read"}, "read write", {"write"}))
+print(allowed({"read"}, "read write", {"read"}))
+print(allowed({"read"}, "read write", {"read", "write"}))
 ```
 
-`<=` 对集合表示“是子集”。如果只写 `bool(required & effective)`，最后一个断言会失败，因为只有一项满足时交集也可能非空。把这个结果对照 `extension/identity.py` 末尾的 `authorize`，其中 `required.scopes` 来自当前路由的 `Security` 声明。
-:::
+```text
+False
+False
+True
+False
+```
 
-## 第二次推演，为什么不能相信自己解出来的 JSON
+第四行是一个需要两项权限的接口。当前只有读权限，判断“交集是否非空”会误放行，使用子集判断才能发现写权限缺失。`extension/identity.py` 的 `authorize` 从路由的 `Security` 声明中得到 `required.scopes`，使用的就是这个判断。
+
+## 为什么读取 JWT 的 JSON 还不能确认身份
 
 下面是便于阅读的载荷示意。时间用相对关系表示，真实值是以秒计的整数。
 
@@ -101,7 +96,7 @@ JWT 的载荷可以被读取。禁止把文档原文、密码、签名密钥放�
 <<< @/../examples/extension/identity.py [extension/identity.py]
 :::
 
-`jwt.decode` 的 `algorithms` 由服务端指定。`require` 防止缺少必要声明，`audience` 和 `issuer` 限定受众与签发者。通过了这些校验还要检查本地身份和权限。练习中撤掉某个角色的写权限，已有令牌中的 `write` 也不会让它重新获得写入能力。
+`jwt.decode` 的 `algorithms` 由服务端指定。`require` 防止缺少必要声明，`audience` 和 `issuer` 限定受众与签发者。通过了这些校验还要检查本地身份和权限。当前角色失去写权限后，已有令牌中的 `write` 也不会让它重新获得写入能力。
 
 | 现象 | 拦截点 | 先检查 |
 |---|---|---|
@@ -133,9 +128,10 @@ green-reader  → docs:run:green:7 → 查 tenant=green 且 id=7 → 404
 
 用同一枚蓝队编辑令牌先写入，再读一次预热缓存。此时只撤去当前角色的 `write`，**不重新签发**。几秒内依次发起写入、蓝队读取、绿队读取。三次结果应该是 403、200 命中缓存、404。若重新取令牌，就无法判断旧令牌是否仍能绕过最新权限。
 
-在 PyCharm 打开 `tests/test_web_foundations.py`，右键 `test_role_change_with_warm_cache` 选 **Debug**。在 `extension/identity.py` 的 `effective = ...` 和 `extension/service.py` 的 `key = ...` 打断点。先观察 `required.scopes` 和交集，再看哪些请求会执行到缓存键。案例只改变进程内测试映射，`monkeypatch` 会在用例结束时恢复。
+配套 `tests/test_web_foundations.py` 中的 `test_role_change_with_warm_cache` 只改变进程内测试映射，`monkeypatch` 在用例结束时恢复它。写操作停在有效权限判断，蓝队读操作和绿队读操作则都进入了缓存键计算。两次读取的租户不同，所以目标键也不同。
 
-::: details 参考用例与断点观察
+::: details 配套测试节选 · 角色变化和已预热的缓存
+
 下面两个实验共用 `from fastapi.testclient import TestClient`、`from extension import identity`、`from extension import service as shared` 和 `from verify_extension import headers`。`headers` 负责向本机 `/token` 发起申请并返回 Bearer 请求头。`tmp_path` 与 `monkeypatch` 由 pytest 提供。
 
 <<< @/../examples/tests/test_web_foundations.py#role [tests/test_web_foundations.py]
@@ -145,10 +141,10 @@ green-reader  → docs:run:green:7 → 查 tenant=green 且 id=7 → 404
 
 ### 怎么证明蓝队第二次没查数据库
 
-只看两次响应的标题无法知道有没有重复查询。现在保留真实的 SQLite 查询，用 `AsyncMock(wraps=...)` 给 `find_document` 记次数。先猜蓝队查两次、绿队查一次会得到几次数据库查找。
+只看两次响应的标题无法知道有没有重复查询。现在保留真实的 SQLite 查询，用 `AsyncMock(wraps=...)` 给 `find_document` 记次数。蓝队先查两次，绿队再查一次。实际数据库查询只有两条，蓝队和绿队各一次。
 
-::: details 运行 test_tenant_lookup_count，查看每次传入的租户与编号
-在前一段的导入基础上加 `from unittest.mock import AsyncMock`。要替换的是 `extension.service` 里实际使用的函数名。
+::: details test_tenant_lookup_count 怎样记录传入的租户与编号
+这里的 `AsyncMock` 来自 `unittest.mock`。要替换的是 `extension.service` 里实际使用的函数名。
 
 <<< @/../examples/tests/test_web_foundations.py#lookup [tests/test_web_foundations.py]
 
@@ -157,15 +153,28 @@ green-reader  → docs:run:green:7 → 查 tenant=green 且 id=7 → 404
 
 ### 单独验证缓存不可用
 
-运行 `tests/test_extension.py` 的 `test_failed_cache_falls_back_to_database`。这个测试让缓存的读、写都抛出连接异常，主库保持正常。`read` 捕获读异常后继续执行带租户条件的查询，取到记录后尝试写缓存，写也失败，于是响应仍可返回文档并带 `X-Lab-Cache: unavailable`。
+`tests/test_extension.py` 中的 `test_failed_cache_falls_back_to_database` 让缓存的读、写都抛出连接异常，主库保持正常。`read` 捕获读异常后继续执行带租户条件的查询，取到记录后尝试写缓存，写也失败，于是响应仍可返回文档并带 `X-Lab-Cache: unavailable`。
 
 ::: details 如果只有缓存 get 出错，响应头还一定是 unavailable 吗？
-不一定。在测试副本里把 `("get", "set")` 换成 `("get",)`。此时读缓存失败，数据库查到文档后写缓存成功，当前实现会标记 `miss`。观察写缓存前后的断点，改正断言再重跑。因此仅看 `miss` 无法区分键不存在和第一次读取异常。需要统计读故障时应在读异常分支另记指标。
+不一定。如果只有 `get` 失败，随后数据库查到文档、缓存写入成功，当前实现就标记为 `miss`。
+
+因此仅看 `miss` 无法区分键不存在和第一次读取异常。需要统计读故障时应在读异常分支另记指标。
 :::
 
-## PyCharm 验收
+## 同一个应用里的冲突、重试与缓存
 
-解压[最新版示例](/workshop.zip)后打开 `document-workshop` 根目录。选择项目的 Python 3.12 解释器，先安装根目录 `requirements.txt`。右键 `verify_extension.py` → **Run**。无需预先启动服务器，也不会写入基础版文档库。
+下表和代码展示同一次运行。配套工程的 PyCharm 入口是 `verify_extension.py`，它使用 `extension/service.py` 的应用工厂。工厂在临时目录创建 SQLite 库和进程内缓存，加载上面的身份模块与迁移规则，不会写入基础版文档库。
+
+| 请求 | 调用者 | 发生的事 |
+| --- | --- | --- |
+| 写入 A、A | 蓝队编辑 | 同租户标题冲突，整批回滚 |
+| 写入 A、B | 同一编辑 | 201，取得 A 的编号 |
+| 连续读取 A 两次 | 蓝队查询 | 第一次从数据库读，第二次读缓存 |
+| 读、写、跨租户读取 | 未认证、只读客户端、绿队查询 | 依次为 401、403、404 |
+
+::: details 工程入口 · 测试客户端与临时库
+
+`headers` 向 `/token` 申请教学令牌。`auth` 携带客户端身份，`data` 携带表单，后续调用用 `headers` 传回 Bearer 令牌。`X-Lab-Cache` 是这个示例服务专门返回的观测字段。
 
 <<< @/../examples/verify_extension.py [verify_extension.py]
 
@@ -176,9 +185,31 @@ green-reader  → docs:run:green:7 → 查 tenant=green 且 id=7 → 404
 未认证、只读写入、跨租户读取 401 403 404
 ```
 
+:::
+
 第一次整批写入重复标题失败，第二次可以写入 A 和 B，说明前一批没有偷偷留下一条 A。第一次读取会查数据库，第二次命中缓存。最后一个 404 特意放在命中缓存之后，测试已经预热时的隔离。
 
-想看真实 HTTP 请求，可以单独启动 `main_extension.py`，打开 [本机接口文档](http://127.0.0.1:8023/docs)。在 PyCharm 中另建一个临时练习文件，运行下面的代码。窗口关闭后重启服务，临时库和旧令牌都会失效。
+## 只读归档服务能查到已缓存的绿队文档吗
+
+新增的课堂身份 `blue-archive` 只属于蓝队，角色是 `reader`。测试让两个租户各保存一份同名《手册》，先由绿队读取自己的记录填好缓存。再用蓝队归档身份依次调用。
+
+| 调用 | 结果 | 原因 |
+| --- | --- | --- |
+| 读取蓝队编号 | 200 | 角色允许，记录属于蓝队 |
+| 读取刚才预热的绿队编号 | 404 | 只能查蓝队键和蓝队记录 |
+| 写入一篇标题 C 的文档 | 403 | 归档身份只有读权限 |
+| 换蓝队编辑，正文额外带 `tenant: green` | 422 | 这次具备写权限，但请求模型拒绝客户端传入租户 |
+
+::: details 配套回归测试 · 授权和数据归属分别验证
+
+`tests/test_extension.py` 中的 `api` 夹具给每条测试创建独立服务。`monkeypatch.setitem` 只在这条测试期间加入两个合成身份，测试结束后自动还原。`headers` 和前面的工程入口使用同一函数。
+
+<<< @/../examples/tests/test_extension.py#archive [tests/test_extension.py]
+:::
+
+::: details 可选的本机 HTTP 客户端
+
+`main_extension.py` 在本机 8023 端口启动一个临时服务。以下是与该服务配对的完整客户端，依赖 `httpx`。它使用的是**仅供本机演示的公开凭据**，服务重启会重建临时库和签名密钥。
 
 ```python
 import httpx
@@ -193,30 +224,16 @@ with httpx.Client(base_url="http://127.0.0.1:8023", trust_env=False) as api:
     token = auth.json()["access_token"]
     headers = {"Authorization": "Bearer " + token}
     added = api.post("/documents", json={"titles": ["采购指引"]}, headers=headers)
-    added.raise_for_status()
-    doc_id = added.json()["ids"][0]
-    result = api.get(f"/documents/{doc_id}", headers=headers)
-    print(result.status_code, result.json()["title"])
+    if added.status_code == 409:
+        print("同租户标题已存在")
+    else:
+        added.raise_for_status()
+        doc_id = added.json()["ids"][0]
+        result = api.get(f"/documents/{doc_id}", headers=headers)
+        print(result.status_code, result.json()["title"])
 ```
 
-全新实例第一次输出 `200 采购指引`。原样再运行一次会在 `added.raise_for_status()` 报 409。改一个新标题再试。需要 PostgreSQL 和 Redis 时看[三种实验环境](../reference#extension)。
-
-## 自己动手
-
-业务增加一个只读归档服务 `blue-archive`。它应该能看蓝队文档、不能写、也不能看到绿队资料。给它增加身份映射，再加一个反例，验证自称属于绿队的请求会失败。
-
-::: details 参考实现与验收条件
-在 `clients` 里新增 `"blue-archive": Client("blue", "reader")`。在 `verify_extension.py` 的 `with TestClient(...)` 内、已有 `url` 后追加下面几行。
-
-```python
-archive = headers(api, "blue-archive")
-assert api.get(url, headers=archive).status_code == 200
-assert api.post(path, headers=archive, json={"titles": ["C"]}).status_code == 403
-forged = {"tenant": "green", "titles": ["C"]}
-assert api.post(path, headers=writer, json=forged).status_code == 422
-```
-
-最后一次故意使用有写权限的编辑身份，隔离请求体校验这一项变量。再给绿队增加编辑身份，创建一条绿队文档，让归档服务读取其编号，预期 404。配套的 `tests/test_extension.py` 还覆盖过期、错误受众、错误签发者、令牌缩权和缓存异常。
+全新服务第一次输出 `200 采购指引`。在同一服务再次提交相同标题，第二次输出“同租户标题已存在”。[不同运行环境](../reference#extension)还介绍了 PostgreSQL 和 Redis 版本。
 :::
 
 延伸阅读 · [FastAPI 的 SecurityScopes](https://fastapi.tiangolo.com/advanced/security/oauth2-scopes/) · [OAuth 2.0 客户端凭据](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4) · [OAuth 安全最佳实践](https://www.rfc-editor.org/rfc/rfc9700.html) · [JWT 最佳实践](https://www.rfc-editor.org/rfc/rfc8725.html) · [PyJWT API](https://pyjwt.readthedocs.io/en/stable/api.html)

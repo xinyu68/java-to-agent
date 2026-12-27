@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from reconcile import ledger, rules
+from reconcile.boundaries import instant, settled_net, visibility
 
 
 @pytest.fixture
@@ -30,6 +31,37 @@ def test_visible_time_tenant_and_cutoff(db):
     assert ledger.check(db, "REC-020", "10:15")["status"] == "missing"
     assert ledger.check(db, "REC-020", "10:15", grace=30)["status"] == "wait"
     assert ledger.clock(1443) == "次日 00:03"
+
+
+def test_midnight_and_refund_replays():
+    start, seen = "2026-03-01T23:59:00Z", "2026-03-02T00:02:00Z"
+    deadline = instant("2026-03-02T00:14:00Z")
+    assert visibility(start, seen, "2026-03-02T00:01:00Z") == (False, deadline)
+    assert visibility(start, seen, seen) == (True, deadline)
+    with pytest.raises(ValueError):
+        instant("00:01")
+    with pytest.raises(ValueError):
+        visibility(seen, start, seen)
+    events = [("A", 2000, "done"), ("A", 2000, "done"), ("B", 500, "pending")]
+    assert settled_net(10000, events) == 8000
+    assert settled_net(10000, events + [("C", 1500, "done")]) == 6500
+    for extra in [("A", 2500, "done"), ("B", 500, "done"), ("C", 9000, "done")]:
+        with pytest.raises(ValueError):
+            settled_net(10000, events + [extra])
+
+
+def test_delivery_after_deadline(db):
+    entry = "REC-020,business,BZ-020,8000,10:03,10:17"
+    assert ledger.import_csv(db, HEAD + entry)["inserted"] == 1
+    for _ in range(2):
+        assert ledger.import_csv(db, HEAD + entry) == {"inserted": 0, "duplicates": 1}
+    with pytest.raises(ValueError, match="整批回滚"):
+        ledger.import_csv(db, HEAD + entry.replace("8000", "8200"))
+    assert ledger.rows(db, "REC-020", "10:17")[-1]["cents"] == 8000
+    assert [ledger.check(db, "REC-020", at)["status"]
+            for at in ("10:14", "10:15", "10:16", "10:17")] == ["wait", "missing", "missing", "matched"]
+    failed = ledger.check(db, "REC-020", "10:17", timeout=True)
+    assert (failed["status"], failed["diff_cents"], failed["proof"]) == ("unknown", None, ["TX-020"])
 
 
 def test_import_csv_atomic(db):
@@ -106,6 +138,33 @@ def test_versioned_rules(db):
     assert rules.rule_for("not_found") == ""
     with pytest.raises(ValueError):
         rules.grace(day="2025-12-31")
+
+
+def test_rule_gap_and_chunk_version(db):
+    first = rules.put_rule(db, dict(id="R20-v1", text="旧" * 128, title="补件",
+                                    start="2026-03-01", end="2026-03-02"))
+    later = rules.put_rule(db, dict(id="R20-v2", text="新" * 129, title="补件",
+                                    start="2026-03-03"))
+    assert list(dict(rules.chunks(first))) == ["R20-v1@0"]
+    assert list(dict(rules.chunks(later))) == ["R20-v2@0", "R20-v2@112"]
+    assert rules.by_code("R20", day="2026-03-02", db=db) is None
+    for day, expected in [("2026-03-01", first), ("2026-03-02", None), ("2026-03-03", later)]:
+        hits = rules.search("R20", day=day, db=db)
+        assert [h["id"] for h in hits] == ([expected["id"]] if expected else [])
+        if expected:
+            assert hits[0]["part"] in dict(rules.chunks(expected))
+            assert hits[0]["text"] == expected["text"]
+
+
+def test_rerank_cannot_recover_dropped_rule():
+    parts = {"R02-v1@0": "延迟", "R05-v1@0": "超时", "R08-v1@0": "回放"}
+    for width in (1, 2):
+        lexical = {"R02-v1@0": 7, "R05-v1@0": 4}
+        candidates = rules.fuse(dict(list(lexical.items())[:width]), {"R08-v1@0": 1})
+        reranked = rules.rerank("R05", candidates, parts)
+        assert ("R05-v1@0" in reranked) == (width == 2)
+        if width == 2:
+            assert max(reranked, key=reranked.get) == "R05-v1@0"
 
 
 def test_extra_rules(db):

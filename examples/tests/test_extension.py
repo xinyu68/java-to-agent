@@ -11,6 +11,7 @@ from redis.exceptions import ConnectionError
 
 import try_async_orm
 import try_migrations
+from extension import identity
 from extension.identity import audience, issuer
 from extension.service import create_app
 from verify_extension import headers, verify
@@ -79,3 +80,29 @@ def test_failed_cache_falls_back_to_database(api, monkeypatch):
     result = api.get(f"{url}/{doc_id}", headers=writer)
     assert result.json() == {"id": doc_id, "title": "A", "category": "general"}
     assert result.headers["X-Lab-Cache"] == "unavailable"
+
+
+# region archive
+def test_archive_keeps_tenant_scope(api, monkeypatch):
+    monkeypatch.setitem(identity.clients, "blue-archive", identity.Client("blue", "reader"))
+    monkeypatch.setitem(identity.clients, "green-editor", identity.Client("green", "editor"))
+    archive = headers(api, "blue-archive")
+    blue = headers(api, "blue-editor")
+    green = headers(api, "green-editor")
+
+    def create(writer):
+        result = api.post("/documents", headers=writer, json={"titles": ["手册"]})
+        assert result.status_code == 201
+        return f"/documents/{result.json()['ids'][0]}"
+
+    blue_url = create(blue)
+    green_url = create(green)
+    assert api.get(green_url, headers=green).status_code == 200
+    assert api.get(blue_url, headers=archive).status_code == 200
+    assert api.get(green_url, headers=archive).status_code == 404
+    assert api.post("/documents", headers=archive, json={"titles": ["C"]}).status_code == 403
+    foreign = {"tenant": "green", "titles": ["C"]}
+    assert api.post("/documents", headers=blue, json=foreign).status_code == 422
+
+
+# endregion archive

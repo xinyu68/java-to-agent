@@ -4,6 +4,10 @@
 
 ## 读懂 call_next 前后
 
+`@app.middleware("http")` 登记一层围绕 HTTP 请求的处理逻辑。它接收两个参数，`request` 保存本次请求的信息，`call_next` 是把这个请求继续向里交的函数。先给请求放一个编号，再等待路由返回，最后把同一个编号写到响应头里。
+
+`uuid4().hex` 生成随机标识，`perf_counter()` 读出适合计算时间差的计时值。下面用两次读数的差乘以 1000 换算成毫秒。`logger.exception` 会连同异常堆栈一起记录，随后单独的 `raise` 让原始异常继续传递。
+
 <<< @/../examples/web/f10_middleware.py [web/f10_middleware.py]
 
 以一次 `GET /status` 为例，下表把同一个随机编号缩写成 `a17…9f`。实际编号是 32 位十六进制字符串。
@@ -28,17 +32,17 @@
 
 认证依赖需要把用户对象传给业务函数，日志中间件需要覆盖大部分请求。两者可以共存，不必把所有处理都挤在一层。
 
-::: details 自测 · 如果 call_next 抛出未被处理的异常，客户端一定有这个响应头吗？
+::: details 如果 call_next 抛出未被处理的异常，客户端一定有这个响应头吗？
 没有这个保证。示例在异常分支记录编号后重新抛出，执行不到设置响应头那一行。由框架转换成普通响应的 404 则会回到中间件的正常路径。
 :::
 
 ## 预检为什么绕过业务，还能拿到追踪编号
 
-在 `web/f01_pipeline.py` 中依次添加两层用户中间件。后加的 Observe 在外层，请求先到它，返回时最后经它处理。
+跨域资源共享（CORS）是一套浏览器和服务器协商哪些网页可以读取响应的机制。`web/f01_pipeline.py` 的 `build` 函数先登记 CORS，再登记第一章的 `Observe` 观察器。下面是这两次登记的节选。后加的 Observe 在外层，请求先到它，返回时最后经它处理。
 
 <<< @/../examples/web/f01_pipeline.py#cors [web/f01_pipeline.py]
 
-浏览器在跨域 GET 需要携带自定义头时，可能先发送预检。把 `Origin` 设置为 `https://reader.example`，再带 `Access-Control-Request-Method: GET` 发 OPTIONS。右键运行可以看到最后两行。
+浏览器在跨域 GET 需要携带自定义头时，可能先发一条 OPTIONS 预检，询问目标服务是否允许这样访问。脚本让 `Origin` 表示网页来源，`Access-Control-Request-Method: GET` 表示打算使用的方法。下面两行分别来自 `https://reader.example` 和 `https://outside.example`。
 
 ```text
 OPTIONS enter start:200 end
@@ -53,14 +57,45 @@ CORS 控制浏览器脚本能否读取跨域结果。脚本最后还发了一个
 并发追踪时将编号放在本次 `request.state`，传给下游调用和日志。避免用全局变量记录“当前请求”。返回头的时间可在 `call_next` 返回时估算，完整流耗时则应像 [ASGI 实验](./request) 一样记录最后的 body 消息，并分别记录异常与取消。
 :::
 
-## 自己动手
+## 连续三条请求要留下几个编号
 
-调试 `f10_middleware.py` 时，在 `await call_next(request)`、路由返回行和设置响应头的行分别暂停，记录控制流离开中间件又回来的位置。
+这次用递增的短编号代替随机值，只为看清顺序。`iter` 把列表变成迭代器，`next` 每次取下一个编号。请求先经过中间件，故意让第三条请求找不到路由。
 
-连续调用两次 `/status`，再访问不存在的路径。判断哪些请求共享 ID。
+```python
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 
-::: details 展开参考解法与验收结果
-三次请求的 ID 应各不相同。`client.get("/absent")` 返回 404，中间件仍会加上 `X-Request-ID`。在路由函数和中间件的断点中比较同一次请求的值，应当相同。
-:::
+app = FastAPI()
+ids = iter(["r1", "r2", "r3"])
+
+
+@app.middleware("http")
+async def trace(request: Request, call_next):
+    request.state.key = next(ids)
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request.state.key
+    return response
+
+
+@app.get("/status")
+def status(request: Request):
+    return {"id": request.state.key}
+
+
+with TestClient(app) as client:
+    for path in ["/status", "/status", "/absent"]:
+        r = client.get(path)
+        print(r.status_code, r.headers["X-Request-ID"], r.json().get("id"))
+```
+
+```text
+200 r1 r1
+200 r2 r2
+404 r3 None
+```
+
+前两次每行的两个编号都相同，行与行之间又不同。第三次没进入 `status`，默认错误体里没有 `id`，中间件仍在响应头上写了 `r3`。固定三个编号仅供这一组顺序请求演示。
+
+下一章关注 `await` 期间服务器能否继续处理[另一条请求](./async)。
 
 延伸阅读 · [中间件](https://fastapi.tiangolo.com/zh/tutorial/middleware/)

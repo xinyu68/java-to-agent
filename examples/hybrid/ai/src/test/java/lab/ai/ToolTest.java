@@ -51,4 +51,11 @@ class ToolTest {
         var tools = new DeliveryTools(id -> new DeliveryTools.Delivery(id, "timeout"));
         assertEquals("timeout", tools.query("T30").status());
     }
+
+    @Test
+    void unknownStatusIsRejected() {
+        var tools = new DeliveryTools(id -> new DeliveryTools.Delivery(id, "delayed"));
+        var error = assertThrows(IllegalStateException.class, () -> tools.query("T30"));
+        assertEquals("invalid_delivery", error.getMessage());
+    }
 }

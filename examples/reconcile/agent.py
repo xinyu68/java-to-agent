@@ -31,6 +31,7 @@ class Case(TypedDict, total=False):
     chosen: str
     facts: dict
     clause: dict
+    extra_rule: dict
     summary: str
     action: str
     tools: list[str]
@@ -42,6 +43,14 @@ class Case(TypedDict, total=False):
 
 # region route
 def route(s, gateway):
+    if "facts" in s:
+        if s["facts"]["status"] != "matched" or "回放" not in s["question"]:
+            return "report"
+        rows = s["observations"]["business"]
+        late = any(row["visible"] > row["occurred"] for row in rows)
+        if s["mode"] == "workflow" or (s["mode"] == "agent" and late):
+            return "visibility"
+        return "report"
     remaining = [key for key in ("account", "business") if key not in s["observations"]]
     if not remaining:
         return "compare"
@@ -56,6 +65,26 @@ def route(s, gateway):
 
 
 # endregion route
+
+
+# region ask
+def ask(db, *, order=None, rule_code=None, mode="agent", question="",
+        tenant="demo-a", day="2026-03-01", at="10:05"):
+    if order is not None:
+        return investigate(db, order, at, tenant=tenant, mode=mode, question=question, day=day)
+    if mode not in ("rules", "workflow", "agent"):
+        raise ValueError("未知的调查模式")
+    actions = ["rules"] if rule_code else []
+    doc = rules.by_code(rule_code, tenant, day, db=db) if rule_code else None
+    return {
+        "status": "rule" if doc else "clarify",
+        "rule": doc["id"] if doc else "",
+        "summary": doc["text"] if doc else "请提供可用的规则编号或待查订单号。",
+        "state": "DONE", "tools": actions, "trace": actions + ["DONE"], "evidence": [],
+    }
+
+
+# endregion ask
 
 
 # region retrieve
@@ -89,6 +118,7 @@ def valid_business(row, s):
     )
 
 
+# region edges
 def build(saver, db, model, source, business, emit):
     def plan(s):
         return {"chosen": route(s, model) if source else "compare"}
@@ -128,19 +158,29 @@ def build(saver, db, model, source, business, emit):
         emit("compare:" + facts["status"])
         return {"facts": facts}
 
+    # region followup
     def search(s):
         emit("rules")
         clause = retrieve(db, s["tenant"], s["day"], s["facts"]["status"], s["question"])
-        return {"clause": clause, "tools": s["tools"] + ["rules"]}
+        update = {"clause": clause, "tools": s["tools"] + ["rules"]}
+        if route(s, model) == "visibility":
+            emit("visibility")
+            update["tools"].append("visibility")
+            update["extra_rule"] = rules.by_code("R08", s["tenant"], s["day"], db=db) or {}
+        return update
+
+    # endregion followup
 
     def report(s):
         facts, clause = s["facts"], s.get("clause", {})
-        if "rules" in s["tools"] and not clause:
+        if missing_rule(s):
             emit("missing_rule")
             return {"summary": "适用条款未命中，暂不自动出具结论。", "action": "请人工核对条款"}
         composer = model if clause else Gateway()
         draft = composer.compose(s["question"], facts, clause)
         summary, action = render(draft, facts)
+        if extra := s.get("extra_rule"):
+            summary += f" 回放依据 [{extra['id']}] {extra['text']}"
         emit("report:" + composer.kind)
         return {"summary": summary, "action": action}
 
@@ -156,12 +196,16 @@ def build(saver, db, model, source, business, emit):
             return "report"
         return "search"
 
+    def missing_rule(s):
+        return ("rules" in s["tools"] and not s["clause"]) or (
+            "visibility" in s["tools"] and not s["extra_rule"]
+        )
+
     def after_report(s):
-        if s["facts"]["review"] or ("rules" in s["tools"] and not s["clause"]):
+        if s["facts"]["review"] or missing_rule(s):
             return "review"
         return END
 
-    # region edges
     graph = StateGraph(Case)
     for node in (plan, read, compare, search, report, review):
         graph.add_node(node)
@@ -173,7 +217,9 @@ def build(saver, db, model, source, business, emit):
     graph.add_conditional_edges("report", after_report)
     graph.add_edge("review", END)
     return graph.compile(checkpointer=saver)
-    # endregion edges
+
+
+# endregion edges
 
 
 def _config(task_id):
@@ -226,6 +272,9 @@ def investigate(
     business=None,
     live=False,
     on_step=None,
+    _task_id=None,
+    trace_id="",
+    diagnostics=None,
 ):
     started = perf_counter()
     if mode not in ("agent", "workflow", "rules") or fault not in (
@@ -248,7 +297,7 @@ def investigate(
             on_step(step)
 
     # region start
-    task_id = uuid4().hex
+    task_id = _task_id or uuid4().hex
     initial = Case(
         order=order,
         at=at,
@@ -269,6 +318,8 @@ def investigate(
     facts = end["facts"]
     result = {
         "task_id": task_id,
+        "trace_id": trace_id,
+        "diagnostics": list(diagnostics or []),
         "order": order,
         "at": at,
         "day": day,
@@ -278,6 +329,7 @@ def investigate(
         "evidence": facts["proof"],
         "facts": facts,
         "rule": end.get("clause", {}).get("id", ""),
+        "extra_rule": end.get("extra_rule", {}).get("id", ""),
         "summary": end["summary"],
         "action": end["action"],
         "trace": trace,
@@ -285,6 +337,9 @@ def investigate(
         "model": model.kind,
         "tokens": model.tokens,
         "attempts": model.attempts,
+        "usage": model.usage,
+        "known_tokens": model.known_tokens,
+        "unknown_attempts": model.unknown_attempts,
         "note": "",
         "elapsed_ms": round(1000 * (perf_counter() - started), 2),
     }

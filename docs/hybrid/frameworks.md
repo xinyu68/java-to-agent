@@ -38,15 +38,15 @@ String first = service.acknowledge("A17");
 
 <<< @/../examples/hybrid/ai/src/test/java/lab/ai/FrameworkTest.java [FrameworkTest.java]
 
-在 IDEA 运行 `sameRequest`。LangChain4j 一侧的 `doChat` 从最后一条用户消息提取文本，另一侧复用[回放模型](./spring)。检查两次调用的断言和控制台。
+`sameRequest` 把相同的订单号交给两个实现。LangChain4j 一侧的 `doChat` 从最后一条用户消息提取文本，另一侧复用[回放模型](./spring)。两侧分别得到了下面的文本。
 
 ```text
 收到 订单 A17 / 收到 订单 A17
 ```
 
-再运行 `toolRoundTrip`，观察一次包含工具的交互。这个实验在固定提问后直接注入一条模拟调用，便于验证代理如何调度 Java 方法。
+`toolRoundTrip` 继续比较包含工具的交互。这个实验在固定提问后直接注入一条模拟调用，便于验证代理如何调度 Java 方法。
 
-| 断点 | 要看的对象 | 期望 |
+| 位置 | 传递的对象 | 记录 |
 |---|---|---|
 | 第一次 `doChat` | `request.toolSpecifications()` | 含 `query_delivery` |
 | `DeliveryAdapter.query_delivery` | 工具入参 | `A17` |
@@ -55,7 +55,7 @@ String first = service.acknowledge("A17");
 
 [Spring AI 的例子](./tools)显式调用管理器处理一次工具请求。这里把带 LangChain4j `@Tool` 的适配对象交给 AI Services，由代理继续模型循环，最多允许两轮连续工具调用。两个例子共用 `DeliveryTools.query` 的校验逻辑。前者返回完整记录，后者仅抽取状态用于对照。对外 API 要统一 DTO 和错误语义，不能把两种返回值直接互换。
 
-## 选择时如何做一次小实验
+## 团队最先碰到的约束是什么
 
 | 现有约束 | 优先试验 | 验收方式 |
 |---|---|---|
@@ -66,28 +66,25 @@ String first = service.acknowledge("A17");
 
 如果团队考虑 Spring AI Alibaba，可先把它视作单独的候选集成方案。选定目标模型后复用上表的输入和测试，核对发布说明里所需的 Spring AI 及 Boot 版本。此实验没有引入它的依赖，也没有测试任何在线模型，因此不能从两次回放得出模型效果或性能排名。
 
-::: details 自测 · 为什么只替换 import 后代码仍可能编译失败？
+::: details 为什么只替换 import 后代码仍可能编译失败？
 两个 `ChatModel` 方法签名不同。Spring AI 用 `call(Prompt)`，本例 LangChain4j 适配器实现 `doChat(ChatRequest)`。工具注解、模板、消息与转换器也属于各自的类型体系。
 :::
 
-::: details 面试追问 · 如何避免项目里同时维护两份工具逻辑？
+::: details 如何避免项目里同时维护两份工具逻辑？
 把订单授权与查询放在框架无关的业务组件里。各自适配层负责声明工具、做类型转换和封装结果。选型完成后保留需要的依赖，对共用业务契约跑同一组反例。
 :::
 
-## 自己动手
+## 两边结果完全一样，也可能都错了
 
-在 IDEA 的 `sameRequest` 中把两处 A17 都改成 D20，再故意漏改其中一处。判断哪个断言能够区分“两个实现一致”和“两个实现都满足要求”。
+假设实际请求是 D20，第一条断言用需求核对第一份回答，第二条断言才比较两份回答。下面是这两条判断的三种可能结果。
 
-::: details 展开参考解法与验收结果
-将两条断言写成下面这样。
+| 第一份 / 第二份 | 对照预期“收到 订单 D20” | 两个实现一致吗 |
+|---|---|---|
+| D20 / D20 | 通过 | 一致 |
+| D20 / A17 | 通过 | 不一致 |
+| A17 / A17 | 失败 | 一致 |
 
-```java
-assertEquals("收到 订单 D20", first);
-assertEquals(first, second);
-```
-
-只改第一条路线并同步期望值时，第二个断言失败。两边都错成 A17 时，第一个断言失败。框架对照既要有相互比较，也要有独立的标准答案。
-:::
+只保留最后一列，就会放过两边都误用了上一笔订单的情况。跨语言迁移也一样。下一章会把“什么算正确”写进一份[接口契约](./contract)。
 
 延伸阅读 · [LangChain4j AI Services](https://docs.langchain4j.dev/tutorials/ai-services/) · [LangChain4j 工具调用](https://docs.langchain4j.dev/tutorials/tools/) · [Spring AI ChatClient](https://docs.spring.io/spring-ai/reference/1.1/api/chatclient.html)
 

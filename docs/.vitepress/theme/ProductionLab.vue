@@ -175,7 +175,7 @@ function reset() {
         </button>
         <button v-if="approved && current==='RUNNING'" @click="stale=true">重放旧请求</button>
       </div>
-      <small>{{ choices.length ? '离线演示。每步只显示当前状态允许的操作，试试看等待审批时还能做什么。' : '已进入终态。重置实验后，可以尝试其他分支。' }}</small>
+      <small>{{ choices.length ? '离线演示。每一步只显示当前状态允许的操作。' : '任务已结束。重置后可以查看其他分支。' }}</small>
     </template>
 
     <template v-else-if="mode === 'gateway'">
@@ -200,7 +200,7 @@ function reset() {
         </div>
         <div class="note">{{ route[2] }}</div>
       </div>
-      <small>离线模拟主模型响应后的处理。假设请求为只读，备用服务已获授权，最低调用预算 800 ms。试试让同一条 429 走两种配置。</small>
+      <small>离线演示，假设请求只读、备用服务已获授权。同样收到 429，剩余时间能否覆盖最低调用预算 800 ms 会影响下一步。</small>
     </template>
 
     <template v-else-if="mode === 'cost'">

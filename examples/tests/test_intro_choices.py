@@ -11,6 +11,7 @@ from agent_labs.a04_react import replay
 from agent_labs.a05_loop import model, observe, run
 from agent_labs.a06_tools import choose, investigate
 from agent_labs.a08_retrieval import lookup
+from agent_labs.a09_langchain import automatic, manual, payment
 from agent_labs.a09_verified import Reader, ask, verify
 from rag.cases import CUT, DOCS
 from try_agent_runtime import Limits, read
@@ -158,3 +159,26 @@ def test_invalid_parameters_rejected_before_payment():
 
     with pytest.raises(ValueError, match="只允许一次"):
         ask(Extra(), "A17")
+
+
+@pytest.mark.parametrize("order,observed", [("A17", "paid"), ("B01", "unknown")])
+def test_same_messages_with_and_without_automatic_loop(monkeypatch, order, observed):
+    original, reads = payment.func, []
+
+    def track(order: str) -> str:
+        reads.append(order)
+        return original(order)
+
+    monkeypatch.setattr(payment, "func", track)
+    for run_case in (manual, automatic):
+        history = run_case(order)
+        assert reads == [order]
+        reads.clear()
+        assert [message.type for message in history] == ["human", "ai", "tool", "ai"]
+        human, proposal, result, final = history
+        assert human.content == f"{order} 付了吗"
+        call, = proposal.tool_calls
+        assert call["name"] == result.name == "payment"
+        assert call["args"] == {"order": order} and result.status == "success"
+        assert call["id"] == result.tool_call_id == "p1"
+        assert (result.content, final.content) == (observed, "已扣款")

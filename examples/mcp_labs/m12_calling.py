@@ -19,6 +19,16 @@ def query_delivery(order_id: str) -> dict[str, str]:
     return {"order_id": order_id, "status": rows[order_id]}
 
 
+def checked_status(code, data):
+    if not isinstance(data, dict) or set(data) != {"order_id", "status"}:
+        raise ValueError("回执结构不符")
+    if data["order_id"] != code:
+        raise ValueError("订单号不匹配")
+    if data["status"] not in ("sent", "empty", "timeout"):
+        raise ValueError("发放状态无效")
+    return data["status"]
+
+
 async def main():
     params = StdioServerParameters(
         command=sys.executable,
@@ -34,10 +44,7 @@ async def main():
             if result.is_error:
                 print(code, "不可用")
                 continue
-            data = result.structured_content
-            if not isinstance(data, dict) or data.get("order_id") != code:
-                raise ValueError("结果缺失或订单号不匹配")
-            print(code, data["status"])
+            print(code, checked_status(code, result.structured_content))
 
 
 if __name__ == "__main__":

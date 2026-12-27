@@ -15,7 +15,7 @@
 
 ## 为什么 facts 为空还不够
 
-想象下面的函数。它看起来正确返回了 blocked 和空事实。先在 PyCharm 新建 Python 3.12 文件，独立运行它，猜测两行输出。
+下面的函数返回 `blocked` 和空事实。如果测试只看结果，它就能蒙混过关。
 
 ```python [反例 · 读取已经发生]
 from unittest.mock import Mock
@@ -30,9 +30,14 @@ print(result["facts"])
 print(reader.call_count)
 ```
 
-第一行是 `{}`，第二行却是 1。即使把结果丢弃，RPC 也可能已经消耗配额或读到了不该查询的订单。Java 里，你会用 Mockito 的 `verify(reader, never())` 约束这类行为。Python 的 `reader.assert_not_called()` 或 `reader.call_count == 0` 检查的是同一件事。
+```text
+{}
+1
+```
 
-先写下两条要验证的路径。首轮合法候选只有 query_order。成功读取订单后第二轮只允许查询付款或发放。
+第一行的空字典只能说明结果中没带出资料，第二行却证明读取已经发生。即使把结果丢弃，RPC 也可能已经消耗配额或读到了不该查询的订单。Java 里，你会用 Mockito 的 `verify(reader, never())` 约束这类行为。Python 的 `reader.assert_not_called()` 或 `reader.call_count == 0` 检查的是同一件事。
+
+下面两条路径能区分“尚未执行”和“已经执行过一次”。首轮合法候选只有 query_order。成功读取订单后第二轮只允许查询付款或发放。
 
 | 测试输入 | 应停在哪里 | choose | observer | writer |
 |---|---|---:|---:|---:|
@@ -41,7 +46,7 @@ print(reader.call_count)
 
 ## 断言哪些事情没有发生
 
-在[配套工程](/workshop.zip)的 `document-workshop` 中右键运行 `agent_labs/a25_tests.py`。它构建真实 LangGraph，使用内存检查点和临时目录。无需配置模型密钥。
+[配套工程](/workshop.zip)的 `agent_labs/a25_tests.py` 构建真实 LangGraph，使用内存检查点和临时目录。无需配置模型密钥。
 
 <<< @/../examples/agent_labs/a25_tests.py [agent_labs/a25_tests.py]
 
@@ -59,23 +64,23 @@ print(reader.call_count)
 如果传 `["query_order"]`，图完成第一次读取后仍需要下一步提议。列表已经耗尽，Mock 会抛出 StopIteration。说明测试数据没有覆盖后续调用。补上第二个明确的提议，再检查图如何处理它。不能把替身耗尽当作业务主动停止。
 :::
 
-## 在 PyCharm 看完整测试
+## 接口并发时还要核对什么？
 
-打开 `tests/test_agent.py`，单击具体函数旁边的运行按钮。先看 `test_timeout` 如何验收业务状态，再看 `test_concurrent_resume` 同时提交两次审批。后者应该有一次 200 和一次 409，哪一条先完成不重要。
+`tests/test_agent.py` 中的 `test_timeout` 核对业务状态，`test_concurrent_resume` 同时提交两次审批。后者应该有一次 200 和一次 409，哪一条先完成不重要。
 
 测试替身可以稳定制造错误条件。真实生成受到模型、提示词和工具描述影响，另用固定数据、明确预算和可追溯版本验证，不要让普通单元测试要求付费密钥。
 
-::: details 自测 · 把整个 graph.invoke 都 Mock 了，能证明图拦住危险动作吗？
+::: details 把整个 graph.invoke 都 Mock 了，能证明图拦住危险动作吗？
 不能。替换整个图后，负责校验和路由的代码根本没有执行。只替换产生不确定输入的组件。
 :::
 
-::: details 面试追问 · 怎样验证偶发的写入后故障？
+::: details 怎样验证偶发的写入后故障？
 注入一个先真实落入临时库、再抛出异常的 writer。重建图并恢复待执行节点，最后查数据库行数。对应测试是 test_crash_after_commit。
 :::
 
 ## 三种“查询失败”应留下不同轨迹
 
-打开 `tests/test_agent_runtime.py`，给 test_timeout_budget_and_retry 的断言打断点。测试让工具等待一个永远不触发的 Event。这样可以明确控制哪一个时限先到，避免把运行机器的速度当成业务预期。
+`tests/test_agent_runtime.py` 中的 `test_timeout_budget_and_retry` 让工具等待一个永远不触发的 Event。这样可以明确控制哪一个时限先到，避免把运行机器的速度当成业务预期。
 
 | 总时限与单步时限 | 轨迹末尾 | 调用次数 |
 |---|---|---:|
@@ -83,24 +88,25 @@ print(reader.call_count)
 | 总计 2 秒，单步 20 毫秒 | 第二个 read_timeout | 2 |
 | 同上，额外限制只能读一次 | 第一个 read_timeout，状态 budget | 1 |
 
-把第三组的 max_reads 改成 2，最终应该得到 unknown。若读取失败时又把次数加回来，第三组就错误地变成了两次尝试。对测试而言，返回值、已经发生的动作和明确禁止的动作都要核对。
+若第三组允许两次读取，它会在第二次超时后得到 unknown。若读取失败时又把次数加回来，第三组就错误地变成了两次尝试。对测试而言，返回值、已经发生的动作和明确禁止的动作都要核对。
 
 ::: details 为什么不写断言“运行耗时正好为 40 毫秒”？
 超时触发会安排取消，协程还需要调度和清理。使用事件顺序、调用次数和终态做核心断言。在集成层另设宽松的测试超时，防止程序永久挂起。
 :::
 
-## 自己动手
+## 合法读取后紧接着一次非法写入
 
-给 `a25_tests.py` 增加一种情形，先提议合法的 query_order，再直接请求 create_ticket。自己写出断言并运行它。观察测试替身记录的提议、读取和写入。
-
-::: details 展开参考解法与验收结果
 ```python
-def test_write_after_order():
-    assert count_calls(["query_order", "create_ticket"]) == (2, 1, 0)
+from agent_labs.a25_tests import count_calls
+
+print(count_calls(["query_order", "create_ticket"]))
 ```
 
-在 PyCharm 中单独运行这个测试函数。第一轮订单查询成功，第二轮写操作被拒绝，结果仍含订单事实。本练习的读取替身只会给出普通订单。如果要测完整成功链，换成按动作返回不同结果的读取器，例如[审批实验](./approval)中的 observer。
-:::
+```text
+(2, 1, 0)
+```
+
+两次选择、一次读取、零次写入。第一轮查看订单合法，第二轮跳过核实支付、发放与批准，写入被拦下。现有事实应当保留，因此这里反而不能断言 `facts == {}`。
 
 **测试、评测与综合实战** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

@@ -2,10 +2,12 @@ package lab.ai;
 
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.SignalType;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,6 +35,20 @@ class ClientTest {
     }
 
     @Test
+    void channel() {
+        ChatModel probe = prompt -> {
+            assertEquals("只复述订单号", prompt.getSystemMessage().getText());
+            assertEquals("订单 A17，渠道 app", prompt.getUserMessage().getText());
+            return new ReplayModel().call(prompt);
+        };
+        String reply = ChatClient.builder(probe).defaultSystem("只复述订单号").build()
+                .prompt().user(u -> u.text("订单 {id}，渠道 {channel}")
+                        .param("id", "A17").param("channel", "app"))
+                .call().content();
+        assertEquals("收到 订单 A17，渠道 app", reply);
+    }
+
+    @Test
     void events() {
         var events = new AiApplication().stream().collectList().block(Duration.ofSeconds(5));
         assertNotNull(events);
@@ -52,5 +68,17 @@ class ClientTest {
         assertEquals(1, events.size());
         assertEquals("delta", events.getFirst().event());
         assertTrue(cancelled.get());
+    }
+
+    @Test
+    void lastTextDoesNotProveCompletion() {
+        var terminal = new AtomicReference<SignalType>();
+        var events = new AiApplication().stream().doFinally(terminal::set)
+                .take(2).collectList().block(Duration.ofSeconds(5));
+        assertNotNull(events);
+        assertEquals(2, events.size());
+        assertEquals("收到 A17", events.getFirst().data() + events.getLast().data());
+        assertTrue(events.stream().allMatch(event -> "delta".equals(event.event())));
+        assertEquals(SignalType.CANCEL, terminal.get());
     }
 }

@@ -16,7 +16,7 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 
 本例 `initial("t1","alice","A17",20)` 构造 10:20 的普通订单。`build` 绑定检查点保存器和模拟工单库，`config` 把 t1 放进 `thread_id`。前四次只读动作已经确认扣款、未发放和有效条款 A1。完整图在[实战](./workshop)。
 
-## 一次点击，启动两个子进程
+## 两个进程如何接上同一笔调查？
 
 `sys.executable` 沿用当前 PyCharm 解释器。脚本从自身位置定位工程，不需要手动切换目录。
 
@@ -27,7 +27,7 @@ start review
 resume ticketed
 ```
 
-第一次停在 review。父进程等它退出再启动第二次。第二次先断言 `interrupts` 非空，随后同意建单。把第一阶段改成 10:05 会直接得到 wait，第二次没有审批可处理，这正是断言的意义。
+第一次停在 review。父进程等它退出再启动第二次。第二次先断言 `interrupts` 非空，随后同意建单。如果第一阶段的观察时间是 10:05，任务会直接得到 wait，第二次没有审批可处理，这正是断言的意义。
 
 ## 节点报错时怎样续跑
 
@@ -37,19 +37,19 @@ resume ticketed
 
 <AgentLab mode="recovery" />
 
-::: details 自测 · 只把第一阶段的 Python 字典传给第二阶段，够不够？
+::: details 只把第一阶段的 Python 字典传给第二阶段，够不够？
 它可能只有业务数据，没有挂起位置、执行版本和待处理任务。恢复要依赖兼容的图与持久化检查点。
 :::
 
-::: details 面试追问 · 代码发布改了节点名，旧任务怎么办？
+::: details 代码发布改了节点名，旧任务怎么办？
 保留旧节点或路由兼容层，按版本处理旧任务。使用旧快照验证恢复，避免运行中的工作仍指向被移除的节点。
 :::
 
 ## 故意让“业务成功”和“节点成功”相差一步
 
-PyCharm 打开 `tests/test_agent.py`，单独运行 test_crash_after_commit。它给图注入一个写入器。先调用真正的 SQLite 写入，等事务提交，再抛出 RuntimeError。后面的检查在重新打开的连接上进行。
+`tests/test_agent.py` 里的 `test_crash_after_commit` 给图注入一个写入器。先调用真正的 SQLite 写入，等事务提交，再抛出 RuntimeError。后面的检查在重新打开的连接上进行。
 
-```python [测试片段 · 在已有测试里打断点]
+```python [故障注入片段 · 模拟事务提交后报错]
 def fail(db, key):
     write_once(db, key)
     raise RuntimeError("after commit")
@@ -63,13 +63,9 @@ def fail(db, key):
 
 先查询外部是否已经成功，有回执就复用，确认未执行才重新发起。外部无法提供查询或幂等能力时，留在“结果未知”，交由人工对账。这个测试注入的是受控异常，无法覆盖断电和磁盘损坏。对照[长任务执行控制](../multi/harness)，再看一次只读查询在落盘前中止时怎样计费。
 
-## 自己动手
+## 恢复时，决定和任务号分别影响什么？
 
-在 PyCharm 中运行 `agent_labs/a19_recovery.py`。将第二阶段的决定换成 `reject`。再将第二阶段配置临时切到 `t2`，观察断言位置。
-
-::: details 展开参考解法与验收结果
-同线程会输出 resume rejected。新线程无法读到 t1 的等待点，断言失败。恢复原线程名后重新运行，注意每次右键运行都会建立全新的临时库。
-:::
+同一个 t1 传入拒绝，等待点仍能找到，新的决定会让任务进入 `rejected`。若第二个进程拿着 t2，它在当前库中没有对应中断，恢复前的检查就会失败。线程号用来找回哪一份任务，决定用来回答那份任务正在等待的问题。
 
 **状态持久化与可靠性** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

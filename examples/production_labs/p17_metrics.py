@@ -21,3 +21,5 @@ if __name__ == "__main__":
     rows.append({"ok": False, "ms": 5000, "first": None})
     print(json.dumps(report(rows)))
     print(json.dumps(report([])))
+    print(json.dumps(report([{"ok": True, "ms": 100, "first": None},
+                             {"ok": False, "ms": 300, "first": 40}])))

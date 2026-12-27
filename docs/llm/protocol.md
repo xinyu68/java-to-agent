@@ -32,7 +32,7 @@
 
 ## 收到合法工具和拒答，哪一步必须停下
 
-先在上一段脚本的末尾追加这个合成回包。把 `call_id` 看成工具请求的流水号，`doc_id` 是要查询的业务主键。二者都合法，决定能否继续的还有同批次的其他内容。
+下面四种回包复用上面的 `classify` 函数。把 `call_id` 看成工具请求的流水号，`doc_id` 是要查询的业务主键。二者都合法，决定能否继续的还有同批次的其他内容。
 
 ```python
 read = {"type": "function_call", "name": "read_document",
@@ -43,7 +43,14 @@ for status, items in [("completed", [read, deny]), ("completed", [deny, read]),
     print(classify({"status": status, "output": items}))
 ```
 
-依次为拒答、拒答、未完成、等待工具。若把“遇到合法调用就返回”写在遍历中，第一组会提前放行。就像 Spring 拦截器在进入 Service 之前必须检查整个请求，此处要先确认终态，再扫描全部消息中的拒答，最后才细查工具。拒答与调用并存是人为构造的冲突情形，本服务选择停止。
+| 输出顺序 | 分流结果 | 文档读取 |
+|---|---|---|
+| 完成，调用在前、拒答在后 | 拒答 | 0 次 |
+| 完成，拒答在前、调用在后 | 拒答 | 0 次 |
+| 未完成，已有调用 | 未完成 | 0 次 |
+| 完成，只有调用 | 等待工具 | 还须核对名称、参数和身份 |
+
+这里的 `parts` 先遍历 `items`，只保留消息，再把各条消息的内容块摊成一张列表。`any` 遇到一个拒答就成立。若把“遇到合法调用就返回”写在遍历中，第一组会提前放行。就像 Spring 拦截器在进入 Service 之前必须检查整个请求，此处要先确认终态，再扫描全部消息中的拒答，最后才细查工具。拒答与调用并存是人为构造的冲突情形，本服务选择停止。
 
 ::: details 从原始字典走到服务里的 SDK 对象
 <<< @/../examples/qa/protocol.py#select [qa/protocol.py · 首轮守卫]
@@ -52,11 +59,11 @@ for status, items in [("completed", [read, deny]), ("completed", [deny, read]),
 :::
 
 ::: details 服务回归 · 如何证明一次库都没读
-在 PyCharm 运行 `tests/test_qa.py` 的 `test_mixed_refusal_stops_before_read`。`connect` 使用临时数据库和本地传输，`write` 先写入一篇允许读取的文档。测试故意让读取函数一被调用就失败，防止“读了但没返回给用户”逃过断言。
+`tests/test_qa.py` 的 `test_mixed_refusal_stops_before_read` 用两种排列分别验证。`connect` 使用临时数据库和本地传输，`write` 先写入一篇允许读取的文档。测试故意让读取函数一被调用就失败，防止“读了但没返回给用户”逃过断言。
 
 <<< @/../examples/tests/test_qa.py#mixed [tests/test_qa.py]
 
-每个接口只发一轮，所以两个接口累计两次。将插入位置从 0 改到 1，结果应保持一致。
+不论拒答插到位置 0 还是 1，普通接口都返回 502，流式接口结束于失败事件。每个接口只发一轮，所以两个接口累计请求模型两次，文档读取和回填均为零。
 :::
 
 ## 按一条请求定位丢失的内容
@@ -65,11 +72,11 @@ for status, items in [("completed", [read, deny]), ("completed", [deny, read]),
 
 Java 中可以把输出类型映射为多个 DTO，按类型字段分派。若把所有应答压成单个 `String`，工具请求、拒答和空结果会在最需要区别的时候丢失信息。
 
-::: details 自测 · 可以直接记录完整请求和原始响应来方便排错吗？
+::: details 可以直接记录完整请求和原始响应来方便排错吗？
 默认只记录必要的元数据。原文、对话和工具参数可能包含敏感数据。用合成样本复现解析错误，必要时走受控的脱敏流程。
 :::
 
-::: details 面试追问 · 日志里的三个编号各用在哪里？
+::: details 日志里的三个编号各用在哪里？
 本地 request_id 串起一次用户提问，模型响应 ID 区分两轮生成，call_id 关联某个工具请求与其结果。一个用户请求可以对应多个模型响应。
 :::
 
@@ -85,20 +92,8 @@ Java 中可以把输出类型映射为多个 DTO，按类型字段分派。若�
 
 例如 Responses 的调用同时有 `id=fc_9` 和 `call_id=call_7`，后续使用 `call_7`。只保存一段最终文本会丢失这个关系。保留原生项目以便构建下一轮，业务层再读取统一结果。
 
-::: details 自测 · 兼容接口接受 HTTP 请求，能宣布迁移成功吗？
+::: details 兼容接口接受 HTTP 请求，能宣布迁移成功吗？
 还要对比主动调用、主动拒绝、只回文本、用量缺失和中途断流。先记录原生终止状态和项目类型，再看业务层是否走到了同一分支。[三协议实验](./adapters)给出可重复的回包。只改地址无法验证这些行为。
-:::
-
-## 自己动手
-
-在 PyCharm 中运行 `labs/l06_protocol.py`。构造一个只有拒答项目的消息，再让它和工具请求同时出现。本例按什么顺序处理？
-
-::: details 展开参考解法与验收结果
-```python
-refusal = {"type": "message", "content": [{"type": "refusal", "refusal": "无法回答"}]}
-print(classify({"status": "completed", "output": [call, refusal]}))
-```
-输出“拒答”。这是本应用选择的保守策略，同一批输出中出现拒答时停止工具执行。
 :::
 
 **模型 API 与对话** · [本篇目录](../catalog#llm) · [环境与验证说明](../reference#versions)

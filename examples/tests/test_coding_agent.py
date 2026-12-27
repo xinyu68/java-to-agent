@@ -2,6 +2,7 @@ import asyncio
 import json
 import subprocess
 from types import SimpleNamespace
+from unittest.mock import patch as watch
 
 import httpx
 import pytest
@@ -9,10 +10,31 @@ from openai import OpenAI
 from pydantic import ValidationError
 
 from coding.gate import Check, evaluate
+from coding.mini import agent
 from coding.mini.agent import online, run
 from coding.mini.repo import HISTORY, checkout, locate
 from coding.mini.runner import Edit, check, patch
 from verify_coding_mcp import verify
+from verify_coding_review import review
+
+
+def test_only_report_premature_limit():
+    assert review() == ["wrong"]
+
+
+def test_same_patch_on_clean_copy_only(tmp_path):
+    choice = Edit(placement="before_limit")
+    diffs = []
+    for name in ("first", "second"):
+        root = tmp_path / name
+        root.mkdir()
+        checkout(root)
+        diffs.append(patch(root, choice))
+        original = (root / "history.py").read_bytes()
+        with pytest.raises(ValueError, match="基线已变化"):
+            patch(root, choice)
+        assert original == (root / "history.py").read_bytes()
+    assert diffs[0] == diffs[1]
 
 
 def test_search_and_baseline(tmp_path):
@@ -53,9 +75,42 @@ def test_stop_on_budget():
         run(rounds=4)
 
 
+# region reject
 def test_reject_extra_instruction():
-    with pytest.raises(ValidationError):
-        run(lambda *_: {"placement": "before_limit", "path": "api.py"})
+    with (watch.object(agent, "check", wraps=check) as checks,
+          watch.object(agent, "patch", wraps=patch) as edits):
+        with pytest.raises(ValidationError) as exc:
+            run(lambda *_: {"placement": "before_limit", "path": "api.py"})
+        assert exc.value.errors()[0]["type"] == "extra_forbidden"
+        assert checks.call_count == 1
+        assert edits.call_count == 0
+# endregion reject
+
+
+def test_stop_when_second_proposal_still_fails():
+    report = run(lambda *_: {"placement": "after_limit"}, rounds=2)
+    assert report["status"] == "STOPPED"
+    assert [len(s["failures"]) for s in report["steps"]] == [2, 2]
+    assert run(rounds=2)["status"] == "REVIEW_REQUIRED"
+
+
+def test_alias_reassignment_and_stale_line(tmp_path):
+    checkout(tmp_path)
+    alias = ("from history import list_tasks as fetch\n"
+             "first = fetch(rows, user, 2)\n"
+             "fetch = fallback\n"
+             "second = fetch(rows, user, 2)\n")
+    (tmp_path / "api.py").write_text(alias, "utf8")
+    old = locate(tmp_path, "list_tasks")
+    assert old["callers"] == ["api.py:2"]
+    (tmp_path / "history.py").write_text("\n\n" + HISTORY, "utf8")
+    current = locate(tmp_path, "list_tasks")
+    assert old["line"] == 1 and current["line"] == 3 and old != current
+    assert current["definition"] == old["definition"]
+    assert current["callers"] == ["api.py:2"]
+    local = "def view():\n" + "".join("    " + line for line in alias.splitlines(True))
+    (tmp_path / "api.py").write_text(local, "utf8")
+    assert locate(tmp_path, "list_tasks")["callers"] == ["api.py:3"]
 
 
 def test_reject_untrusted_program(tmp_path):

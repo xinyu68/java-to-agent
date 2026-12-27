@@ -19,5 +19,11 @@ def check(config):
 
 if __name__ == "__main__":
     file = Path(__file__).resolve().parents[1] / "compose.yaml"
-    print("服务", check(yaml.safe_load(file.read_text(encoding="utf-8"))))
+    config = yaml.safe_load(file.read_text(encoding="utf-8"))
+    print("服务", check(config))
     print("只对本机开放 API")
+    config["services"]["cache"]["ports"] = ["6379:6379"]
+    try:
+        check(config)
+    except AssertionError:
+        print("拒绝为 cache 增加宿主机端口")

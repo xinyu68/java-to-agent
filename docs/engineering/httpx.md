@@ -1,46 +1,83 @@
 # HTTPX 请求与超时
 
-Agent 查询业务系统时，连接超时、资源不存在、返回体缺字段会引发不同的处理动作。把 HTTP 请求收在一个边界函数里，上层就不必到处解析状态码。
+搜索文档时，页面总显示“没有结果”。后台却可能遇到三种情况，服务确实返回了空列表，服务返回 503，或者请求一直没等到回应。用一个空列表兜住这三种情况，会让用户以为资料不存在。
+
+这一章从最简单的一次同步请求开始。所有例子都在进程内完成，不访问公网。前两段只需要 [HTTPX 0.28.1](./environment)，校验返回结果时再用前面讲过的 [Pydantic](./models)。
+
+## 先看准备发出的请求
+
+约定搜索服务使用 `POST /search`。页码在地址里，关键词在 JSON 正文里。`httpx.Request` 可以先把请求组装好，光是创建对象还不会发出去。
+
+```python
+import json
+
+import httpx
+
+request = httpx.Request(
+    "POST",
+    "https://demo.invalid/search",
+    params={"page": 1},
+    json={"query": "接口"},
+)
+print(request.method, request.url)
+print(request.headers["content-type"])
+print(json.loads(request.content))
+```
+
+```text
+POST https://demo.invalid/search?page=1
+application/json
+{'query': '接口'}
+```
+
+`params=` 把字典拼到问号后面，页码出现在 URL 中。`json=` 把另一个字典编码成请求正文，同时设置内容类型。`request.content` 是字节，`json.loads` 把它还原为 Python 字典。这里的 `.invalid` 是示例地址，后面也不会向它建立连接。
 
 ## 先用本地替身看一次请求
 
-示例使用 `httpx.MockTransport`。它把真正组装好的请求交给一个本地函数，后者直接返回 HTTP 响应。示例域名不会被实际访问。第一轮调用等价于发送下方请求，服务端会返回页码和命中的条目。
+`httpx.Client` 负责发送请求。它可以保存共同的地址前缀和超时设置。在 `with` 里多次使用同一个客户端，离开时统一释放资源。
 
-```http
-POST /search?page=1 HTTP/1.1
-Content-Type: application/json
-
-{"query":"接口"}
-```
-
-```json
-{"items":["接口"],"page":"1"}
-```
-
-查询参数从 URL 读出，页码是字符串。`search` 只返回 `items`，调用方得到的列表中没有页码。
-
-先考虑一份看似方便的实现。假设 `response` 已经收到且状态为 200，原样返回 `response.json()["items"]` 有什么风险？在 PyCharm 新建 `shape.py`，不需要 HTTP 客户端就能复现问题。
+为了看清一次调用的来回过程，给客户端安排一个本地接收函数。`httpx.MockTransport(answer)` 会把组装好的请求交给 `answer`。这里传函数本身，等客户端发请求时才调用它。`httpx.Response` 是要还给客户端的响应，包含状态码和正文。
 
 ```python
-for payload in ({"items": []}, {"items": ["接口"]}, {"items": "接口"}):
-    print(list(payload["items"]))
+import json
+
+import httpx
+
+
+def answer(request):
+    word = json.loads(request.content)["query"]
+    print("收到", request.url.path, request.url.params["page"], word)
+    return httpx.Response(200, json={"items": [word]})
+
+
+with httpx.Client(
+    base_url="https://demo.invalid",
+    transport=httpx.MockTransport(answer),
+    trust_env=False,
+) as client:
+    response = client.post("/search", params={"page": 1}, json={"query": "接口"})
+    print("返回", response.status_code)
+    response.raise_for_status()
+    print(response.json()["items"])
 ```
 
-前两行是 `[]` 和 `['接口']`。第三行却是 `['接', '口']`。字符串也可以迭代，业务层可能把两个字当成两篇文档。即使把函数返回值标成 `list[str]`，Python 也不会自动在返回时检查类型。换成 `payload.get("items", [])` 还会把缺少字段伪装成查无结果。
+```text
+收到 /search 1 接口
+返回 200
+['接口']
+```
 
-下面的脚本用 [Pydantic 模型](./models) 声明响应中**必须**有 `items` 数组，数组里的每一项必须能通过字符串校验。这个模型只关心检索结果，额外的 `page` 按默认策略忽略。将它保存为 `e08_httpx.py`，右键 Run。需要当前解释器已安装 `httpx` 和 `pydantic`。
+执行到 `client.post` 时，当前代码停下来等 `answer` 返回，所以“收到”在“返回”之前。`response.raise_for_status()` 在 2xx 成功状态下允许继续，其他状态会抛出 `HTTPStatusError`。通过后再用 `response.json()` 解码**响应**正文。它和刚才传入的 `json=` 方向相反。
+
+上面只展示一次成功。实际调用方还要确认 `items` 真的是一组字符串。
+
+## 从一个搜索词追到六种结果
+
+下面的 `simulate` 仍然扮演服务。不同搜索词决定它返回哪种响应，`"慢"` 会立即抛出读取超时，模拟一次失败。`search` 是业务真正调用的函数。它把客户端作为参数接进来，所以可以换掉通信方式，保留同一份校验。
+
+`SearchResponse` 只声明了 `items: list[str]`。正常响应里多出的 `page` 按模型默认行为忽略。`ValidationError.errors()` 返回错误列表，第一项里的 `loc` 指出位置，`type` 告诉我们失败的规则。
 
 <<< @/../examples/engineering/e08_httpx.py [engineering/e08_httpx.py]
-
-## 按三层处理失败
-
-1. **请求没拿到响应。** `httpx.TimeoutException` 包括连接、读取、写入和等待连接池等超时。`timeout=3.0` 设置相应阶段的超时，它不能保证整次业务一定在三秒内结束。
-2. **拿到失败状态。** `raise_for_status()` 会针对非成功响应抛 `HTTPStatusError`。如果协议约定 404 表示文档不存在，可先单独返回 `None`。对 401 先排查凭证。对写入操作重试前先确认幂等性。
-3. **返回内容不符合契约。** `response.json()` 只负责解析。格式损坏时需要记录解析失败，结构错误可交给 `model_validate` 处理。
-
-`params=` 生成 URL 查询串，`json=` 负责编码 JSON 请求体，`headers=` 设置请求头。请求多个资源时用同一个 Client 复用连接池，并用 `with` 关闭资源。接真实接口时保留 `search`，替换构建 Client 的配置。
-
-## 先看六次调用的输出
 
 ```text
 ['接口']
@@ -51,107 +88,75 @@ for payload in ({"items": []}, {"items": ["接口"]}, {"items": "接口"}):
 状态码 503
 ```
 
-| 输入 | 在哪里中断 | 调用者看到什么 |
-|---|---|---|
-| 接口 | 正常读取 `items` | `['接口']` |
-| 空 | 数组合法，命中数为 0 | `[]` |
-| 错型 | `items` 是字符串 | `('items',) list_type` |
-| 缺键 | 响应体是 `{}` | `('items',) missing` |
-| 慢 | `client.post` 内抛读取超时 | `请求超时` |
-| 故障 | 已有响应，`raise_for_status` 抛异常 | `状态码 503` |
+| 搜索词 | 服务行为 | 代码走到哪里 |
+| --- | --- | --- |
+| 接口 | 200，`{"items":["接口"],"page":"1"}` | 校验通过，取出列表 |
+| 空 | 200，`{"items":[]}` | 唯一一次确认查询成功但没命中 |
+| 错型 | 200，`{"items":"接口"}` | `items` 存在，但类型是字符串 |
+| 缺键 | 200，`{}` | 对象里找不到 `items` |
+| 慢 | 模拟 `ReadTimeout` | `client.post` 抛出异常，拿不到完整响应 |
+| 故障 | 503，`{"detail":"暂不可用"}` | 状态检查阻止它进入成功模型 |
 
-“慢”会立刻结束，因为替身主动抛出异常。这里验证的是调用方如何处理超时，没有测试真实网络需要等待多久。
+`('items',)` 是只有一个元素的元组，末尾的逗号表示它是元组。若省略状态检查，最后一条错误正文也会被当成搜索结果，报出和第四条相同的 `missing`，从日志中就很难看出上游曾经返回 503。
 
-### 调试时该停在哪一行
+## 同一份坏数据，200 和 503 有什么差别
 
-给 `search` 的三行分别打断点，观察从调用到失败经历了几步。用 `word == "故障"` 作为断点条件，第二行的 `response.status_code` 为 503。继续执行后直接进入 `HTTPStatusError` 分支，根本没有解析 `items`。换成 `word == "慢"`，连 `response` 都没有赋值。换成 `"错型"`，前两步均完成，最后一步才出现 `ValidationError`。
-
-本例的上游始终发送有效 JSON。若响应为 200 但返回 HTML，`response.json()` 在建模前就会失败。处理这类错误时要保留状态和响应类型，避免把整份响应写入日志。工作中可把断点顺序变成排查顺序，先看是否拿到响应，再看状态，最后看结构。
-
-## 相同的请求换成异步客户端
-
-下面是只保留成功分支的独立脚本。先找异步上下文 `async with` 和等待响应的 `await`，后面的协程章节会解释事件循环。
+假设现在第二个搜索结果是 JSON 的 `null`，解码后对应 Python 的 `None`。下面直接构造三个响应，另外还放入一份只有普通文字的成功响应。手工创建响应时传入 `request=`，这样状态检查知道它对应哪条请求。
 
 ```python
-import asyncio
-import json
-
 import httpx
+from pydantic import BaseModel, ValidationError
 
 
-def simulate(request: httpx.Request) -> httpx.Response:
-    term = json.loads(request.content)["query"]
-    return httpx.Response(200, json={"items": [term], "page": request.url.params["page"]})
+class SearchResponse(BaseModel):
+    items: list[str]
 
 
-async def main():
-    transport = httpx.MockTransport(simulate)
-    async with httpx.AsyncClient(
-        base_url="https://demo.invalid", transport=transport, timeout=3
-    ) as client:
-        response = await client.post("/search", params={"page": 2}, json={"query": "索引"})
+request = httpx.Request("POST", "https://demo.invalid/search")
+bad = {"items": ["接口", None]}
+responses = [
+    httpx.Response(200, json=bad, request=request),
+    httpx.Response(503, json=bad, request=request),
+    httpx.Response(200, text="维护中", request=request),
+]
+
+for response in responses:
+    try:
         response.raise_for_status()
-        print(response.json())
-
-
-asyncio.run(main())
+        data = response.json()
+        print(SearchResponse.model_validate(data).items)
+    except httpx.HTTPStatusError as error:
+        print("状态码", error.response.status_code)
+    except ValidationError as error:
+        issue = error.errors()[0]
+        print(issue["loc"], issue["type"])
+    except ValueError:
+        print("正文无法按 JSON 解析")
 ```
-
-结果是 `{'items': ['索引'], 'page': '2'}`。这里等待发送与接收请求，普通响应体已经被读取，`response.json()` 直接解析内存里的内容，不加 `await`。
-
-## 在本机制造一次连接池耗尽
-
-[网络基础](./network)中的服务支持 HTTP/1.1。现在把连接池缩至一条连接，让第一个请求停在收到响应头、尚未读取响应体的位置。在 PyCharm 直接运行下面的文件，不需要先启动服务。
-
-<<< @/../examples/engineering/e08a_pool.py [engineering/e08a_pool.py]
 
 ```text
-等待连接池超时
-{"title": "接口"}
-404
+('items', 1) string_type
+状态码 503
+正文无法按 JSON 解析
 ```
 
-`max_connections=1` 限制池中连接总数，`max_keepalive_connections=1` 限制能保留的空闲连接。第一次查 99 时，连接仍归流式响应使用，等待 50 毫秒也拿不到，服务端没有收到这次查询。消费完响应体后，连接才有机会被复用。再次查 99 能得到真实的 404。
+第一个结果里的 1 是从零开始的下标。列表本身没问题，第二项需要字符串。第二个结果的正文完全相同，但在状态检查就停了。第三个结果通过了状态检查，却无法解码成 JSON。
 
-| 异常 | 正在等待 | 优先检查 |
-|---|---|---|
-| PoolTimeout | 本地连接池分配连接 | 并发量、流式响应是否关闭 |
-| ConnectTimeout | 建立连接 | 目标、网络与代理可达性 |
-| WriteTimeout | 发送下一块请求数据 | 上传大小、对方是否还在读取 |
-| ReadTimeout | 接收下一块响应数据 | 首字节及后续分块的间隔 |
+这里把 `ValidationError` 写在 `ValueError` 前面，因为前者也是后者的一种。若颠倒顺序，字段校验失败也会被误报成 JSON 解码失败。大型函数里可以让每个 `try` 只包住它负责的步骤。
 
-读超时约束等待下一块数据的时间。上游每秒吐一点内容，可能一直不触发 3 秒读超时。需要端到端期限时再加[总预算](./bounds)。
+## 按三层处理失败
 
-### 迁移到真实服务
+| 层次 | 识别依据 | 适合记录的信息 |
+| --- | --- | --- |
+| 传输 | `TimeoutException`、`ConnectError` 等请求异常 | 目标服务、操作、失败阶段、耗时 |
+| HTTP | `raise_for_status()` 抛出 `HTTPStatusError` | 状态码、请求标识，区分限流、服务故障等 |
+| 内容 | JSON 解码失败或模型校验失败 | 内容类型、字段路径、预期类型，避免把整份私有文档打进日志 |
 
-- 复用同一个 Client，在服务退出时关闭。异步服务对应 AsyncClient 和 `async with client.stream(...)`。示例拼接短文本只为显示结果，长流要边读边处理。一块字节未必对应一条消息。
-- HTTPX 默认会读取环境中的代理和证书配置。本机实验显式用 `trust_env=False` 隔离环境。企业网络要核对 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 和证书来源，保留证书校验。
+模拟传输适合验证条件分支。它没有真的等上 3 秒，也没有占用一个网络连接。真实的读取超时时，客户端还可能不知道服务器是否已经处理了请求，特别是有写入副作用的接口，不能见到超时就盲目重发。
 
-::: details 实验 · 将第一次查 99 移到读取完整响应体之后
-第一条“等待连接池超时”消失。提前退出流时也要离开上下文释放占用，但未读完的 HTTP/1.1 连接可能被关闭，下一次请求需要重新建连。
-:::
+<a id="相同的请求换成异步客户端"></a>
+<a id="在本机制造一次连接池耗尽"></a>
 
-[超时分类](https://www.python-httpx.org/advanced/timeouts/) · [连接池限制](https://www.python-httpx.org/advanced/resource-limits/) · [环境变量](https://www.python-httpx.org/environment_variables/)
+下一章在本机用一条真实连接看[连接池、超时与流式响应](./pool)。已经熟悉协程的读者可以直接查[同一份请求怎样用 AsyncClient 发送](./asyncio#async-client)。后面还有用 [Mock 替身](./mock)把这些分支写成可重复测试的例子。
 
-::: details 自测 · 删掉 raise_for_status()，“故障”会进入哪个分支？
-503 响应体可以解析为字典，但只有 `detail`。`SearchResponse` 会把它当成缺少 `items` 的成功响应，报 `missing`。这会和“缺键”得到同样的输出，丢失上游不可用的关键信息。
-:::
-
-## 自己动手
-
-在 PyCharm 调试 `e08_httpx.py`，给 `simulate` 打断点。展开 `request.url` 和 `request.content`，核对 URL 与请求体各自携带的参数。
-
-让模拟服务器对 `"坏元素"` 返回 `{"items": ["接口", null]}`。预判错误路径指向数组还是某个元素。再把响应状态改成 503，确认判断顺序。
-
-::: details 展开参考解法与验收结果
-在 `simulate` 的默认返回前补一个分支，并将 `"坏元素"` 追加到循环里的查询词。
-
-```python
-if query == "坏元素":
-    return httpx.Response(200, json={"items": ["接口", None]})
-```
-
-200 时输出 `('items', 1) string_type`，索引 1 指向第二项。把 200 改为 503 后应只输出 `状态码 503`。这两个结果可以分别纳入后面的[传输替身测试](./mock)。
-:::
-
-延伸阅读 · [HTTPX 传输层与 MockTransport](https://www.python-httpx.org/advanced/transports/) · [超时类型](https://www.python-httpx.org/advanced/timeouts/)
+延伸查阅 · [HTTPX 请求和响应](https://www.python-httpx.org/quickstart/) · [Client](https://www.python-httpx.org/advanced/clients/) · [MockTransport](https://www.python-httpx.org/advanced/transports/) · [异常分类](https://www.python-httpx.org/exceptions/)

@@ -19,13 +19,16 @@ order_id,side,tx_id,cents,occurred,visible
 
 仅把时间改为 10:12，就应该多出一行 `REC-017,business,BZ-017,10000,10:01,10:12`。这里的 `/account` 查询扣减，`/business` 查询业务，`/orders` 返回两侧记录。三者都接订单编号和时刻。课堂身份是固定标记，禁止把它当作生产登录凭据。
 
-## 在 IDEA 中运行
+## 哪个进程提供快照
 
-1. 从[示例包](/workshop.zip)解压，使用 IntelliJ IDEA 打开 `document-workshop/reconcile/java/pom.xml`。选择项目 SDK 为 JDK 8。
-2. 打开 `src/main/java/lab/LedgerService.java`，点击 `main` 左侧绿色运行按钮。运行配置的工作目录选包含这个 `pom.xml` 的 `java` 目录。
-3. 打开 [Java 健康入口](http://127.0.0.1:8023/health)，看到 `ready` 表明进程能响应。这个检查没有读取业务文件。
-4. 在 PyCharm 打开同一份工程的 `main_reconcile.py` 运行配置，新增环境变量 `RECON_JAVA_URL`，值为 `http://127.0.0.1:8023`，重新启动 Python。只有开启这个选项时，Python 才发布教学快照。
-5. 在[工作台](http://127.0.0.1:8022/)运行 REC-017 的两次排查。若只看到 SQLite，检查上一步是否把变量写到了别的运行配置。
+`LedgerService` 在启动时注册查询地址，收到业务请求才会打开文件。`/health` 返回 `ready` 只表示进程可响应。工作台在开启 Java 模式后写入快照，并为每个批次生成版本号。查询带上这个版本号，避免把刚导入的账户记录和上一批业务记录拼在一起。
+
+::: details 可选环境 · IDEA 和 PyCharm 分别运行什么
+
+[示例包](/workshop.zip)中的 `document-workshop/reconcile/java/pom.xml` 对应 JDK 8 服务。IDEA 的主类是 `lab.LedgerService`，工作目录为包含该 `pom.xml` 的 `java` 目录，默认[健康入口](http://127.0.0.1:8023/health)在 8023 端口。
+
+PyCharm 的入口是同一工程的 `main_reconcile.py`，配置 `RECON_JAVA_URL=http://127.0.0.1:8023` 时，[工作台](http://127.0.0.1:8022/)会生成同日快照并使用 Java 读取业务流水。不填时默认单机运行。两边使用同一个数据目录。
+:::
 
 ## 从请求里读出约束
 
@@ -42,27 +45,45 @@ order_id,side,tx_id,cents,occurred,visible
 | 503 | 文件不可读 | 核对 IDEA 工作目录、文件权限和 Python 配置 |
 | 200 且只有表头 | 查询成功、当前不可见 | 进入宽限期判定 |
 
-## PyCharm 动手 · 从外部验证接口
+## 日期一变，23:59 还能排在 00:01 前面吗
 
-在 `document-workshop` 根目录新建一个练习文件。保持上述两个服务运行，只读取第一行版本号。不要把它写死在代码里。
+一笔订单有两份业务回执 A 和 B。两份都发生在 3 月 1 日 23:59，A 立即可见，B 到 3 月 2 日 00:02 才可见。站在 3 月 2 日 00:01，只看 `HH:MM` 会把昨天的 A 错当成今天晚上的记录。
 
-```python
-from pathlib import Path
-import httpx
-
-file = Path(__file__).parent / "data" / "reconcile.csv"
-with file.open(encoding="utf-8") as source:
-    version = source.readline().strip()
-
-headers = {"X-Demo-Key": "demo-a", "X-Snapshot": version}
-with httpx.Client(base_url="http://127.0.0.1:8023", trust_env=False) as client:
-    for at in ("10:05", "10:12"):
-        r = client.get("/business/REC-017", params={"at": at}, headers=headers)
-        print(at, r.status_code, len(r.text.splitlines()) - 1)
+```text [日期版快照的完整内容]
+v2:batch01
+order_id,side,tx_id,cents,occurred,visible
+REC-017,business,A,10000,2026-03-01T23:59:00Z,2026-03-01T23:59:00Z
+REC-017,business,B,10000,2026-03-01T23:59:00Z,2026-03-02T00:02:00Z
 ```
 
-::: details 自测与参考结果 · 怎样让健康检查成功，订单查询却失败
-上面的预期是 `10:05 200 0` 和 `10:12 200 1`。把 `headers["X-Snapshot"]` 改成 `"old"`，业务请求返回 409，而健康入口仍返回 ready。此时禁止按响应行数计算业务结果，要先检查状态码。重新运行练习文件恢复真实版本即可。
+```http
+GET /v2/business/REC-017?at=2026-03-02T00:01:00Z HTTP/1.1
+Host: 127.0.0.1:8023
+X-Demo-Key: demo-a
+X-Snapshot: v2:batch01
+```
+
+这里明确规定 `Z` 代表 UTC，精度到秒。`instant` 先限定格式，再用 [LocalDateTime.parse](https://docs.oracle.com/javase/8/docs/api/java/time/LocalDateTime.html) 检查日期是否合法，最后按 UTC 转为时间点。`firstSeen.isAfter(cutoff)` 的意思是“第一次能看到它时，查询已经结束了吗”。取反就包含了相等的边界。
+
+<<< @/../examples/reconcile/java/src/main/java/lab/LedgerService.java#instant
+
+| 请求与快照 | HTTP | 响应里有哪些数据行 |
+|---|---:|---|
+| 同日接口用原快照查 10:05 / 10:12 | 200 | 先只有表头，后来有 BZ-017 |
+| 日期接口查 3 月 2 日 00:01 | 200 | A |
+| 日期接口查 3 月 2 日 00:02 | 200 | A、B |
+| 日期接口只传 00:01，或日期填 2 月 30 日 | 400 | 拒绝无效参数 |
+| 日期接口拿到旧快照，即使批次号一致 | 409 | 拒绝混读，不能猜昨天还是今天 |
+| 日期快照的一行混入 `00:02` | 503 | 数据源无效，不能当作查空 |
+
+日期查询是独立的契约示例。原工作台、MCP 和 CSV 导入仍使用同日格式。生产迁移还需要同时改变写入方、规则日期和上下游校验。只在读取时补一个“今天”会让历史回放失真。
+
+::: details JDK 8 服务收到的完整对照请求
+
+`check_dates` 使用独立临时快照，`remote` 是 HTTPX 客户端。完整的 `test_java_snapshot` 负责编译并启动服务、检查旧快照被拒绝、最后关闭子进程。
+
+<<< @/../examples/tests/test_reconcile_java.py#dated
+
 :::
 
 延伸阅读 · [JDK 8 HttpServer 接口](https://docs.oracle.com/javase/8/docs/jre/api/net/httpserver/spec/com/sun/net/httpserver/HttpServer.html) · [跨进程联调](./integration)

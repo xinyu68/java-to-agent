@@ -13,7 +13,7 @@
 
 ## 先分清消息重放和两次业务动作
 
-前三列分别记录来源、流水号和整数分。在 PyCharm 运行下面的独立实验。
+前三列分别记录来源、流水号和整数分。下面只保留区分重放与重复所需的三个字段。
 
 ```python [distinct_entries.py]
 events = [
@@ -70,14 +70,14 @@ business 1 10000
 
 ## 只改一个条件做对照
 
-在配套工程根目录创建 `boundary.py`，右键运行。这里自己构造扣减证据，不依赖预置数据库。
+下面从配套引擎导入 `compare`，内存中只有一笔 10:00 的扣减。前三次均成功查空，最后一次业务超时。四个输出字段是状态、建议复查时刻、当前差额、是否需要人工复核。
 
 ```python [boundary.py]
 from reconcile.ledger import compare
 
 entries = [dict(order_id="REC-020", side="account", tx_id="TX-020",
                 cents=8000, occurred="10:00", visible="10:00")]
-for at, timeout in [("10:14", False), ("10:15", False), ("10:15", True)]:
+for at, timeout in [("10:14", False), ("10:15", False), ("10:16", False), ("10:16", True)]:
     result = compare("REC-020", at, entries, timeout=timeout)
     print(result["status"], result["retry_at"], result["diff_cents"], result["review"])
 ```
@@ -85,34 +85,45 @@ for at, timeout in [("10:14", False), ("10:15", False), ("10:15", True)]:
 ```text
 wait 10:15 8000 False
 missing None 8000 True
+missing None 8000 True
 unknown None None True
 ```
 
-第一次到第二次只改时点，第二次到第三次只改调用是否超时。若第二行仍然等待，检查条件有没有写成 `now <= deadline`。若第三行差额仍为 8000，检查超时标志有没有在适配层丢失。
+10:14 还差一分钟，10:15 刚到截止点，10:16 已超过截止点。后两次查空都得到 `missing`，因为判断等待使用严格小于。最后一次同样是 10:16，却连查询都没完成，差额和业务金额都只能是 `None`。
 
-::: details 自测 · 如果业务允许分两次扣减呢？
+::: details 如果业务允许分两次扣减呢？
 原来的笔数约束已经失效。先引入分期编号、允许的笔数及每期金额，再验证各期是否齐全。直接删除重复分支，会让误扣和真实分期无法区分。没有这类证据时先转人工。
 :::
 
-## 自己动手 · 迟到业务流水将怎样改变结论
+## 10:15 已经判了缺单，10:17 还能匹配吗
 
-在 `boundary.py` 的 `entries` 中补一笔同金额业务流水，发生于 10:03，首次可见于 10:17。分别在 10:15、10:17 和 10:17 超时三个场景下断言状态和证据。
+这次把迟到的 BZ-020 放进完整输入。它发生在 10:03，首次可见时间是 10:17。下面的每次调用都重新从同一份事件计算。
 
-::: details 参考解法与验收
-```python
-entries.append(dict(order_id="REC-020", side="business", tx_id="BZ-020",
-                    cents=8000, occurred="10:03", visible="10:17"))
-before = compare("REC-020", "10:15", entries)
-after = compare("REC-020", "10:17", entries)
-failed = compare("REC-020", "10:17", entries, timeout=True)
-assert before["status"] == "missing" and before["proof"] == ["TX-020"]
-assert after["status"] == "matched" and after["proof"] == ["TX-020", "BZ-020"]
-assert failed["status"] == "unknown" and failed["proof"] == ["TX-020"]
-assert failed["business_cents"] is None and failed["diff_cents"] is None
+```python [late_entry.py]
+from reconcile.ledger import compare
+
+entries = [
+    dict(order_id="REC-020", side="account", tx_id="TX-020",
+         cents=8000, occurred="10:00", visible="10:00"),
+    dict(order_id="REC-020", side="business", tx_id="BZ-020",
+         cents=8000, occurred="10:03", visible="10:17"),
+]
+for at, timeout in [("10:15", False), ("10:17", False), ("10:17", True)]:
+    result = compare("REC-020", at, entries, timeout=timeout)
+    print(at, result["status"], result["proof"], result["diff_cents"])
 ```
 
-三次计算共用同一份输入，得到不同结果，原因都能从时点或调用状态解释。若要保留历史决定，应另存每次调查的输入、时间和结果，不能用最后一轮覆盖前两轮。
-:::
+```text
+10:15 missing ['TX-020'] 8000
+10:17 matched ['TX-020', 'BZ-020'] 0
+10:17 unknown ['TX-020'] None
+```
+
+第一份报告保留当时查空的证据，第二份多了业务凭证，第三份只保留可信的账户凭证。后来对上了也不应把第一份报告改写成当时已匹配。
+
+## 重放的判断也适用于退款吗
+
+[第 5 章](./model)区分了“同一个事件再次投递”和“两笔不同事件”。同一快照里，扣减 10000 分，退款 A 已完成 2000 分，原样重放一次只算一次。退款 B 的 500 分还在处理中，确认净额为 8000。若 A 又变成 2500 分，需要拒绝冲突。这里单独按退款状态核算，不能把退款当成第二笔正向扣减。完整实现与边界见[第 32 章](./defense)。
 
 延伸阅读 · [Python 字典的 setdefault](https://docs.python.org/zh-cn/3.12/library/stdtypes.html#dict.setdefault) · [Java 8 Map.putIfAbsent](https://docs.oracle.com/javase/8/docs/api/java/util/Map.html#putIfAbsent-K-V-)
 

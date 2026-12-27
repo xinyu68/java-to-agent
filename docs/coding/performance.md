@@ -32,24 +32,47 @@ WHERE owner=? AND task=? ORDER BY order_id;
 
 为了看清差异，下面使用没有主键的独立中间表 `staging`，共 1,000 个任务，每个任务两条记录。整个实验在内存 SQLite 中运行，不连接外部数据库。
 
-<<< @/../examples/coding/receipts/diagnosis.py
+`owner` 和 `task` 负责选中同一批订单，`order_id` 决定这一批返回的顺序。下面的完整示例每次只保留一个待比较的索引。`plan` 的每一行取第 4 列描述，两个查询参数从占位符传入，索引列名只来自程序内固定的三种选择。
 
-重点读 `explain()`。先固定数据、查询、参数，记录原始计划和实际返回行。然后只添加一个索引，再次执行。想独立运行时，可将上面文件复制到空白 Python 脚本，并在末尾追加以下代码。
+```python [staging_plan.py]
+import sqlite3
+from contextlib import closing
 
-```python
-before, after = explain()
-print(before[0])
-print(after[0])
-print(before[1] == after[1], after[1])
+with closing(sqlite3.connect(":memory:")) as db:
+    db.execute("CREATE TABLE staging(owner, task, order_id, ticket_id)")
+    db.executemany("INSERT INTO staging VALUES (?,?,?,?)", [
+        ("alice", f"J{i}", key, f"T-{i * 1000 + n}")
+        for i in range(1, 1001) for n, key in enumerate(["A17", "A18"], 1)
+    ])
+    sql = "SELECT order_id, ticket_id FROM staging WHERE owner=? AND task=? ORDER BY order_id"
+    params = ("alice", "J1")
+    expected = [("A17", "T-1001"), ("A18", "T-1002")]
+    for columns in ("", "owner, task", "owner, task, order_id"):
+        if columns:
+            db.execute(f"CREATE INDEX staging_scope ON staging({columns})")
+        rows = db.execute(sql, params).fetchall()
+        assert rows == expected
+        plan = db.execute("EXPLAIN QUERY PLAN " + sql, params)
+        print([r[3] for r in plan], rows)
+        if columns:
+            db.execute("DROP INDEX staging_scope")
+    print("只查用户", db.execute("SELECT count(*) FROM staging WHERE owner=?", ("alice",)).fetchone()[0])
 ```
 
-```text [课堂环境的一次输出]
-['SCAN staging', 'USE TEMP B-TREE FOR ORDER BY']
-['SEARCH staging USING INDEX staging_scope (owner=? AND task=?)']
-True [('A17', 'T-1001'), ('A18', 'T-1002')]
+```text [本机 SQLite 的一次输出]
+['SCAN staging', 'USE TEMP B-TREE FOR ORDER BY'] [('A17', 'T-1001'), ('A18', 'T-1002')]
+['SEARCH staging USING INDEX staging_scope (owner=? AND task=?)', 'USE TEMP B-TREE FOR ORDER BY'] [('A17', 'T-1001'), ('A18', 'T-1002')]
+['SEARCH staging USING INDEX staging_scope (owner=? AND task=?)'] [('A17', 'T-1001'), ('A18', 'T-1002')]
+只查用户 2000
 ```
 
-第一行说明这次 SQLite 在 staging 上做扫描，并借临时 B 树完成排序。第二行能沿组合索引按 owner、task 查找，计划里也不再显示额外的临时排序。第三行证明这一次改动保留了预期的两行及其顺序。
+| 索引 | 如何定位 | 本次是否单独排序 |
+|---|---|---|
+| 没有 | 扫描中间表 | 是 |
+| 用户、任务 | 找到这个用户的这次调查 | 是 |
+| 用户、任务、订单 | 定位后按订单号读取 | 计划未显示额外排序 |
+
+前面三行都和独立预期的两对值相同。最后一行只统计用户，不再限定任务，范围放大到 2,000 条。如果漏掉 `task`，修改前后两个方案仍可能返回相同的错误集合。代码中的 `assert` 直接对照预期，能排除这种情况。
 
 这里没有测量端到端延时。SQLite 的计划文本可能随版本、统计信息和数据规模变化，测试只断言结果的正确性。对于真实服务，还要在可控环境中比较查询次数、返回行数、连接池等待、数据库执行耗时和请求延时分布。不要把这份 SQLite 计划直接解释成 MySQL 或 PostgreSQL 的计划。
 
@@ -66,20 +89,16 @@ True [('A17', 'T-1001'), ('A18', 'T-1002')]
 
 配套 Java 发送方用 `Ledger.find` 演示逐笔读映射，课堂实现只有合成数据。若改成真正的远程逐单读取，应先测量，再决定是否改为按受信任的任务范围批量读取。即使批量返回有序，客户端也必须根据订单号配对。
 
-::: details 自测 · 为什么不给性能测试写死一段执行计划字符串？
+::: details 为什么不给性能测试写死一段执行计划字符串？
 优化器可能因为版本、数据或统计信息改变计划却仍然高效。先断言身份、结果、顺序一致。需要控制性能时，使用代表性数据集、稳定环境和有解释力的阈值，把计划作为诊断证据保存。
 :::
 
-::: details 面试追问 · 把 ticket_id 也加入组合索引会不会更快？
+::: details 把 ticket_id 也加入组合索引会不会更快？
 有机会形成覆盖索引，减少回表读取。代价是索引更宽，写入、存储和缓存成本上升。每次只返回两行的样本很难证明有收益，应比较真实工作负载的读写比例、计划和延时。
 :::
 
-## 自己动手
-
-在练习副本中保留查询条件，将索引改为只包含 `owner, task`。先推测能不能定位 J1、是否还需要按订单号排序，再运行 `explain()`。最后故意删除 SQL 的 `task` 条件，同时保留 owner 与正确数量的参数。
-
-::: details 参考解法与验收
-第一个实验在本例中通常仍能按 owner 和 task 搜索，排序时可能重新出现临时 B 树。第二个实验查询变为 `WHERE owner=? ORDER BY order_id`，参数改成 `("alice",)`。训练数据全属 Alice，结果从两条扩大为 2,000 条。只核对“建索引前后结果相同”仍可能全绿，因此还应与独立预期 `[("A17", "T-1001"), ("A18", "T-1002")]` 比较。
+::: details 和配套程序里的 explain 有什么区别
+`coding/receipts/diagnosis.py` 的 `explain` 做首尾两次对照，`verify_receipts.py` 会打印这两次的执行计划。正文另加了中间的双列索引，便于看清能定位和能免排序之间的差别。
 :::
 
 **AI 辅助故障排查与性能优化** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)

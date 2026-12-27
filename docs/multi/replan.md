@@ -8,7 +8,7 @@ import MultiLab from '../.vitepress/theme/MultiLab.vue'
 
 ## 先操作一次计划
 
-轮流选 A17、T30、P40，逐步观察调查路径。把手指停在第一次发放查询完成的地方，先猜下一步需要哪一种证据。
+第一次发放查询之后，A17 和 P40 都需要条款。T30 没拿到确定结果，先考虑能否补查。网页可按订单回放每一步。
 
 <MultiLab mode="plan" />
 
@@ -47,11 +47,11 @@ A17 [('delivery', 'empty')] budget_exhausted
 
 和 Java RPC 重试一样，生产系统要明确由哪一层重试、是否需要退避、是否会重复写入。这里补查的是只读动作。真实等待可能跨过业务时间边界，复核时要重新检查证据的新鲜度。更多例子见[传输超时与业务超时](../mcp/reliability)。
 
-::: details 自测 · 把 A17 的预算从 1 改成 2，最后会显示什么？
+::: details 把 A17 的预算从 1 改成 2，最后会显示什么？
 两次读取刚好拿到 empty 和 A1。下一轮直接返回 review，不再发出第三次读取。等待人工复核和已经创建工单是两个不同状态。
 :::
 
-::: details 面试追问 · 如何防止模型在两个计划之间反复切换？
+::: details 如何防止模型在两个计划之间反复切换？
 由执行器维护已完成动作、同一动作次数、总预算和最近的新证据。连续几轮无进展就停止，保存证据与停止原因。模型重写计划时不得重置这些计数。
 :::
 
@@ -66,24 +66,30 @@ A17 [('delivery', 'empty')] budget_exhausted
 | sent | 无需再查规则 | 报告已发放 |
 | 执行期间撤权 | 丢弃尚未交付的私有内容 | 停止该用户的调查 |
 
-在 `u11_replan.py` 的副本里把 T30 的第二次发放查询改成 sent。预期轨迹是 delivery 两次、随后 delivered。再把预算改为 1。第一次超时后，程序应在第二次读取前停止并给出 budget_exhausted。保留第一次超时这条观察，方便解释为什么没能确认状态。
+假设第二次发放查询恢复了。下面只用同一组回执说明可用次数如何影响结论，避免把变化藏在真实等待里。
 
-::: details 进程恢复后，怎样避免重新得到满额预算？
-把“已经尝试的次数”和“已经验证的事实”分开持久化。远端已经收到请求、本地还没写入结果时，两者可能不相等。下一节[长任务实验](./harness)会复现这个时间差。
-:::
-
-## 自己动手
-
-在 PyCharm 打开 `multi_labs/u11_replan.py`。模拟 T30 第一次查询超时，第二次查到已发放。检查是否还会读取条款。
-
-::: details 展开参考解法与验收结果
-把 `facts[action] = status` 修改为以下一行，位置仍在发放查询分支内。
-
-```py
-facts[action] = "sent" if order == "T30" and attempts == 2 else status
+```python
+replies = ["timeout", "sent"]
+for budget in (1, 2):
+    trace = []
+    result = "budget_exhausted"
+    for status in replies[:budget]:
+        trace.append(("delivery", status))
+        if status == "sent":
+            result = "delivered"
+            break
+    print(trace, result)
 ```
 
-应看到 `T30 [('delivery', 'timeout'), ('delivery', 'sent')] delivered`，轨迹里没有 rule，A17 和 P40 保持原样。
+```text
+[('delivery', 'timeout')] budget_exhausted
+[('delivery', 'timeout'), ('delivery', 'sent')] delivered
+```
+
+第一行甚至没有发出第二个请求，不能声称两次都超时。第二行已拿到发放记录，无需继续查规则。原程序的 T30 则是两次都查过且都超时，结论为 `unknown`。
+
+::: details 进程恢复后，怎样避免重新得到满额预算？
+把“已经尝试的次数”和“已经验证的事实”分开持久化。远端已经收到请求、本地还没写入结果时，两者可能不相等。后面的[长任务实验](./harness)会复现这个时间差。
 :::
 
 **任务规划与自主执行** · [本篇目录](../catalog#multi) · [实验环境与复现](../reference#multi)

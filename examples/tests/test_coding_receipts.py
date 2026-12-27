@@ -3,7 +3,7 @@ from contextlib import closing
 import pytest
 
 from coding.receipts.contract import classroom, confirm
-from coding.receipts.diagnosis import REVERSED, by_position, explain
+from coding.receipts.diagnosis import REVERSED, by_position, compare, explain
 
 EXPECTED = {"A17": "T-1001", "A18": "T-1002"}
 
@@ -24,6 +24,10 @@ def test_position_is_not_identity():
     wrong = by_position(["A17", "A18"], ["T-1002", "T-1001"])
     assert set(wrong.values()) == set(EXPECTED.values())
     assert wrong != EXPECTED
+    actual = by_position(["A17", "A18", "A19"], ["T-1002", "T-1001", "T-1003"])
+    assert compare(actual, {}) == ("待核实", [], [])
+    assert compare(actual, EXPECTED) == ("待核实", [], [])
+    assert compare(actual, {**EXPECTED, "A19": "T-1003"}) == ("已逐单对照", ["A17", "A18"], ["A19"])
 
 
 def test_replay_is_order_independent(db):
@@ -62,6 +66,9 @@ def test_only_verified_single_can_use_old_shape(db):
     with pytest.raises(ValueError):
         confirm(db, "alice", "J2", {"receipts": ["T-1001"]})
     assert confirm(db, "alice", "J2", {"receipts": ["T-2001"]}) == {"A17": "T-2001"}
+    with pytest.raises(ValueError, match="票号归属未经核实"):
+        confirm(db, "alice", "J2", {"receipts": ["T-1001"]})
+    assert db.execute("SELECT mapping FROM accepted").fetchall() == [('{"A17": "T-2001"}',)]
     assert confirm(db, "alice", "J2", batch(("A17", "T-2001"))) == {"A17": "T-2001"}
     assert db.execute("SELECT count(*) FROM accepted").fetchone() == (1,)
 

@@ -20,6 +20,7 @@ public class OrderController {
         ROWS.put("P40", new Order("alice", "预售", "paid", "empty"));
         ROWS.put("U50", new Order("alice", "普通", "unpaid", "empty"));
         ROWS.put("B01", new Order("bob", "普通", "paid", "empty"));
+        ROWS.put("A18", new Order("alice", "普通", "paid", "empty"));
     }
 
     private static class Order {

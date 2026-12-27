@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
 from pydantic import ValidationError
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from .access import current_user
@@ -73,6 +73,14 @@ def search(criteria: Search, owner: User, session: Database):
         match = or_(match, Document.body.contains(criteria.query, autoescape=True))
     statement = select(Document).where(Document.owner == owner, match)
     return session.scalars(statement.order_by(Document.id.desc()).limit(criteria.limit)).all()
+
+
+# region stats
+@router.get("/stats")
+def stats(owner: User, session: Database) -> dict[str, int]:
+    statement = select(func.count()).select_from(Document).where(Document.owner == owner)
+    return {"total": session.execute(statement).scalar_one()}
+# endregion stats
 
 
 @router.get("/{doc_id}", response_model=Detail)

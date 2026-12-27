@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 from queue import Queue
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, UploadFile
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -98,10 +99,13 @@ def create_app(db: Path, *, java_url="", live=False, use_mcp=False) -> FastAPI:
         status: str = "",
         offset: int = Query(0, ge=0),
         limit: int = Query(1000, ge=1, le=1000),
+        review_only: bool = False,
     ):
         items = ledger.batch(db, at)
         if status:
             items = [item for item in items if item["status"] == status]
+        if review_only:
+            items = [item for item in items if item["review"]]
         return items[offset : offset + limit]
 
     @api.get("/api/rows")
@@ -143,14 +147,27 @@ def create_app(db: Path, *, java_url="", live=False, use_mcp=False) -> FastAPI:
             span.set_attribute("investigation.mode", form.mode)
             if java_url and not version:
                 raise ValueError("快照发布未完成，请重新导入或重启")
-            service = java.reader(java_url, version) if java_url else None
+            task_id = uuid4().hex
+            diagnostics = []
+            if form.fault == "timeout":
+                diagnostics.append("simulation:timeout")
+            service = None
+            if java_url:
+                service = java.reader(java_url, version, task_id=task_id, record=diagnostics.append)
             if use_mcp:
-                service = java.via_mcp(db, service)
+                service = java.via_mcp(db, service, record=diagnostics.append)
+
+            def on_step(text):
+                if callback:
+                    callback({"task_id": task_id, "step": text})
+
             result = agent.investigate(
-                db, **form.model_dump(), business=service, live=live, on_step=callback
+                db, **form.model_dump(), business=service, live=live, on_step=on_step,
+                _task_id=task_id, trace_id=format(span.get_span_context().trace_id, "032x"),
+                diagnostics=diagnostics,
             )
             span.set_attribute("investigation.status", result["status"])
-            return {**result, "trace_id": format(span.get_span_context().trace_id, "032x")}
+            return result
 
     # endregion run
 
@@ -165,7 +182,7 @@ def create_app(db: Path, *, java_url="", live=False, use_mcp=False) -> FastAPI:
 
         def work():
             try:
-                result = run(form, lambda text: events.put({"step": text}))
+                result = run(form, events.put)
                 events.put({"result": result})
             except Exception:
                 events.put({"error": "排查未完成，请检查数据与依赖后查看任务记录"})

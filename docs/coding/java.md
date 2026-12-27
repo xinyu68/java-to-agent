@@ -65,9 +65,9 @@ X-Demo-Key: demo-a
 
 这个入口有意保持很薄，成功响应的字段收窄由 FastAPI 和 SQL 投影负责。若 Java 对接的是可能失控的上游，或者 Java 自己维护独立的对外响应协议，应增加响应结构校验，不能把字节转发当作数据脱敏。
 
-## 在 IDEA 里证明请求真的转发了
+## 哪个请求真正离开了控制器
 
-用 IDEA 将 `coding/history/java/pom.xml` 作为 Maven 项目打开，Project SDK 与 Maven Runner 选择 JDK 8。初次导入需要下载依赖。打开 `src/test/java/lab/history/HistoryTest.java`，点击类名左侧的运行按钮。三个测试均不需要先启动 8030。
+`HistoryTest` 用 MockMvc 把请求送到控制器，再由模拟上游接收 Java 发出去的 HTTP 请求。它能检查出站地址、参数和请求头，测试期间不需要 Python 服务。
 
 | 测试方法 | 检查点 |
 |---|---|
@@ -81,20 +81,28 @@ X-Demo-Key: demo-a
 
 若测试显示没有向预期 URI 发请求，先检查校验是否已经拦截，再看实际 URI 和预期值。若出现 `UnsupportedClassVersionError`，检查编译所用的 JDK 与运行配置里的 JRE 是否匹配。
 
-::: details 自测 · 两个同值的 limit=2 需要接受吗？
+::: details 两个同值的 limit=2 需要接受吗？
 本次契约也拒绝。不同框架对重复键可能选第一个、最后一个或合并为列表。入口和下游都检查数量，让调用者收到可解释的拒绝。
 :::
 
-::: details 面试追问 · 为什么 Java 校验后 Python 还要独立验证？
+::: details 为什么 Java 校验后 Python 还要独立验证？
 Python 可能有多个调用者，而且数据权限最终落在它的查询条件里。Java 提前拒绝输入，Python 保证直接调用时仍然有相同的业务边界。两端约定由同一组联调样本持续检查。
 :::
 
-## 自己动手
+## 绑定白名单还在，为什么测试报错
 
-在练习副本中，让 AI 删除未知参数检查，理由是“已经有绑定白名单”。先预测哪个测试会失败，再运行验证。
+请求是 `GET /tasks?owner=bob`，头里带 Alice 的课堂身份。规定是直接返回 422，上游调用次数应为 0。
 
-::: details 参考解法与验收
-`setAllowedFields` 不给 DTO 绑定 owner，但请求仍可能进入出站调用。`invalidRequestsStopHere` 未配置任何可接受的上游调用，因此错误放行会直接暴露。恢复原始参数表检查，三项测试都应通过。
+在临时副本里只移除“参数名必须为 `limit` 或 `cursor`”这部分判断。重复参数检查和 `setAllowedFields` 仍保留。`invalidRequestsStopHere` 立即报错，模拟上游看见了本来不该发出的请求。
+
+```text [JUnit 错误摘要]
+No further requests expected: HTTP GET http://localhost:8030/tasks?limit=2
+```
+
+为什么请求里反而没有 `owner`？因为绑定器确实忽略了它。DTO 随后只剩默认值 `limit=2`，代码把请求当成正常查询转发了。这个结果能证明错误放行，不能据此断言返回过 Bob 的数据。恢复原始参数名检查后，三项 Java 测试都通过。另有一组配对请求使用同一个 `limit=2` 和 Alice 的身份。加 `owner=bob` 得 422、没有出站请求，去掉它后以 `demo-a` 转发。
+
+::: details 可选 · 在 IDEA 查看这一组测试
+`coding/history/java/pom.xml` 是独立的 Maven 项目。项目 SDK 与 Maven Runner 使用 JDK 8。依赖导入完成后，`src/test/java/lab/history/HistoryTest.java` 类名旁的运行按钮会执行以上三项。默认代码已包含原始参数检查。
 :::
 
 **AI 辅助日常业务开发** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)

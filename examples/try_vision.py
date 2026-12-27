@@ -4,29 +4,10 @@ from base64 import b64decode, b64encode
 from json import dumps, loads
 
 import httpx
-from pydantic import BaseModel, ConfigDict
 
+from labs.l08_ticket import Ticket, review
 from model_lab.display import read_sample, sample
 from model_lab.providers import URLS, credentials, headers, parse
-
-
-# region contract
-class Ticket(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-    ticket: str | None
-    count: int | None
-    cents: int | None
-
-
-def review(row):
-    if row.ticket is None or row.count is None or row.cents is None:
-        return "缺字段，复核"
-    if len(row.ticket) != 3 or not row.ticket.isascii() or not row.ticket.isdigit():
-        return "票号异常，复核"
-    if row.count <= 0 or row.cents != row.count * 600:
-        return "金额异常，复核"
-    return "通过本地规则"
-# endregion contract
 
 
 # region image

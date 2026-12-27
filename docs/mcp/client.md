@@ -30,44 +30,52 @@ delivery 2026-07-28
 - 工具清单很大时，要给分页设置总超时或页数上限。若服务异常地反复给出同一个游标，应明确报错，不能陷入死循环。
 - 持有多个服务的工具清单时，用服务来源和工具名共同定位远端目标。授权环境变化后，重新核对列表，避免把其他调用者的清单直接拿来用。
 
-::: details 自测 · 若第一页只有两个工具，能否据此认定已经读完？
+::: details 若第一页只有两个工具，能否据此认定已经读完？
 不能根据数量推断。用返回的 next_cursor 判断是否还需继续查询。SDK 已把协议的 nextCursor 映射到该属性。
 :::
 
-::: details 面试追问 · 能力声明和工具清单分别解决什么？
+::: details 能力声明和工具清单分别解决什么？
 能力声明说明能否调用这类方法。工具清单才给出具体名称、说明与参数结构。真实调用还要通过服务端授权与输入校验。
 :::
 
 ## 当第二页永远请求不完
 
-假设服务端给出三页响应，返回的下一页游标依次是 `p2`、`p3`、`p2`。前文的最小循环只检查 None，遇到这种异常会继续重复请求。实际调用方需要在预算内停止，避免无限占用连接或模型动作。
+首屏工具列表为空，能不能马上返回？下面这个服务把发放工具放在第二页。我们用 `AsyncMock` 依次返回两个对象，真实的 `tool_names` 仍按协议字段去读。第二次回放里，服务器反复要求读取 p2。
 
-```python [可独立运行 · 手工模拟服务端游标]
-pages = {None: "p2", "p2": "p3", "p3": "p2"}
-seen = set()
-cursor = None
-while True:
-    if cursor in seen or len(seen) >= 32:
-        print("目录无效", len(seen))
-        break
-    seen.add(cursor)
-    cursor = pages[cursor]
-    if cursor is None:
-        print("目录完整")
-        break
+```python
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from mcp_labs.m11_client import tool_names
+
+async def example(last):
+    client = SimpleNamespace(
+        server_capabilities=SimpleNamespace(tools=object()),
+        list_tools=AsyncMock(side_effect=[
+            SimpleNamespace(tools=[], next_cursor="p2"),
+            SimpleNamespace(tools=[SimpleNamespace(name="query_delivery")], next_cursor=last),
+        ]),
+    )
+    try:
+        print(await tool_names(client))
+    except ValueError as error:
+        print(error)
+    print("请求次数", client.list_tools.await_count)
+
+asyncio.run(example(None))
+asyncio.run(example("p2"))
 ```
 
-输出 `目录无效 3`。把 p3 对应的值换成 None，输出 `目录完整`。32 是课堂程序自定的页数上限。游标由服务器产生，客户端原样回传，不尝试自行递增。还应给整轮发现设置总时限，避免每页都刚好慢于预期。
+```text
+['query_delivery']
+请求次数 2
+游标重复或页数超限
+请求次数 2
+```
 
-在 `mcp_workshop/reader.py` 中对照 `discover`。它先检查循环和页数，再把已审核工具纳入集合。若第二页失败，不发布这轮半成品。下一步要决定何时放弃旧目录，见[动态发现](./discovery)。
+两次都访问了首页和 p2。第一组读到 `None` 才交付列表。第二组虽然已经见到发放工具，下一次循环会发现 p2 用过，在第三个请求发出前拒绝整份目录。32 页是示例的保护上限，实际部署还要限制发现总时长。
 
-## 自己动手
-
-在 PyCharm 中运行 `mcp_labs/m11_client.py`。在 `main` 定义之前注册第二个无参只读工具，然后对名字列表排序再打印。
-
-::: details 展开参考解法与验收结果
-增加装饰器 `@server.tool()`，下一行写 `def service_version() -> str:`，函数体返回 `"demo"`。改用 `print(sorted(await tool_names(client)))`，预期为 `["query_delivery", "service_version"]` 两个名称。排序能让断言与注册顺序无关。
-:::
+`mcp_workshop/reader.py` 中的 `discover` 遵守同样的结束条件，只保留事先审核的工具。中途网络失败也不会返回半份名单。旧目录如何更新见[动态发现](./discovery)。
 
 **Resources、Prompts 与 MCP Client** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
 

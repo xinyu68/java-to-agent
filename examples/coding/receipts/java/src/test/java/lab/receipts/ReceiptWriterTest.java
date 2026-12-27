@@ -3,8 +3,10 @@ package lab.receipts;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Scanner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,6 +23,11 @@ class ReceiptWriterTest {
         when(ledger.find("alice", "J1", "A17")).thenReturn("T-1001");
         when(ledger.find("alice", "J1", "A18")).thenReturn("T-1002");
         JsonNode payload = ReceiptWriter.encode(ledger, "alice", "J1", Arrays.asList("A18", "A17"));
+        InputStream sample = getClass().getResourceAsStream("/j1.json");
+        try (Scanner scanner = new Scanner(sample, "UTF-8")) {
+            assertEquals(scanner.nextLine(), payload.toString());
+            assertEquals(false, scanner.hasNextLine());
+        }
         assertEquals(2, payload.get("version").intValue());
         JsonNode rows = payload.get("items");
         assertEquals(2, rows.size());

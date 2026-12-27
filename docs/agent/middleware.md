@@ -17,19 +17,25 @@ Alice 打开订单 A17，只获得“核对支付”的权限。界面上已经�
 
 ## 让身份留在工具内部
 
-下面的 `Scope` 固定了本次练习的三个输入。`frozen=True` 阻止对字段重新赋值，授权集合也使用不可变的 `frozenset`。这让多个步骤共享的意图更清楚。谁有资格创建这个对象，仍由服务端入口决定。
+下面的 `Scope` 固定了这次调用的三个输入。`frozen=True` 阻止对字段重新赋值，授权集合也使用不可变的 `frozenset`。这让多个步骤共享的意图更清楚。谁有资格创建这个对象，仍由服务端入口决定。
 
 <<< @/../examples/try_middleware.py#context [try_middleware.py · 权限与工具]
 
 `execute(owner, order, name)` 是本篇已有的合成订单查询。A17 属于 Alice，其支付状态为 paid。Bob 查同一笔时抛出 `PermissionError`。两个工具都从 `ToolRuntime` 拿到调用上下文。模型只选工具，调用参数应为 `{}`。
 
-在 PyCharm 断点里检查下面这个表达式，观察模型能填写的属性。
+模型能填写的字段由工具模式决定。下面只读取其中的 `properties`。
 
 ```python [查看模型可见的输入]
+from try_middleware import query_payment
+
 print(query_payment.tool_call_schema.model_json_schema()["properties"])
 ```
 
-结果是 `{}`。`runtime` 由框架注入。将普通参数命名为 runtime 可能碰到保留参数的特殊处理。若要让模型提供一个枚举值，就另设业务字段并限制可选值。
+```text
+{}
+```
+
+空字典表示没有可填写的业务字段。`runtime` 由框架注入。将普通参数命名为 runtime 可能碰到保留参数的特殊处理。若要让模型提供一个枚举值，就另设业务字段并限制可选值。
 
 ## 两个拦截点怎样配合
 
@@ -56,7 +62,7 @@ print(query_payment.tool_call_schema.model_json_schema()["properties"])
 
 `Script` 是本地聊天模型替身。它在 `bind_tools` 时记录实际收到的工具名，生成时仍按预设消息发出请求。这样才能稳定制造“实际看不到某个工具，却仍然试图调用”的反例。模型回放的第二条固定文本只是为了结束对话，验收应读取中间那条 `ToolMessage`。
 
-实验使用 Python 3.12、LangChain 1.7.0 与 LangGraph 1.3.4。用 [PyCharm 打开配套工程](../reference#agent)，右键运行 `try_middleware.py`。本章使用同步钩子与 `invoke`，无需配置密钥。异步服务要一并验证所用中间件的异步实现与 `ainvoke` 路径。
+实验使用 Python 3.12、LangChain 1.7.0 与 LangGraph 1.3.4。对应[配套工程](../reference#agent)中的 `try_middleware.py`。本章使用同步钩子与 `invoke`，无需配置密钥。异步服务要一并验证所用中间件的异步实现与 `ainvoke` 路径。
 
 ```text [实测 · 用户、已展示的工具、提出的工具、关联编号、结果状态、内容]
 alice ['query_payment'] query_payment c1 success paid
@@ -64,26 +70,31 @@ alice ['query_payment'] query_delivery c1 error 不可用
 bob ['query_payment'] query_payment c1 error 不可用
 ```
 
-::: details 自测 · 后两行都返回“不可用”，如何证明走的路径不同？
-在 `tests/test_agent_decision.py` 中运行 `test_authorization`。用例在真正查询前记录进入次数。第二行没有调用业务查询。第三行进入了一次，业务层核对归属后拒绝。只看界面上的字样，无法证明两道检查都有效。
+::: details 后两行都返回“不可用”，如何证明走的路径不同？
+`tests/test_agent_decision.py` 中的 `test_authorization` 在真正查询前记录进入次数。第二行没有调用业务查询。第三行进入了一次，业务层核对归属后拒绝。只看界面上的字样，无法证明两道检查都有效。
 :::
 
-## 自己动手
+## 候选里能看到工具，就一定能执行吗？
 
-在文件末尾尝试下面两次调用。先写下两次应该执行的工具次数，再看实际的状态。
+这两次调用都允许查支付和发放，只改变提议的内容。`visible[0]` 是模型第一次看到的列表，`reply` 是工具层发回的消息。
 
-```python [追加到练习副本]
+```python
+from try_middleware import Scope, run
+
 scope = Scope("alice", "A17", frozenset({"query_payment", "query_delivery"}))
 for name, args in [("query_delivery", {}), ("query_payment", {"owner": "bob"})]:
     visible, reply = run(scope, name, args)
     print(visible[0], reply.status, reply.content)
 ```
 
-::: details 展开参考解法与验收结果
-两次模型声明中都能看到两个工具。第一次返回 `success empty`，确实访问了一次发放服务。第二次额外携带了 owner，空参数检查在调用前就拒绝，返回 `error 不可用`。如果实际工具需要非空业务参数，应将本例的空参数判断替换为各工具自己的严格契约。
-:::
+```text
+['query_payment', 'query_delivery'] success empty
+['query_payment', 'query_delivery'] error 不可用
+```
 
-::: details 面试追问 · 怎样证明 A17 的支付结果没有出现在 Bob 的模型输入里？
+第一行确实查了一次发放，查空是一个有效结果。第二行多传了 `owner`，空参数检查在执行前就拒绝了它。这次没有查询支付记录。其他工具若需要业务参数，也要按各自的契约检查允许的字段和取值。
+
+::: details 怎样证明 A17 的支付结果没有出现在 Bob 的模型输入里？
 对每轮传给模型的消息进行受控测试。在 Bob 的第二轮，检查工具消息只有关联编号与“不可用”，没有 paid 或原始订单。还要检查与身份关联的会话、检查点和缓存，避免复用 Alice 的历史。真实环境使用合成材料做验收，不在日志中长期保存完整对话。
 :::
 

@@ -5,16 +5,16 @@
 | 标识 | 保存在哪里 | 回答的问题 |
 |---|---|---|
 | `task_id` | 任务列表、导出的 JSON、图线程 | 这份意见要恢复哪次调查 |
-| `trace_id` | 本次排查接口返回，Java 日志关联 | 这次跨进程读取发生在哪条链路 |
+| `trace_id` | 工作台新任务、导出的 JSON、Java 日志关联 | 这次跨进程读取发生在哪条链路 |
 | `order` 与 `at` | 报告 | 当时能查到哪些流水 |
 
-一张订单可能排查十次。用订单号作为恢复线程会串任务。当前 trace 标识在外层请求返回时附加，导出的持久报告没有该字段，需要现场记录；如果希望事后检索，应明确补一份持久映射。
+一张订单可能排查十次。用订单号作为恢复线程会串任务。新版工作台在调查开始时绑定 `trace_id`，与任务一同持久化。旧记录或直接调用 Python 函数产生的记录可能没有链路编号，此时还能按 `task_id` 查原始证据，不能反推一个实际不存在的日志标识。
 
 ## 先在页面里推演
 
 <ReconcileLab kind="fault" />
 
-网页演示展示故障位置。接下来分别在工作台和自动化测试中制造真实的失败条件，区分注入结果与实际停机。
+网页演示用固定数据解释故障位置。下表说明如何区分图内注入、错误回包和实际停机。
 
 ## 四轮值班演练
 
@@ -27,34 +27,46 @@
 
 模型故障使用 `agent` 或 `workflow` 模式。纯规则路径不会调用模型。模拟业务超时并不能验证 Java 客户端的超时处理，真实停机实验见[跨进程联调](./integration)。
 
-## PyCharm 动手 · 把一次事故写成回归测试
+## 过了宽限期，为什么仍然不能说缺单
+
+REC-020 在 10:00 扣减 8 000 分，10:20 已超过宽限期。接下来只改变业务侧读数。第一个函数确实查空，第二个函数没有等到响应，第三个函数拿到了另一笔订单的真实业务记录。
 
 ```python
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from reconcile import agent, ledger
 
-def unavailable(order, at, tenant):
-    raise TimeoutError("演练：服务重启")
-
-with TemporaryDirectory() as tmp:
-    db = Path(tmp) / "failure.sqlite3"
+with TemporaryDirectory() as folder:
+    db = Path(folder) / "fault.db"
     ledger.seed(db)
-    row = agent.investigate(db, "REC-020", "10:20", business=unavailable)
-    print(row["trace"])
-    assert row["status"] == "unknown"
-    assert row["facts"]["diff_cents"] is None
-    assert row["evidence"] == ["TX-020"]
-    assert row["state"] == "WAITING_REVIEW"
+
+    def empty(order, at, tenant):
+        return []
+
+    def broken(order, at, tenant):
+        raise TimeoutError()
+
+    def wrong(order, at, tenant):
+        rows = ledger.rows(db, "REC-018", at, tenant)
+        return [row for row in rows if row["side"] == "business"]
+
+    for source in (empty, broken, wrong):
+        case = agent.investigate(db, "REC-020", "10:20", business=source)
+        print(source.__name__, case["status"], case["facts"]["diff_cents"],
+              case["evidence"], case["state"], case["rule"])
 ```
 
-把 `raise` 那一行换成 `return []`。再次运行，第一条断言应该失败。这正是常见事故的最小复现。适配器把失败变成空结果，核对引擎按已过窗口的正常逻辑得出了 `missing`。如果只改提示词，故障源仍然在。
+```text
+empty missing 8000 ['TX-020'] WAITING_REVIEW R02-v1
+broken unknown None ['TX-020'] WAITING_REVIEW R05-v1
+wrong unknown None ['TX-020'] WAITING_REVIEW R05-v1
+```
 
-::: details 参考复盘 · 如何证明修在了正确的位置
-保留原先成功查空的测试，再增加抛异常的测试。只有两条分别得到 missing 与 unknown 才能说明语义恢复正确。检查 Java 适配器对 409、不可达和格式损坏的处理，并回放相同订单的两个时刻。
+第一行允许把业务侧合计记为 0。第二行的请求没拿到答案，第三行的 BZ-018 根本不属于 REC-020，二者都没有资格参与相减。三份报告都保留 TX-020，都要求人工介入，但能确认的事实不同。
 
-生产系统还需明确授权、角色划分、审计保留、脱敏和告警策略。本地固定 demo-a 只能演示范围过滤，不能证明已完成企业身份认证。离线调试记录任务号、错误类别和耗时即可，避免把完整问题、原始流水或密钥放进日志。
-:::
+### 一条容易漏掉的反例
+
+如果适配器把 `TimeoutError` 捕获后替换为 `[]`，第二行就会变成第一行。仅断言“转人工”仍会通过。能检出问题的断言要同时核对 `unknown`、差额为空、证据没有丢失、引用 R05。修复应保留读取失败的语义，不能用延长宽限期掩盖错误。
 
 延伸阅读 · [用只读工具检查身份边界](./tools) · [复核恢复与幂等](./resume)
 

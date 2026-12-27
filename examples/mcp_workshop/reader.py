@@ -3,14 +3,17 @@ import asyncio
 from time import perf_counter
 
 from mcp import Client
+from pydantic import ValidationError
 
 from agent.domain import READS, execute
 from agent.flow import event
 from mcp_workshop.server import Order, Result, Rule
+from rag.cases import DAY, DOCS
+from rag.core import visible
 
 VALUES = {
     "query_order": {"普通", "预售", "not_found"},
-    "query_payment": {"paid", "unpaid"},
+    "query_payment": {"paid", "unpaid", "unknown"},
     "query_delivery": {"sent", "empty", "timeout"},
 }
 
@@ -30,7 +33,7 @@ async def discover(client: Client):
         page = await client.list_tools(cursor=cursor)
         names.update(t.name for t in page.tools if t.name in READS)
         cursor = page.next_cursor
-        if not cursor:
+        if cursor is None:
             return names
 
 
@@ -46,7 +49,10 @@ async def read(client: Client, name: str, order_id: str, *, seconds=5):
     if result.is_error:
         raise ReadFailure("tool_error")
     schema = Rule if name == "search_rules" else Result
-    data = schema.model_validate(result.structured_content)
+    try:
+        data = schema.model_validate(result.structured_content)
+    except ValidationError as exc:
+        raise ReadFailure("invalid_payload") from exc
     if data.order_id != order_id:
         raise ReadFailure("wrong_order")
     if isinstance(data, Rule):
@@ -54,6 +60,18 @@ async def read(client: Client, name: str, order_id: str, *, seconds=5):
     if data.status not in VALUES[name]:
         raise ReadFailure("invalid_status")
     return data.status
+
+
+# region evidence
+def check_evidence(owner, kind, evidence):
+    """用本地审核清单核对类型、有效期、来源和原文。无证据时不作肯定判定。"""
+    if not evidence:
+        return
+    key = {"普通": "A1", "预售": "A2"}.get(kind)
+    approved = next((row for row in visible(DOCS, owner, DAY) if row.key == key), None)
+    if approved is None or evidence != {"id": approved.key, "text": approved.body}:
+        raise ReadFailure("wrong_rule")
+# endregion evidence
 
 
 def make_observer(owner, routes):
@@ -69,6 +87,8 @@ def make_observer(owner, routes):
         else:
             value = execute(owner, order, name)
             source = "local"
+        if name == "search_rules":
+            check_evidence(owner, state["facts"].get("query_order"), value)
         elapsed = round((perf_counter() - start) * 1000, 3)
         return {"facts": {**state["facts"], name: value},
                 **event("tool", name=name, source=source, ms=elapsed)}

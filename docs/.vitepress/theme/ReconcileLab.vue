@@ -108,7 +108,7 @@ const compare = computed(() => {
       <div class="box" aria-live="polite">
         <b>{{ s.copies === 2 ? '疑似重复扣减' : account === s.biz ? '已对齐' : '金额不符' }}</b>
         {{ account }} − {{ s.biz }} = {{ account - s.biz }} 分
-        <small>{{ ['试试重放同一笔，差额会改变吗？', '同一编号和相同内容只统计一次。', '两笔不同编号都要保留。把业务侧调成两笔之和，差额归零仍需调查。'][s.copies] }}</small>
+        <small>{{ ['同一笔原样重放，差额保持不变。', '同一编号和相同内容只统计一次。', '不同编号的两笔都要保留。即使业务侧金额等于两笔之和，差额归零仍需调查。'][s.copies] }}</small>
       </div>
     </template>
 

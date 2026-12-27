@@ -5,19 +5,25 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.util.StreamUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -31,10 +37,27 @@ class BusinessTest {
     private static final String FRAMES = "event: status\ndata: {\"status\":\"RUNNING\"}\n\n"
             + "event: status\ndata: {\"status\":\"WAITING_APPROVAL\",\"note\":\"复核\"}\n\n";
     private static final AtomicReference<String> RECEIVED = new AtomicReference<>();
+    private static final AtomicReference<String> RESERVATION = new AtomicReference<>();
+    private static final AtomicInteger CONFIRMATIONS = new AtomicInteger();
     private static HttpServer stub;
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
+    @SpyBean Tickets tickets;
+
+    @BeforeEach
+    void resetInMemoryFixture() {
+        db.update("DELETE FROM tickets WHERE task_id = ?", UID);
+        CONFIRMATIONS.set(0);
+        RESERVATION.set(reservation("T30", "unknown", "[]"));
+    }
+
+    private static String reservation(String second, String state, String receipts) {
+        return "{\"status\":\"APPROVING\",\"task_id\":\"" + UID
+                + "\",\"results\":[{\"order\":\"A17\",\"status\":\"review\"},"
+                + "{\"order\":\"" + second + "\",\"status\":\"" + state
+                + "\"}],\"receipts\":" + receipts + "}";
+    }
 
     @DynamicPropertySource
     static void start(DynamicPropertyRegistry props) throws IOException {
@@ -68,9 +91,9 @@ class BusinessTest {
             code = 403;
             body = "{}";
         } else if (path.endsWith("/reserve")) {
-            body = "{\"status\":\"APPROVING\",\"task_id\":\"" + UID
-                    + "\",\"results\":[{\"order\":\"A17\",\"status\":\"review\"},"
-                    + "{\"order\":\"T30\",\"status\":\"unknown\"}]}";
+            body = RESERVATION.get();
+        } else if (path.endsWith("/approve")) {
+            CONFIRMATIONS.incrementAndGet();
         }
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", type);
@@ -124,5 +147,59 @@ class BusinessTest {
         mvc.perform(post(TASK + "/approve").header("X-Demo-Key", "demo-a"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.receipts[0]").value(number));
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM tickets", Integer.class));
+    }
+
+    @Test
+    void validateAllBeforeFirstWrite() throws Exception {
+        for (String next : new String[] {"P40", "A17"}) {
+            RESERVATION.set(reservation(next, "review", "[]"));
+            mvc.perform(post(TASK + "/approve").header("X-Demo-Key", "demo-a"))
+                    .andExpect(status().isConflict());
+            assertEquals(0, count());
+            assertEquals(0, CONFIRMATIONS.get());
+        }
+    }
+
+    @Test
+    void recoverBetweenTwoOrders() throws Exception {
+        RESERVATION.set(reservation("A18", "review", "[]"));
+        doThrow(new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT)).doCallRealMethod()
+                .when(tickets).issue("alice", UID, "A18");
+        mvc.perform(post(TASK + "/approve").header("X-Demo-Key", "demo-a"))
+                .andExpect(status().isGatewayTimeout());
+        assertEquals(1, count());
+        assertEquals(0, CONFIRMATIONS.get());
+        String first = number("A17");
+        mvc.perform(post(TASK + "/approve").header("X-Demo-Key", "demo-a"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receipts[0]").value(first))
+                .andExpect(jsonPath("$.receipts[1]").value(number("A18")));
+        assertEquals(first, number("A17"));
+        assertEquals(2, count());
+        assertEquals(1, CONFIRMATIONS.get());
+    }
+
+    @Test
+    void ledgerWinsOverConflictingProof() throws Exception {
+        db.update("INSERT INTO tickets VALUES (?,?,?,?)", "alice", UID, "A17", "T-7");
+        RESERVATION.set(reservation("T30", "unknown", "[\"T-8\"]"));
+        mvc.perform(post(TASK + "/approve").header("X-Demo-Key", "demo-a"))
+                .andExpect(status().isConflict());
+        assertEquals(0, CONFIRMATIONS.get());
+        assertEquals("T-7", number("A17"));
+        RESERVATION.set(reservation("T30", "unknown", "[]"));
+        mvc.perform(post(TASK + "/approve").header("X-Demo-Key", "demo-a"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.receipts[0]").value("T-7"));
+        assertEquals(1, CONFIRMATIONS.get());
+        assertEquals(1, count());
+    }
+
+    private int count() {
+        return db.queryForObject("SELECT COUNT(*) FROM tickets WHERE task_id=?", Integer.class, UID);
+    }
+
+    private String number(String order) {
+        return db.queryForObject("SELECT ticket_id FROM tickets WHERE owner_id=? AND task_id=? AND order_id=?",
+                String.class, "alice", UID, order);
     }
 }

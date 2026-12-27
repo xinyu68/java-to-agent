@@ -14,9 +14,11 @@
 
 <<< @/../examples/agent_labs/a06_tools.py#dispatch [a06_tools.py · 参数和分派]
 
-先把这一段单独放到 PyCharm 的 `a06_tools.py`，解释器要有 Pydantic 2。用下列探针代替真实订单库。`calls` 只在处理器内部追加，能区分“拦在门口”和“查完再丢弃”。
+上面的 `dispatch` 使用 Pydantic 2。下面用一个只记录访问的函数代替真实订单库。`calls` 只在处理器内部追加，能区分“拦在门口”和“查完再丢弃”。
 
-```python [接上段 · 四次请求只应读一次]
+```python [配套工程 · 四次请求只读一次]
+from agent_labs.a06_tools import dispatch
+
 calls = []
 
 
@@ -56,11 +58,11 @@ unavailable
 
 不要用动态求值执行工具名。返回异常时也不要把堆栈、连接配置或完整请求交给模型。
 
-::: details 自测 · 正则校验通过就能直接查数据库吗？
+::: details 正则校验通过就能直接查数据库吗？
 不能。还要确认身份、资源范围、允许的操作，并使用参数化查询。
 :::
 
-::: details 面试追问 · 工具注册在全局还是每次构造？
+::: details 工具注册在全局还是每次构造？
 不变的工具描述可以共享。当前身份、可见资源和调用预算应在请求级绑定，避免全局可变状态造成串用。
 :::
 
@@ -87,15 +89,19 @@ for needed in [{"query_order"}, {"query_payment", "query_delivery"}, {"search_ru
 
 ## 接回上一章，模拟模型选完后权限改变
 
-保留第一段的 `dispatch`。把[上一章](./loop)的 `a05_loop.py` 放在同一目录，接着写下两段。也可以直接打开配套的 `agent_labs/a06_tools.py`。这里的 `needed` 从支付开始，只有确实扣款才需要查发放。`available` 在选择前算候选，`invoke` 在执行前读取当前授权。同一份 `grants` 对象的内容可以改变。
+配套的 `a06_tools.py` 把 `dispatch` 接到[上一章的循环](./loop)。这里的 `needed` 从支付开始，只有确实扣款才需要查发放。`available` 在选择前算候选，`invoke` 在执行前读取当前授权。同一份 `grants` 对象的内容可以改变。
 
 <<< @/../examples/agent_labs/a06_tools.py#integrate [a06_tools.py · 为 run 提供两个函数]
 
 <<< @/../examples/agent_labs/a06_tools.py#demo [a06_tools.py · 本地选择器和入口]
 
-在 `needed.remove(name)` 和 `return registry[name](order)` 下断点。正常运行配套文件的前三行是 `paid / invalid / unavailable`。末行是 `状态未知 ['paid', 'timeout']`。第一次 `needed` 从 payment 切换到 delivery，第二次变为空，第三轮交给选择器结束。示例编号按消息长度生成，所以第二次是 c3，配对只要求唯一且一致。
+配套文件的前三行输出是 `paid / invalid / unavailable`。末行是 `状态未知 ['paid', 'timeout']`。第一次 `needed` 从 payment 切换到 delivery，第二次变为空，第三轮交给选择器结束。示例编号按消息长度生成，所以第二次是 c3，配对只要求唯一且一致。
 
-```python [追加到文件末尾 · 选择时还有权限，执行时已经撤销]
+下面模拟一个容易忽略的时刻。模型拿到候选时还有权限，返回选择之前权限已撤销。`seen` 只记录真正访问过的订单。
+
+```python [配套工程 · 选择和执行之间发生撤权]
+from agent_labs.a06_tools import choose, investigate
+
 seen = []
 grants = {"payment"}
 
@@ -113,15 +119,15 @@ except PermissionError as error:
     print(error, seen)
 ```
 
-应打印 `工具或订单不可用 []`。若只在构造候选时检查一次，`seen` 会多出 A17。这里用可变集合模拟授权变更。真实服务需要在执行边界读取有效授权，并在实际数据访问层约束范围。这个执行器只管**能否查**。若模型提前结束并声称扣款，仍须像[LangChain 实验](./langchain)那样核对**能否回答**。
+```text
+工具或订单不可用 []
+```
 
-## 自己动手
+若只在构造候选时检查一次，`seen` 会多出 A17。这里用可变集合模拟授权变更。真实服务需要在执行边界读取有效授权，并在实际数据访问层约束范围。这个执行器只管**能否查**。若模型提前结束并声称扣款，仍须像[LangChain 实验](./langchain)那样核对**能否回答**。
 
-在 PyCharm 中运行 `agent_labs/a06_tools.py`。给输入增加一个整数参数 `limit`，默认 5，范围 1 到 20。传入字符串 `"5"` 和数字 21。
+## 参数合法和业务允许是两回事
 
-::: details 展开参考解法与验收结果
-在模型添加 `limit: int = Field(default=5, ge=1, le=20)`。严格模式下字符串和越界整数均返回 invalid，省略时原样例仍能通过。
-:::
+例如列表查询增加 `limit: int = Field(default=5, ge=1, le=20)`。在本章严格模式下，省略时用 5，字符串 `"5"` 类型错误，数字 21 超出范围。即使传入合法的整数 5，也仍需检查当前身份和目标订单。这是列表接口的假设，前面的支付工具只接收 `order`。
 
 **从零实现一个 Agent** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

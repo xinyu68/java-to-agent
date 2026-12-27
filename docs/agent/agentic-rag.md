@@ -49,7 +49,7 @@ APPROVED = {("alice", "A1"): "普通", ("alice", "A2"): "预售", ("alice", "V2"
 
 ## 同题对照，看看哪里花了额外的一次调用
 
-在 PyCharm 中打开[示例工程](../reference#agent)，右键运行 `try_agentic_rag.py`。默认不联网。先看前两组输出，编号顺序就是实际召回顺序。
+[示例工程](../reference#agent)的 `try_agentic_rag.py` 默认不联网。下方是前两组输出，括号里先按检索轮次分组，再按实际召回顺序列出编号。
 
 ```text [本机 BM25 与决策回放]
 固定 insufficient None (('A3',),)
@@ -74,28 +74,36 @@ APPROVED = {("alice", "A1"): "普通", ("alice", "A2"): "预售", ("alice", "V2"
 
 <<< @/../examples/try_agentic_rag.py#model [try_agentic_rag.py · 只替换决策点]
 
-如果手边没有密钥，在 `tests/test_agent_decision.py` 里运行 `test_model_contract` 即可观察完成、拒答和截断。测试构造替身响应，验证不完整结果会停止。
+`tests/test_agent_decision.py` 中的 `test_model_contract` 覆盖完成、拒答和截断。测试构造替身响应，验证不完整结果会停止。
 
 若要试真实模型，在 PyCharm 的 **Run → Edit Configurations** 中仅为该文件配置 `TUTORIAL_AGENTIC_RAG=1`、`OPENAI_API_KEY` 和支持 Responses 的 `OPENAI_MODEL`。程序先照常跑五题，随后只对第一道合成题追加至多一次模型请求。发送固定指令、合成商品类型和候选编号，不含原问题、订单和文档正文。可能计费，脚本不自动重试，网络或认证错误会抛出。用完移除开关。上面的结果未使用付费服务。
 
-这次给模型的选择非常窄。它可以决定停止，但决定继续时只能查对应类型的条款。若它答“普通。”多了标点，白名单检查会拒绝。可以继续练习[结构化输出](../llm/schema)，让非法枚举值在执行前就被发现。
+这次给模型的选择非常窄。它可以决定停止，但决定继续时只能查对应类型的条款。若它答“普通。”多了标点，白名单检查会拒绝。[结构化输出](../llm/schema)可以限制选择范围，让非法枚举值在执行前就被发现。
 
-## 自己动手
+## 为什么换个身份就找不到 A1？
 
-复制脚本，在文件末尾加入下列三行。先遮住参考答案，预测每一行的状态和检索轮数。
+下面三次调用复用同一个决策函数。`TRIAL` 是开头那笔已确认类型为普通、发放查空的订单。`rounds` 每个内层元组对应一轮真正发出的检索，空元组表示查了却没有找到候选。
 
-```python [练习 · 同题换策略]
+```python
+from try_agentic_rag import TRIAL, investigate, scripted
+
 print(investigate(*TRIAL, lambda kind, hits: "预售"))
 print(investigate(*TRIAL, scripted, owner="bob"))
 print(investigate("普通订单到账", "普通", "empty", scripted, owner="bob"))
 ```
 
-::: details 展开参考解法与验收结果
-第一行返回 blocked，只有一轮。第二行是两轮后 insufficient，第二轮只会看到 Bob 的 B1，不能使用 Alice 的 A1。第三行首次问题已经等于准备改写的标题，只查一轮就返回 insufficient。Bob 的 B1 缺少本例要求的审核元数据，即使搜到也不能采信。
-:::
+```text
+Result(status='blocked', rounds=(('A3',),), evidence=None)
+Result(status='insufficient', rounds=((), ('B1',)), evidence=None)
+Result(status='insufficient', rounds=(('B1',),), evidence=None)
+```
 
-::: details 自测 · 7 月 1 日重跑能否继续返回 A1？
-不能。原 A1 在这一天已经失效，V2 生效。打开 `test_fixed_and_adaptive`，观察同题切换日期后的 V2 和每轮候选。一个只检查最终答案的测试可能漏掉已经进入模型的旧版内容。
+- 第一行的选择器要求查预售，与可信订单冲突，第二次检索在发出前被阻止。
+- 第二行换成 Bob，第一轮为空，第二轮只有 B1。它缺少本例要求的审核元数据，Bob 也无权使用 Alice 的 A1。
+- 第三行第一次就用了改写后的标题，重复查询没有新信息，所以只查一次。
+
+::: details 7 月 1 日重跑能否继续返回 A1？
+不能。原 A1 在这一天已经失效，V2 生效。`test_fixed_and_adaptive` 同时检查同题切换日期后的 V2 和每轮候选。一个只检查最终答案的测试可能漏掉已经进入模型的旧版内容。
 :::
 
 **从零实现一个 Agent** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)

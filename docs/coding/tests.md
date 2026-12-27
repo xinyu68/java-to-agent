@@ -6,7 +6,7 @@
 
 <CodingLab mode="tests" />
 
-每种变异只改变一处行为。先勾选最普通的数据，再逐条引入混合身份、相同时间和下一页。看清哪个断言最先失败。这里只针对四个已知错误做对照，全部识别也不能推出所有边界都安全。
+每种变异只改变一处行为。单用户首页无法让别人的记录占位，混合身份能暴露漏行。相同时间考查排序，最后一页考查游标是否还有意义。这里只针对四个已知错误做对照，全部识别也不能推出所有边界都安全。
 
 ## 先写预期，再请 AI 补代码
 
@@ -29,7 +29,7 @@
 
 ## 用 pytest 参数化减少重复
 
-下面的测试放在[配套工程](/workshop.zip)根目录的个人练习文件中。PyCharm 将运行方式选择为 pytest，点击函数旁边的运行按钮。它使用第十一篇四条固定样本，走真实 SQL 与 FastAPI 校验，不需要启动独立进程。
+下面的参数表每一行对应一次独立测试。前三列表示调用者、页大小和预期编号，最后一列是下一页的锚点。`None` 表示到此结束。这里使用[配套工程](/workshop.zip)的 FastAPI 应用与临时 SQLite，无需另外启动服务。
 
 ```python [test_page_answers.py]
 import pytest
@@ -42,6 +42,7 @@ from coding.history.fixtures import example_store
     ("demo-a", 2, [3, 2], 2),
     ("demo-a", 3, [3, 2, 1], None),
     ("demo-b", 1, [4], None),
+    ("demo-a", 50, [3, 2, 1], None),
 ])
 def test_answers(tmp_path, key, limit, expected, next_id):
     store = example_store(tmp_path / "page.sqlite")
@@ -63,7 +64,7 @@ def test_answers(tmp_path, key, limit, expected, next_id):
         store.engine.dispose()
 ```
 
-正确版本三组均通过。第一组要求两条有序结果，第二组验证页恰好填满时没有多余游标，第三组切换身份。`tmp_path` 让每组测试得到独立目录，`finally` 中释放连接池，断言失败也会执行。
+这四组都返回 200，只有比较内容才能看出差别。第一组要求两条有序结果，第二组验证页恰好填满时没有多余游标，第三组切换身份，第四组使用允许的最大页大小。`tmp_path` 让每组测试得到独立目录，`finally` 中释放连接池，断言失败也会执行。
 
 ::: details 展开课内测试，观察翻页之间插入一条新记录的情形
 <<< @/../examples/tests/test_coding_history.py
@@ -88,33 +89,27 @@ void refusesDuplicateOrdersBeforeLookup() {
 
 使用替身时应说明它代替了什么。这里没有查真实工单库，能确认的是重复订单在访问账本前被拦截。要证明序列化结果正确，仍要断言每个订单对应的票号，并让 Python 解析同一份 JSON。
 
-::: details 自测 · 已有用户列表只返回公开字段，为什么同时断言 ID 和字段集合？
+::: details 已有用户列表只返回公开字段，为什么同时断言 ID 和字段集合？
 字段集合相同的两条数据可能分别属于不同用户。只检查字段会漏掉跨用户数据，只检查 ID 又会漏掉不该带出的完整证据或请求键。两个断言针对不同风险。
 :::
 
-::: details 面试追问 · 模拟服务已经验证请求，为什么还要启动两个进程跑一次？
+::: details 模拟服务已经验证请求，为什么还要启动两个进程跑一次？
 替身往往重复了测试作者对上游的理解。Java 以为参数叫 cursor，Python 实际读取别的名字，两边的替身都可能通过。最后应使用真实服务串联请求，检查编码、鉴权、响应和错误映射。
 :::
 
-## 自己动手
+## 50 与 51 差在哪里
 
-关闭助手，给上面的参数化测试补一条“最大页大小为 50”的用例，再写一条“51 应被拒绝”的用例。让 AI 检查两条测试是否误把空页当成参数错误。
+`limit=50` 时 Alice 只有三条可见记录，响应应当是 200、03/02/01、无游标。`51` 一旦越界，预期就换成 422，不能再把响应当列表解析。只检查“响应没有 items”也会放过 500。
 
-::: details 参考解法与验收
-合法用例追加 `("demo-a", 50, [3, 2, 1], None)`。非法值独立断言 422，不能把错误响应当成正常列表解析。如果沿用示例中的 `api`，可在 `with TestClient(...)` 内添加以下对照请求。
+另一个反例更隐蔽。`test_same_time_order_and_last_full_page` 选择每页一条，让首页和末页都恰好填满。相同的 200 可能代表不同的下一步。
 
-```python
-            invalid = api.get("/tasks", params={"limit": 51},
-                              headers={"X-Demo-Key": key})
-            assert invalid.status_code == 422
-```
+| 当前页 | 正确的 next_cursor | 错误实现“有行就给游标” |
+|---|---|---|
+| 03 | 03 | 03 |
+| 02 | 02 | 02 |
+| 01 | 空 | 01，客户端会多发一次请求 |
 
-若新增测试只检查 `items` 缺失，返回 500 也可能通过。故意把预期 422 改为 200，确认该断言真的执行过。
-:::
-
-::: details 可复制的测试与验收记录模板
-<<< @/../examples/coding/templates/acceptance.md
-:::
+在临时副本中去掉末页判断后，请求本身仍然成功，检查 `next_cursor` 的断言失败。撤回变更后通过。[下一章](./quality)把这段行为缩成两条最小测试。
 
 **AI Code Review 与自动化测试** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)
 

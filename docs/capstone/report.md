@@ -50,9 +50,9 @@
 
 这种做法还有一个好处。调试时可以把草稿单独打印出来，分清错误发生在意图选择、事实校验还是文字拼接。
 
-## 在 PyCharm 只运行报告部分
+## 两个问题，两个展示顺序
 
-在[配套工程](/workshop.zip)的项目根目录新建 `exercise_15.py`。本次不用启动服务，也不需要准备数据库。下面的最小输入包含渲染器要读取的所有字段。
+下面只用配套的 `Gateway` 和 `render`。同一份 `facts` 连续传入两次，只更换问题。
 
 ```python [exercise_15.py]
 from reconcile.gateway import Gateway, render
@@ -82,25 +82,38 @@ for question in ("到底差了多少", "先给证据，我想确认金额"):
 
 两次都使用 1 000 分。即使用户只问时间，`amount` 状态也要求显示差额。前端如果还要把差额做成可排序的数值列，直接读 `task["facts"]["diff_cents"]`，不要再从中文句子里提取数字。
 
-::: details 自测 · 为什么不给模型一个任意字符串 summary 字段？
+::: details 为什么不给模型一个任意字符串 summary 字段？
 任意文本即使满足 JSON Schema，仍然可能夹带未经验证的承诺，例如“款项已经返还”。在这个教学场景里，需要的是一份可复核的账务说明，因此把模型能改变的内容限制在证据排列和解释重点上。如果业务确有自由文字需求，可以另设清楚标注的待审草稿，不允许从草稿反向触发动作。
 :::
 
-::: details 动手题与参考解法 · 如何避免把未知金额展示成零？
-在上面的练习末尾追加以下代码，模拟业务依赖超时。用 `is None` 区分未知和数值零。
+## 同一版式里的零、负数和未知
 
-```python
-facts.update(status="unknown", proof=["TX-018"], diff_cents=None)
-rule = {"id": "R05-v1", "text": "超时保留未知，转人工复核。"}
-draft = Gateway().compose("差额是多少", facts, rule)
-summary, action = render(draft, facts)
-assert "无法计算差额" in summary
-assert "BZ-018" not in summary
-assert action == "请人工复核"
+这里固定问“差额是多少”，用配套的离线渲染器。`rule_for` 根据核对状态定位规则，`summary.split("依据")[0]` 只截取最终文字中的结论部分，便于并排看三个数字。
+
+```python [amounts.py]
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from reconcile import ledger, rules
+from reconcile.gateway import Gateway, render
+
+with TemporaryDirectory() as folder:
+    db = Path(folder) / "amounts.db"
+    ledger.seed(db)
+    for order, timeout in [("REC-017", False), ("REC-021", False), ("REC-017", True)]:
+        facts = ledger.check(db, order, "10:20", timeout=timeout)
+        clause = rules.by_code(rules.rule_for(facts["status"]))
+        draft = Gateway().compose("差额是多少", facts, clause)
+        summary, action = render(draft, facts)
+        print(order, facts["diff_cents"], summary.split("依据")[0])
 ```
 
-如果将 `None` 换成 `0`，意味着两侧金额已知且相等。错误地使用 `diff_cents or 0` 会把这两种业务状态合并。
-:::
+```text
+REC-017 0 两侧记录已匹配。账户减业务为 0 分。
+REC-021 -3000 仅查到业务侧流水。账户减业务为 -3000 分。
+REC-017 None 业务查询未得到可靠响应，状态未知。业务金额未知，无法计算差额。
+```
+
+零有依据，说明两侧可靠金额相等。负数代表账户侧比业务侧少，不能取绝对值后丢掉方向。`None` 表示没有足够依据做减法。`diff or 0` 会让第三行看起来也像差额为零，所以渲染器只在 `diff is None` 时显示未知。
 
 延伸阅读 · [Pydantic 严格模式](https://docs.pydantic.dev/latest/concepts/strict_mode/) · [OpenAI 结构化输出与拒答处理](https://developers.openai.com/api/docs/guides/structured-outputs) · [下一章的证据校验](./verify)
 

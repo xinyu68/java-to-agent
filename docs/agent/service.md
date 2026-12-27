@@ -17,7 +17,9 @@
 
 ## 不开端口走一遍请求
 
-用 PyCharm 打开 [配套工程](/workshop.zip)中的 `document-workshop`，选 Python 3.12 项目解释器，右键运行 `agent_labs/a21_service.py`。`make_app` 创建 FastAPI 实例，绑定传入的临时库路径。`with TestClient(...)` 触发应用生命周期，打开连接并构建图，退出时释放连接。
+`agent_labs/a21_service.py` 使用临时库模拟一次取消和一次无效的批准。
+
+`make_app` 创建 FastAPI 实例，绑定传入的临时库路径。`with TestClient(...)` 触发应用生命周期，打开连接并构建图，退出时释放连接。
 
 <<< @/../examples/agent_labs/a21_service.py [agent_labs/a21_service.py]
 
@@ -42,11 +44,11 @@ cancelled
 
 这个锁会让所有任务排队，适用于本地课堂。实际长任务可以用持久队列和独立执行进程，让 HTTP 层先返回受理结果。取消运行中的外部请求还要支持协作式终止，课堂版只取消等待中的审批。
 
-::: details 自测 · 连续发两次完全相同的创建请求会怎样？
+::: details 连续发两次完全相同的创建请求会怎样？
 当前创建接口会产生两个任务号。单任务的审批防重并不覆盖创建请求。若客户端需要安全重试，须为创建意图增加独立幂等键。
 :::
 
-::: details 面试追问 · 为什么没有开放任意更新状态的 PATCH？
+::: details 为什么没有开放任意更新状态的 PATCH？
 状态包含已核实的工具结果和审批边界。只开放明确的动作接口，由后端检查当前状态和权限后推进。
 :::
 
@@ -87,25 +89,21 @@ GET 返回 200，表示能查询到任务。客户端此时要隐藏批准按钮
 
 ### 在临时库中制造一次写后故障
 
-在 PyCharm 中运行 `tests/test_agent.py` 的 `test_crash_after_commit`。测试从图层注入异常，再用真实 FastAPI 路由验证读取与审批。它没有在网页上增加一个任意重跑节点的接口。
+`tests/test_agent.py` 中的 `test_crash_after_commit` 从图层注入异常，再用真实 FastAPI 路由验证读取与审批。它没有在网页上增加一个任意重跑节点的接口。
 
 <<< @/../examples/tests/test_agent.py#crash [tests/test_agent.py · 提交异常、读取、恢复]
 
-1. 在 `raise RuntimeError` 断下，确认 `write_once` 已经返回。这个异常由测试预期捕获，故障本身仍然存在。
-2. 在 `pending = client.get(item)` 之后读响应。相同任务 GET 为 200，重复批准为 409，另一身份为 404。查询没有发起新的写入。
-3. 在 `app.invoke(None, cfg)` 前确认下一步是 ticket。故障写入器已替换，任务号仍是 t1。原线程续跑时目标绑定和工单唯一键允许安全重放，之后 GET 为 ticketed，工单表仍只有一行。
+1. 抛出 `RuntimeError` 时，`write_once` 已经返回。这个异常由测试预期捕获，故障本身仍然存在。
+2. 随后请求 `GET`。相同任务 GET 为 200，重复批准为 409，另一身份为 404。查询没有发起新的写入。
+3. 原线程的下一步仍是 ticket，恢复使用 `app.invoke(None, cfg)`。故障写入器已替换，任务号仍是 t1。原线程续跑时目标绑定和工单唯一键允许安全重放，之后 GET 为 ticketed，工单表仍只有一行。
 
 ::: details 故障题 · 如果写入的是外部 HTTP 系统，可以直接照搬第三步吗？
 先根据原业务键查询外部回执，核实目标和状态。对端没有幂等协议且结果未知时要转入核对，不能直接重发。此处的 `None` 表示在原线程继续待执行的节点，`Command(resume=...)` 则用于回答一个仍在等待的中断。
 :::
 
-## 自己动手
+## 一个入口为什么会返回两种结果？
 
-在 PyCharm 中运行 `agent_labs/a21_service.py`。把取消改成拒绝，再把 minute 改为 5。比较两次结果。
-
-::: details 展开参考解法与验收结果
-用 `c.post(path + "/resume", json={"decision":"reject"})`。20 分钟时返回 rejected。5 分钟时创建完成即为 wait，没有审批点，恢复返回 409。此时应读取 status_code 或 detail，不要对错误体取 status。
-:::
+`POST /agent/tasks/{task}/resume` 只接受仍在等待确认的任务。A17 经过 20 分钟，查询结果为 `review`，收到 `{"decision":"reject"}` 后进入 `rejected`。经过 5 分钟时它就已经以 `wait` 正常结束，同样的拒绝请求会得到 409。这两种请求格式都对，区别在于任务当时能否被恢复。
 
 **Agent 服务化与工程实践** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

@@ -4,7 +4,15 @@
 
 ## 让依赖管理会话，业务决定提交时间
 
+`UNIQUE` 让数据库拒绝同名标题，违反约束时 SQLAlchemy 抛出 `IntegrityError`。`text` 把 SQL 文本包装成可执行语句，`:t` 是绑定参数的位置，值从第二个字典参数取得。下面先读 `batch` 的缩进范围，`session.begin()` 包住整个循环，两个插入都要成功才会提交。
+
+`StaticPool` 是为了让串行测试共用同一条内存库连接。`get_session` 则按[依赖注入](./depends)的方式给每次请求提供一份独立会话。
+
 <<< @/../examples/web/f14_transactions.py [web/f14_transactions.py]
+
+```text
+2
+```
 
 客户端发给 `POST /batch` 的是一个 JSON 数组。第一次传 `["A","A"]`，得到 409 和 `{"detail":"标题冲突"}`。第二次传 `["A","B"]`，得到 200 和 `{"count":2}`。控制台只打印一个 `2`，它来自最后的数据库计数查询。
 
@@ -12,7 +20,7 @@
 
 `get_session` 通过 `yield` 把本次 Session 交给路由，离开作用域后统一关闭。`with session.begin()` 则明确规定哪几步必须一起成功。写入过程中即使已经执行过 `flush`，回滚仍能撤销本次未提交的写入。
 
-## 手工推演两次提交
+## 两次提交的先后顺序
 
 | 时刻 | 事务内发生了什么 | 这次请求结束后还剩几条 |
 |---|---|---|
@@ -20,14 +28,20 @@
 | 第一次，再插入 A | 唯一约束冲突，异常离开 `session.begin()` | 0，返回 409 |
 | 第二次，依次插入 A 和 B | 两次 INSERT 成功，离开事务块时提交 | 2，返回 200 |
 
-在第一个断言后、第二个断言前，临时加入下面这两行。它们和两个断言保持相同缩进，用新会话检查第一次回滚的效果。
+## 两次都抛异常，为什么有时还剩一条
 
-```python
-with Session(engine) as check:
-    assert check.scalar(text("SELECT count(*) FROM docs")) == 0
+在 Java 中常把 `@Transactional` 放到服务方法上。这里 `with` 的缩进范围直接决定事务的范围。下面是省去 HTTP 这一层的独立对照，`engine.begin()` 提供连接并管理事务。两次都从空表开始。
+
+<<< @/../examples/web/f14_atomic.py [web/f14_atomic.py]
+
+```text
+第二次插入冲突
+剩余标题 []
+第二次插入冲突
+剩余标题 ['A']
 ```
 
-在 Java 中常把 `@Transactional` 放到服务方法上。这里用 `with` 的缩进范围明确划定原子操作。如果把 `with session.begin()` 挪到 `for` 循环内部，第一条 A 就单独提交了。再运行，新增的断言会立即暴露部分写入。
+第一轮循环在事务内，第二次失败时第一条也撤销。第二轮每次循环各开一个事务，第一条早已提交。异常信息完全一样，留下的结果却不同。若第一轮模式连续接收两批 `["A","A"]`，两批都失败，仍是空表。只发一批 `["A"]` 就能成功保留一条。
 
 还要留意 SQLAlchemy 的自动开启事务行为。若在同一 Session 上先做一次普通查询，再进入 `session.begin()`，可能遇到 `A transaction is already begun on this Session`。需要一起保证一致性的查询和写入应放在同一个事务块里。
 
@@ -39,15 +53,15 @@ with Session(engine) as check:
 
 内存数据库通常随连接存在。测试客户端可能在另一线程执行同步路由，本例用 `StaticPool` 和 `check_same_thread=False` 让测试共享同一内存连接。它适合这里的串行实验。真实服务中不要让并发请求共享一个 Session，也应避免在打开数据库事务时等待大模型长时间生成。
 
-::: details 自测 · 若初始已有 C，两次请求仍按原顺序执行，第二个响应和最终行数各是多少？
+::: details 若初始已有 C，两次请求仍按原顺序执行，第二个响应和最终行数各是多少？
 第一批失败时只回滚自己的事务，原来的 C 保留。第二批新增 A、B，响应为 `{"count":2}`，最终表里有 3 行。
 :::
 
 ## 是数据库锁住了，还是应用借不到连接
 
-右键运行 `web/f14_pool.py`。这个实验只建一个文件型 SQLite 数据库，池中只有一条常驻连接，不允许临时扩容。外层事务插入了 7，尚未提交，就在同一个调用栈里又借一次。
+`web/f14_pool.py` 只建一个文件型 SQLite 数据库，池中只有一条常驻连接，不允许临时扩容。外层事务插入了 7，尚未提交，就在同一个调用栈里又借一次。
 
-<<< @/../examples/web/f14_pool.py#pool [web/f14_pool.py]
+<<< @/../examples/web/f14_pool.py [web/f14_pool.py]
 
 ```text
 timeout 0
@@ -63,15 +77,5 @@ after rollback 0
 :::
 
 接着用 [异步 ORM](./async-orm) 检查并发任务的会话边界，再到 [数据库迁移](./migrations) 处理已有表结构的演进。
-
-## 自己动手
-
-在 PyCharm 运行 `f14_transactions.py`，先加上文中的中间断言，确认第一批结束后确实为零。再做下一步，分别核对响应和表中行数。
-
-把第二次请求改为 `["A","A"]`，同步修改断言。再尝试在事务里拿掉第二次插入，解释前后状态。
-
-::: details 展开参考解法与验收结果
-两次都冲突时，最终行数应是 0。若只提交一次 `["A"]` 就会成功，最终行数为 1。原示例中第二次能插入 A，正好证明第一次失败没有残留半批数据。
-:::
 
 延伸阅读 · [SQLAlchemy 事务](https://docs.sqlalchemy.org/en/20/orm/session_transaction.html) · [yield 依赖](https://fastapi.tiangolo.com/zh/tutorial/dependencies/dependencies-with-yield/)

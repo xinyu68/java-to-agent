@@ -12,6 +12,8 @@
 
 ## 在同一个请求里并发查询
 
+`time.sleep` 会让当前线程停下来，`await asyncio.sleep` 则会把执行机会交还给[事件循环](../engineering/asyncio)。`asyncio.to_thread(legacy_title)` 把普通函数交给线程执行，`asyncio.gather` 一起等待两项工作，并按传入的顺序交回结果。
+
 <<< @/../examples/web/f11_async.py [web/f11_async.py]
 
 ```text
@@ -22,21 +24,22 @@
 
 `asyncio.gather` 把两个相互独立的等待重叠起来。旧函数使用同步等待，所以交给 `asyncio.to_thread`。如果两次调用有依赖，例如先查权限再读取受保护的正文，就应该先等授权成功再查正文。
 
-## 调试时检查调用链
+## 在哪个线程上等待
 
-1. 在 `legacy_title` 和 `get_tags` 内分别打印 `threading.current_thread().name`（需要先 `import threading`），观察线程名。
-2. 如果把 `gather` 里的 `asyncio.to_thread(legacy_title)` 改为 `legacy_title()`，同步等待会在构造 `gather` 参数期间立即发生，返回的字符串也无法作为协程等待。
-3. 在路由内部调用 `asyncio.run` 会遇到“已有事件循环正在运行”。此处由服务器管理循环，直接 `await` 就够了。
+`legacy_title` 在工作线程上暂停，`get_tags` 在事件循环上等待。把它们按顺序分别 `await`，理想等待时间就会从大约 20 毫秒变成 20 加 20 毫秒。两次返回的业务内容却一样。
+
+| 写法 | 调用顺序 | 结果 |
+| --- | --- | --- |
+| `asyncio.to_thread(legacy_title)` | 将函数交给工作线程 | 等待后得到标题 |
+| `asyncio.to_thread(legacy_title())` | Python 先在当前线程执行括号内的调用 | 先阻塞，接着线程试图调用返回的字符串，抛出 `TypeError` |
+| `asyncio.gather(legacy_title(), get_tags())` | 同步函数仍在实参求值时执行 | 返回的字符串无法作为协程等待 |
+| 在异步路由里用 `asyncio.run` | 试图在同一线程启动第二个事件循环 | 已有服务器管理的循环，直接使用 `await` 即可 |
 
 给外部服务加超时还要考虑取消。取消等待方不一定能中止线程中已经执行的同步请求，旧客户端本身也要有超时。
 
-::: details 自测 · 写成 asyncio.to_thread(legacy_title())，旧函数在哪里执行？
-Python 先求实参的值，旧函数会在事件循环线程里同步执行。接着 `to_thread` 收到字符串“接口规范”，在线程中试图调用字符串会触发 `TypeError`。正确写法传递函数对象，去掉内层括号。
-:::
-
 ## 把同样的等待放进三种接口
 
-PyCharm 右键运行 `web/f11_overlap.py`。每轮并发请求同一个地址两次。每次开始记 `+`，等待 40 毫秒，结束记 `-`。一组实测输出如下。
+`web/f11_overlap.py` 使用测试客户端，每轮并发请求同一个地址两次。每次开始记 `+`，等待 40 毫秒，结束记 `-`。一组实测输出如下。
 
 ```text
 /block      +-+- 83 ms
@@ -54,23 +57,47 @@ PyCharm 右键运行 `web/f11_overlap.py`。每轮并发请求同一个地址两
 线程池和数据库连接池分别排队。增加线程却没有增加可用连接，可能只把等待从前者搬到后者。压测时分别记录等待借连接的时间、SQL 执行耗时和请求尾延迟。
 :::
 
-## 自己动手
+## 标签超时和没有标签怎么分开
 
-在 PyCharm 调试 `f11_async.py`，先比较两条线程名。再把两个调用分别写成顺序的 `await`，关闭断点后比较等待时间，保持响应断言不变。
+标题是必需的，标签只影响展示。这里用 `asyncio.Event` 表示一个迟迟没到的结果。没有人设置这个事件，等待会一直持续到 10 毫秒的期限。`asyncio.timeout` 在退出超时范围时抛出 `TimeoutError`，所以捕获写在范围外面。
 
-把标签查询改成可选操作。为它设置 10 毫秒的超时，超时后仍返回标题，并标记标签结果不可用。
-
-::: details 展开参考解法与验收结果
 ```python
-async def optional_tags():
+import asyncio
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+app = FastAPI()
+
+
+async def optional_tags(ready):
     try:
         async with asyncio.timeout(0.01):
-            return await get_tags()
+            if not ready:
+                await asyncio.Event().wait()
+            return []
     except TimeoutError:
         return None
+
+
+@app.get("/summary")
+async def summary(ready: bool):
+    tags = await optional_tags(ready)
+    return {"title": "接口规范", "tags": tags}
+
+
+with TestClient(app) as client:
+    for ready in (True, False):
+        print(client.get("/summary", params={"ready": ready}).json())
 ```
 
-把 `gather` 的第二项改为 `optional_tags()`。响应中 `tags` 为 null，标题仍是“接口规范”。同步修改原断言，避免把不可用和空数组混淆。
-:::
+```text
+{'title': '接口规范', 'tags': []}
+{'title': '接口规范', 'tags': None}
+```
+
+`[]` 表示查询已经完成，确实没有标签。`None` 序列化为 JSON 的 `null`，表示这一次没拿到结果。页面可以暂时隐藏标签，却不能据此删除以前保存过的标签。授权这种必须成功的步骤也不能这样降级。
+
+下一章在[文件上传](./upload)里会遇到另一个需要等待的操作，`await file.read(...)`。
 
 延伸阅读 · [FastAPI 并发与异步](https://fastapi.tiangolo.com/zh/async/)

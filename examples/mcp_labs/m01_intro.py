@@ -4,6 +4,7 @@ def query_delivery(order_id: str) -> dict[str, str]:
     return {"order_id": order_id, "status": rows.get(order_id, "unavailable")}
 
 
-for code in ("A17", "D20", "T30"):
-    item = query_delivery(code)
-    print(item["order_id"], item["status"])
+if __name__ == "__main__":
+    for code in ("A17", "D20", "T30"):
+        item = query_delivery(code)
+        print(item["order_id"], item["status"])

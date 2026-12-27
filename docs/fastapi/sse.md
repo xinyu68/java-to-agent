@@ -6,9 +6,13 @@
 
 本书示例使用的 FastAPI 0.139.2 带 `fastapi.sse` 模块。一次 `GET /events` 会得到连续四条事件。若旧环境找不到该模块，检查[实际依赖版本](../engineering/dependencies)。
 
+普通 `return` 一次结束函数。[异步生成器](../engineering/asyncio)则能在等待下一段的过程中多次 `yield`。`response_class=EventSourceResponse` 表示把每个 `ServerSentEvent` 按事件流的格式发送。`event` 是事件名，`id` 标识片段位置，`data` 携带数据。这里的 `chunk` 和 `done` 是双方约定的名字。最后一条通知客户端该核对总数了。
+
+`last_event_id` 由 `Header` 从 `Last-Event-ID` 请求头读取。不传从 0 开始，传 2 就跳过编号 1、2。`AsyncIterator[ServerSentEvent]` 表示函数在异步迭代时会逐个交出事件。
+
 <<< @/../examples/web/f17_sse.py [web/f17_sse.py]
 
-普通 `return` 一次结束函数。异步生成器的 `yield` 每次交出一个事件。`event` 供客户端区分消息种类，`id` 标识事件位置，`data` 会按 JSON 编码，空行分隔两条事件。这里最后一个 `done` 由我们自己的协议定义。
+第一条事件如下。末尾留着一个空行，它是接收方判断这条消息已经结束的依据。
 
 ```text
 event: chunk
@@ -36,97 +40,95 @@ id: 1
 
 ## 已显示完整句子，为什么还在等
 
-先设一个断点。客户端刚显示“找到两篇文档”，服务器还没发 `done` 就断开。可能还有一段“，其中一篇已过期”。仅凭中文句子看起来完整，客户端无法作出判断。
+假如客户端刚显示“找到两篇文档”，服务器还没发 `done` 就断开。可能还有一段“，其中一篇已过期”。仅凭中文句子看起来完整，客户端无法作出判断。
 
-这条接口约定同一份结果从 1 连续编号，内容不可变。`done.total` 是**整份结果的片段数**。在 PyCharm 新建 `f17_reader.py`，分两步写接收器。先把行还原为事件，再把事件合并到同一个回答。两步分开，调试时能看出错在拆包还是在业务判断。
+这条接口约定同一份结果从 1 连续编号，内容不可变。`done.total` 是**整份结果的片段数**。客户端有两种要分别保存的状态。一种是当前连接里还没凑成一条事件的行，另一种是这份回答里已经确认的文字。连接断了，前一种可以丢弃，后一种还要留给重连使用。
 
 ### 第一步　空行才交付事件
 
-`response.iter_lines()` 给的是去掉行结束符的字符串迭代器。把 `["id: 1", "event: chunk", 'data: {"text":"找到"}', ""]` 交给下面的函数。先遮住最后一项，推测能取到几条事件。
+`response.iter_lines()` 交出不带行结束符的字符串。`data:` 行本身已经能解析成 JSON，也可能还有下一行数据。只有遇到空字符串，才能把这一组行当成一个事件交给上层。
 
 ```python
-import json
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+def collect(lines):
+    data = []
+    for line in lines:
+        if not line:
+            if data:
+                yield "\n".join(data)
+            data = []
+        elif line.startswith("data:"):
+            data.append(line.removeprefix("data:").removeprefix(" "))
+
+
+wire = "data: 第一行\ndata: 第二行\n"
+print(list(collect(wire.splitlines())))
+print(list(collect((wire + "\n").splitlines())))
 ```
 
-<<< @/../examples/web/f17_reader.py#frames [f17_reader.py · 追加在导入之后]
+```text
+[]
+['第一行\n第二行']
+```
 
-`partition(":")` 只切第一个冒号，JSON 里的冒号会留下。`data` 有多行时按换行拼接。注释心跳没有数据，会被略过。最后一项空字符串到达前一条也取不到。即使 JSON 刚好能解析，也可能还有下一行 `data`。连接结束时丢掉没有空行的尾帧，重新连接要用新的解析器。
-
-这是[事件流规范](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation)中的一部分。这里约定每个 `chunk` 显式给出编号，数据为 JSON 对象，客户端自己保存已接收的位置。浏览器自动重连与 `retry` 字段不在这个函数的职责内。
+一次换行只结束了第二个 `data` 字段，再加一个换行才有空行。这是只取数据的简化例子。下方完整版本还按第一个冒号切分字段，识别名字和编号，合并多行后才解码 JSON，并跳过没有数据的注释心跳。
 
 ### 第二步　把进度留在连接外
 
-在同一文件继续写 `Answer`。每次 `receive` 都创建一个新帧解析器，已经确认的 `parts` 则跟着本次回答跨连接保存。切换任务要新建 `Answer`，两个回答都可能有编号 1。
+第一次只读到 1、2，假设保存在外部的游标还停在 1。第二次服务端从 2 开始重发。`Answer.parts` 保存已经展示的片段，`complete` 保存是否确认结束。`field(default_factory=list)` 为每个回答创建独立列表。
 
-<<< @/../examples/web/f17_reader.py#answer [f17_reader.py · 继续追加]
+| 收到什么 | 检查 | 结果 |
+| --- | --- | --- |
+| 第一次的 1、2 | 编号连续 | 文字是“找到两篇”，未完成 |
+| 第二次又收到 2 | 位置已存在，内容也相同 | 跳过，避免重复显示 |
+| 接着收到 3 | 编号减一刚好等于已有数量 | 追加“文档” |
+| 收到 `done`，总数为 3 | 数量与列表长度相等 | 标记完成，后续重复接收不再修改 |
 
-假设已有两段，列表长度为 2。编号 3 的下标为 2，正好可以追加。编号 2 落在已有位置，只有文字相同才允许跳过。编号 4 表示漏了一段，先停下来查游标。直接把游标改成 4 会把缺失的第 3 段永久跳过。
+断线时不能把残缺的最后几行接到新连接开头。新连接用新的行解析器，同一份回答则继续用旧的 `Answer`。切换到其他任务要换一份回答对象，因为不同任务都可能有编号 1。
 
-### 先模拟断流，再接 HTTP
+::: details 只有标准库的完整接收器 · 两次连接和一次完成
 
-第一次只读到 1、2，假设保存到外部的游标还停在 1。第二次服务器从 2 开始重发。在下面两次 `receive` 处打断点，分别记录 `parts` 和 `complete`。
+`frames` 把一组行转换成事件、编号和 JSON 对象。`receive` 按上表更新答案。`isascii` 和 `isdecimal` 合起来只接受 ASCII 十进制数字，`type(total) is int` 也防止把布尔值当成计数。末尾已经给出两次输入。
 
-<<< @/../examples/web/f17_reader.py#replay [f17_reader.py · 运行入口]
+<<< @/../examples/web/f17_reader.py [web/f17_reader.py]
 
 ```text
 2 找到两篇 False
 3 找到两篇文档 True
 ```
-
-现在把第二次输入中的 `end` 改成 `end.rstrip("\n") + "\n"`。先预测屏幕上的文字和完成标记，再运行。文件末尾的成功断言应当失败。
-
-::: details 为什么最后一行有换行，仍然没有结束
-一个换行只结束 `data` 这一行。再有一个换行才产生空行。三段文字都显示了，但没有交付 `done`，所以 `complete` 仍为 `False`。恢复原样，再把 `total` 改成 2，应得到“结束计数不符”。这次是收到了不可信的结束事件。
 :::
+
+编号从 2 直接跳到 4，说明漏了第 3 段。重发的 2 若变成另一段文字，也不能安全合并。两者都要停止并检查服务端记录。最后一条 `done` 如果只带一个换行，仍是未交付的事件。如果有完整空行却声称 `total=2`，则抛出“结束计数不符”。
 
 ## 如何确认真的是逐段返回
 
-TestClient 适合断言事件内容和结束标记，可能缓冲到流结束。要观察时间，在 PyCharm 新文件中复制本页从 `import asyncio` 到最后一个 `yield` 的服务代码，把间隔临时改成一秒。用下面这段替换原有的 `if __name__` 入口，右键运行作为服务端。
+`TestClient` 适合核对事件内容，有时会把正文缓冲到最后才返回。即使最终得到三条内容，也无法据此推断第一条何时到达。下面的独立脚本在本机建立真实的 HTTP 连接，让发送与接收互相确认一次。
 
-```python
-if __name__ == "__main__":
-    import uvicorn
+1. 服务端先交出一个 `chunk`，然后等待一个名为 `received` 的线程事件。
+2. 客户端收到完整的空行后，先查看结束事件有没有生成，再通过 `received.set()` 发出信号。
+3. 只有这时服务端才把 `sent` 标为真并产生 `done`。如果所有内容都等到最后才交付，就无法得到这一对结果。
 
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+```text
+chunk 已生成结束事件 False
+done 已生成结束事件 True
 ```
 
-再在 `f17_reader.py` 同目录建一个文件运行客户端。`iter_lines()` 每交出一行就打印，随后交给接收器。前三段约每秒出现一段，统计紧跟第三段。若事件同时出现，再检查代理缓冲和上游是否先拼接了完整结果。
+::: details 真实回环连接 · 单个文件启动服务和客户端
 
-```python
-import httpx
-from f17_reader import Answer
+脚本使用 Uvicorn、HTTPX 和 FastAPI。`socket` 只绑定本机空闲端口。`threading.Event` 在同一进程的两个线程之间传递信号，`asyncio.to_thread` 避免服务端阻塞事件循环。客户端只观察事件名和空行，正文解码见上面的接收器。这里的线程信号用于观测，实际的 SSE 连接仍是服务器单向发送。`finally` 在结束时关闭服务。
 
-def observe(lines):
-    for line in lines:
-        if line.startswith("data:"):
-            print(line, flush=True)
-        yield line
+<<< @/../examples/web/f17_live.py [web/f17_live.py]
 
-answer = Answer()
-for attempt in range(2):
-    headers = {"Last-Event-ID": str(len(answer.parts))}
-    try:
-        with httpx.stream("GET", "http://127.0.0.1:8000/events", headers=headers) as r:
-            r.raise_for_status()
-            answer.receive(observe(r.iter_lines()))
-    except httpx.TransportError as exc:
-        print("连接中断", type(exc).__name__)
-    if answer.complete:
-        break
-print("".join(answer.parts), answer.complete)
+```text
+chunk 已生成结束事件 False
+done 已生成结束事件 True
 ```
-
-本例只为同一份固定结果多试一次。HTTP 出错或事件内容矛盾时让异常暴露出来。两次连接都提前结束就保留未完成标记。要在不占端口的情况下核对真实路由返回的帧，右键 `web/test_delivery.py` 运行 pytest，查看 `test_resume` 与 `test_last_blank_line`。它们主动截断收到的行，网络断开的清理另见下文。
-
-::: details 自测 · 已显示“找到两篇文档”，连接却在 done 之前断开，能标成完成吗？
-按本例的协议还不能。客户端要保留已显示的文本并提示中断，只有读到结束事件且计数一致才标记完成。即便有事件编号，重连后能否补发还取决于服务端是否保存了事件。
 :::
+
+实际经过代理还可能遇到缓冲。判断实时性要分别观察生成、服务端交出、客户端收到的时刻。重连时，`web/test_delivery.py` 中的 `test_resume` 和 `test_last_blank_line` 分别覆盖重放和缺少最后一个空行的情况。
 
 ## 断线后从第几条接着读
 
-运行 `web/f17_resume.py`。这是第二个独立应用。它把三条内容固定成“你”“好”“！”，用普通 `StreamingResponse` 手写帧，方便观察协议。这里的 `data` 为单行纯文本，也没有 `done`，不要直接传给上面的 JSON 接收器。真实模型文本可能含换行，建议继续使用本章前面的 SSE 编码器。
+`web/f17_resume.py` 是第二个独立应用。下面的手写路由是其节选。它把三条内容固定成“你”“好”“！”，用普通 `StreamingResponse` 手写帧，方便观察协议。这里的 `data` 为单行纯文本，也没有 `done`，不要直接传给上面的 JSON 接收器。真实模型文本可能含换行，建议继续使用本章前面的 SSE 编码器。
 
 <<< @/../examples/web/f17_resume.py#replay [web/f17_resume.py]
 
@@ -154,14 +156,16 @@ data: ！
 真实代码在 `finally` 里关闭上游流、释放并发名额，捕获取消后继续向外传播。若模型任务由另一个工作进程独立运行，仅关闭本连接不会自动停掉推理，需明确发送取消信号或允许任务继续并保留回放。数据库连接何时归还可回看 [作用域实验](./depends)。
 :::
 
-## 自己动手
+## 末尾多一个句号，游标怎么算
 
-在 PyCharm 先运行 `f17_sse.py` 核对事件内容，再按上面的双文件实验看抵达时间。实验后用 Stop 关闭占用 8000 端口的进程。
+回到本页最初的 JSON 事件协议。假如结果由“找到”“两篇”“文档”“。”四段构成，`len(words)` 是 4，编号上限和 `done.total` 都是 4。
 
-加入一段“。”，让 done 的 total 随列表变化。客户端还应检查什么？
+| Last-Event-ID | 返回事件 | 原因 |
+| --- | --- | --- |
+| 3 | 第 4 段句号，再发 `done` | 还有一段未确认 |
+| 4 | 只发 `done` | 正文收齐，仍可以核对结束 |
+| 5 | 422 | 超出这里的请求头范围 |
 
-::: details 展开参考解法与验收结果
-把文件顶部的 `words` 改为 `["找到", "两篇", "文档", "。"]` 后重新启动。校验上限和结束计数都来自 `len(words)`。再将测试中的成功结果改为 4 段，越界游标改为 5。用游标 3 应只收到句号和 `done`，用 4 应只收到 `done`。
-:::
+这种续读依赖服务端保存同一份结果。如果每次连接都让模型重新生成，重复的编号完全可能对应不同文字。下一章看[任务重试和业务回执](./tasks)怎样解决另一种重复。
 
 延伸阅读 · [FastAPI SSE](https://fastapi.tiangolo.com/tutorial/server-sent-events/)

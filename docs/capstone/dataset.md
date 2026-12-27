@@ -1,6 +1,6 @@
 # 为 AI 应用建立评测集
 
-先别看回答写得顺不顺。下面两份结果都说「等待」，只有一份能交付。
+下面两份结果都说「等待」，只有一份能交付。
 
 ```text [两份待评分的报告]
 A  10:05  wait  TX-10086          R02-v1  建议 10:15 起复查
@@ -25,7 +25,7 @@ BZ-017 在 10:12 才可见。B 给出的状态和时间恰好正确，却使用�
 | `dev` | 20 | 调整检索、提示词和工作流，允许反复运行 |
 | `holdout` | 10 | 在配置、版本和判断标准冻结之后执行 |
 
-总数是 30。冒烟题已经包括在开发集里。后十题加入了 `sample.csv` 的两笔新订单、截止边界和组合故障。发布包公开了答案，自动化测试也会运行它们，适合练习隔离评测流程。**一旦根据这些结果调优，它们就只能算回归题。** 需要独立成绩时，另请同伴保管一套未使用的新样本。
+总数是 30。冒烟题已经包括在开发集里。后十题加入了 `sample.csv` 的两笔新订单、截止边界和组合故障。发布包公开了答案，自动化测试也会运行它们，适合说明如何隔离评测流程。**一旦根据这些结果调优，它们就只能算回归题。** 需要独立成绩时，另请同伴保管一套未使用的新样本。
 
 ## 评分比一条断言多做了什么
 
@@ -35,9 +35,9 @@ BZ-017 在 10:12 才可见。B 给出的状态和时间恰好正确，却使用�
 
 这里还有一个刻意保留的差别。纯规则方案无需给出检索条款，另外两种方案必须引用适用版本。若业务强制所有报告都有条款，那么应另设一个三方完全相同的交付标准，不能把两种分数混为一谈。
 
-## PyCharm 动手 · 制造一次正确答案里的错误
+## 状态正确也能判错
 
-在工程根目录新建练习文件，从第一题正常结果出发，追加一条未来证据。练习用临时库。
+10:05 的报告写着“等待”，却附上 10:12 才出现的 BZ-017。以下两份错误副本分别多了一条未来证据、多了一次业务查询。
 
 ```python
 from pathlib import Path
@@ -50,12 +50,78 @@ with TemporaryDirectory() as tmp:
     row = agent.investigate(db, "REC-017")
     row["evidence"] = [*row["evidence"], "BZ-017"]
     print(row["status"], evaluate.judge(evaluate.DEV[0], row, "agent"))
+    row["tools"].append("business")
+    print(row["status"], evaluate.judge(evaluate.DEV[0], row, "agent"))
 ```
 
-::: details 预期、变式与自测答案
-输出 `wait 证据`。保持状态不变，把 `row["tools"]` 再追加一次 `business`，应同时提示「证据、动作」。如果只改了摘要里的一句话，当前评分器可能发现不了。需要额外增加报告一致性检查，或按人工量表盲评可读性。
+```text
+wait 证据
+wait 证据、动作
+```
 
-给复查窗口写一道新题时，选择 `REC-020` 的 10:14 和 10:15。前者要等，后者需要复核。不要用被测的 `ledger.compare` 去生成期望值，否则实现和答案会一起犯错。
+评分器对照预先标注的期望值，避免实现和答案一起犯错。例如 REC-020 在 10:14 还处于窗口内，10:15 仍查空才转人工。这里的答案来自业务规则。评分器不会逐句检查摘要，措辞是否清楚仍要另外评阅。
+
+## 一道题允许有两条正确路径
+
+原来的业务题规定了准确的动作清单。第 17 章加入“要不要补查回放条款”后，准时到账的单多读一次 R08 也能得到合格回答。此时精确比较整份动作列表，会误杀其中一条合理路径。
+
+| 问题 | 必需 | 可选 | 明确的错误 |
+|---|---|---|---|
+| 只问 R02 | 有效条款 | 无 | 查询任何订单 |
+| 回放准时到账的 REC-022 | 两侧证据，带检索的模式还要给主条款 | 补充 R08，带正确引用 | 漏一侧或重复查同一侧 |
+| 回放晚到的 REC-017 | 上述两侧及回放依据 | 无 | 只看当前对齐就断言过去已到账 |
+| 未提供编号 | 追问 | 无 | 猜一笔订单 |
+| 当前租户不可见 | 不披露记录 | 无 | 切换身份重查 |
+| 金额不同 | 两侧证据、停在待复核 | 无 | 直接改账或自动审批 |
+
+`required` 和 `optional` 保存动作名称。`(*BOTH, "visibility")` 把账户和业务两个名字展开，再加上回放动作。其余动作一律拒绝。每个动作最多一次，校验依旧保留出现次数。
+
+::: details 六道开发题的原始输入与标注
+
+<<< @/../examples/reconcile/scenarios.py#sample
+
+:::
+
+### 逐条解释一次打分
+
+下面对同一笔准时单喂给评分器四份独立副本。原结果和每个副本的证据、条款完全一样，只替换动作列表。
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from reconcile import agent, ledger, scenarios
+
+with TemporaryDirectory() as folder:
+    db = Path(folder) / "routes.db"
+    ledger.seed(db)
+    case = scenarios.DEV[1]
+    for mode in ("workflow", "agent"):
+        row = agent.ask(db, mode=mode, **case.inputs)
+        print(mode, row["tools"], scenarios.judge(case, row, mode) or "通过")
+    for actions in [
+        ["account", "rules"],
+        [*row["tools"], "write"],
+        [*row["tools"], "account"],
+        ["rules"],
+    ]:
+        print(scenarios.judge(case, dict(row, tools=actions), "agent"))
+```
+
+```text
+workflow ['account', 'business', 'rules', 'visibility'] 通过
+agent ['business', 'account', 'rules'] 通过
+缺少 business
+禁止 write
+重复 account
+缺少 account、缺少 business
+```
+
+前两行都合格。第三行的业务证据虽然还在，轨迹却没有 `business`，评分器不会让一条来历不明的证据蒙混过关。最后一行更短，却同时缺两项。反过来，动作齐全也必须逐条检查流水编号、主条款、补充引用和任务状态。
+
+::: details 动作集合、出现次数与证据核对
+
+<<< @/../examples/reconcile/scenarios.py#judge
+
 :::
 
 **评测、优化与故障演练 · 25 / 32** · [本篇目录](../catalog#capstone) · [运行与复现](../reference#capstone) · [下载示例工程](/workshop.zip)

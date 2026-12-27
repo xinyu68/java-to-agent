@@ -51,28 +51,42 @@ Spring AI 的 Advisor 可以在请求送往模型前处理消息，也能在响�
 
 在生产日志里记录消息条数、角色顺序和脱敏后的键，不要打印完整对话。流式中断是否保存半条助手回复，需独立制定和验证规则。
 
-::: details 自测 · 为什么第二轮只有两条用户消息，窗口却已有四条？
+::: details 为什么第二轮只有两条用户消息，窗口却已有四条？
 计数时只取用户消息。窗口保存用户和助手消息，第二轮结束后两问两答共四条。
 :::
 
-::: details 面试追问 · 换成共享存储能解决跨用户串话吗？
+::: details 换成共享存储能解决跨用户串话吗？
 如果内部键复用错误，共享存储也会按同一个键取出历史。先通过可信身份做会话归属校验，再处理持久化、过期与并发控制。
 :::
 
-## 自己动手
+## 关掉第一次连接，再问“刚才哪一单”
 
-在 IDEA 运行 `MemoryTest.twoUsers`。复制测试，故意把第三次调用改成 `"a:1"`。观察第三次调用能看到哪些旧用户消息。恢复隔离后，检查清除甲的记录会不会连带清掉乙。
+内存里的两条消息能解释同一次运行的追问。排查“重启就失忆”还要把两个东西分开看。`ChatClient` 负责发起调用，`ChatMemoryRepository` 负责保留会话窗口。重建客户端时，能不能继续读原来的记录取决于第二个对象。
 
-::: details 展开参考解法与验收结果
-复用错误的键时，“仅有一条用户消息”的断言将失败。恢复 `"b:1"` 后，在 `memory.clear("a:1")` 下方加两条断言。
+第二组测试给 H2 建了一份临时文件。第一次提问后关闭连接，之后用同一个文件重新建立连接、仓库、窗口、Advisor 和客户端。
 
-```java
-assertEquals(0, memory.get("a:1").size());
-assertEquals(2, memory.get("b:1").size());
+| 时刻 | 实际存储键 | 送进模型的用户消息 |
+|---|---|---|
+| 甲首次输入 A17 | alice:1 | A17 |
+| 重新连接，甲追问 | alice:1 | A17，刚才哪一单？ |
+| 同一前端会话号，乙追问 | bob:1 | 刚才哪一单？ |
+| 对照组换成全新的内存仓库，甲追问 | alice:1 | 刚才哪一单？ |
+
+```text
+重连后 甲 2 乙 1
+新内存 甲 1
 ```
 
-另一个有用的检查是 `assertEquals("用户消息数 2", ask("b:1", "再问一次"));`。
+甲看到两条用户消息，还能从库中读回第一条 A17。乙仅看到自己的问题。这个实验关闭并重新建立了连接，仍在同一 JVM 中完成。没有模拟整台机器断电。
+
+::: details 完整的 H2 对照 · 先读 reconnect、create 和 ask
+
+`TextWindow` 是本例实现的纯文本仓库，按位置恢复顺序。`saveAll` 收到的是这个键的整份窗口快照。如果每次都把快照追加在已有记录后面，旧问题就会重复。本例在同一事务内替换该键的记录，只演示单线程读写，未保存工具消息或多媒体。
+
+<<< @/../examples/hybrid/ai/src/test/java/lab/ai/StoredMemoryTest.java [StoredMemoryTest.java]
 :::
+
+生产环境还要防止并发更新覆盖同一会话，明确哪些消息必须长期审计。框架接口见 [Spring AI 会话记忆](https://docs.spring.io/spring-ai/reference/1.1/api/chat-memory.html)。
 
 延伸阅读 · [Advisors 的请求与响应](https://docs.spring.io/spring-ai/reference/1.1/api/advisors.html) · [Spring AI 会话记忆](https://docs.spring.io/spring-ai/reference/1.1/api/chat-memory.html)
 

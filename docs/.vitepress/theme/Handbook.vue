@@ -38,7 +38,7 @@ const shortcuts = [
         <div class="intro">
           <div class="meta"><BookOpen :size="17"/> Python 3.12 <i/> PyCharm <i/> FastAPI</div>
           <h1>从 Java 后端到 <em>Agent 应用</em></h1>
-          <p>从熟悉的 Java 后端出发，学 Python 和 FastAPI，<wbr>搭建 RAG 知识库，用 MCP 接入业务工具，让 Java 与 Python 协作，用 AI 辅助开发和审查，最后交付一套智能对账工作台。</p>
+          <p>从第一行 Python 读起，逐步看懂 FastAPI、RAG、Agent 和 MCP，最后用 Java 与 Python 搭建智能对账工作台。示例配有输入、输出和解释，想运行时再打开 PyCharm。</p>
           <div class="actions">
             <a class="primary" :href="linkTo(resume.link)">{{ reading.last ? '继续学习' : '开始学习' }}<ArrowRight :size="18" /></a>
             <a class="secondary" :href="withBase('/workshop.zip')" download><Download :size="17"/>下载示例工程</a>
@@ -53,15 +53,15 @@ const shortcuts = [
           <div class="editor">
             <div class="window"><i/><i/><i/><span>main.py</span><Terminal :size="14" /></div>
             <div class="sample">
-              <div><b>1</b><strong>from</strong> fastapi <strong>import</strong> FastAPI</div>
-              <div><b>2</b>app = <mark>FastAPI</mark>()</div>
-              <div><b>3</b></div>
-              <div><b>4</b><u>@app.get</u>(<s>"/documents"</s>)</div>
-              <div><b>5</b><strong>def</strong> <mark>documents</mark>():</div>
-              <div><b>6</b>    <strong>return</strong> [<s>"指南"</s>, <s>"手册"</s>]</div>
+              <div><b>1</b><mark>print</mark>(<s>"你好"</s>)</div>
+              <div><b>2</b></div>
+              <div><b>3</b><mark>print</mark>(<u>2</u> <strong>+</strong> <u>3</u>)</div>
+              <div><b>4</b><mark>print</mark>(<s>"2 + 3"</s>)</div>
+              <div><b>5</b></div>
+              <div><b>6</b><mark>print</mark>(<s>"还剩"</s>, <u>3</u>, <s>"页"</s>)</div>
             </div>
           </div>
-          <div class="response"><CheckCircle2 :size="19" />200 OK<span>GET /documents</span></div>
+          <div class="response"><CheckCircle2 :size="19" />最后一行输出<span>还剩 3 页</span></div>
         </div>
       </section>
 
@@ -141,7 +141,7 @@ const shortcuts = [
         </a>
         <div v-if="!list.length" class="empty">
           <Bookmark v-if="tab === 'saved'" :size="26"/><Circle v-else :size="24"/>
-          <p>{{ tab === 'saved' ? '在文章顶部点击「收藏」，就能在这里找到它。' : '完成练习后，在文章底部标记「已学完」。' }}</p>
+          <p>{{ tab === 'saved' ? '在文章顶部点击「收藏」，就能在这里找到它。' : '读完一章，可以在文末标记「已学完」。' }}</p>
           <a :href="linkTo('/catalog')">浏览教程目录 <ArrowRight :size="15"/></a>
         </div>
       </div>

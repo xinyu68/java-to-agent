@@ -126,3 +126,13 @@ def test_vision_refusal():
     with httpx.Client(transport=httpx.MockTransport(reject)) as client:
         with pytest.raises(ValueError, match="refusal"):
             extract(client, "demo", "offline", sample())
+
+
+def test_ticket_review_checks_both_amount_and_order():
+    from labs.l08_ticket import review_for_order
+
+    other = Ticket(ticket="073", count=3, cents=1800)
+    assert review(other) == "通过本地规则"
+    assert review_for_order(other, "072") == "票号不匹配，复核"
+    assert review_for_order(other, "073") == "通过本地规则"
+    assert review_for_order(Ticket(ticket="072", count=None, cents=1800), "072") == "缺字段，复核"

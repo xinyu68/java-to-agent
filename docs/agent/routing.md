@@ -37,17 +37,17 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 
 <AgentLab mode="graph" />
 
-::: details 自测 · 给 plan 再添加一条固定指向 read 的边会怎样？
+::: details 给 plan 再添加一条固定指向 read 的边会怎样？
 普通边和条件边都可能安排执行。即使路由决定结束，固定边仍可能调度 read。相互排斥的出口统一在一个路由中表达。
 :::
 
-::: details 面试追问 · 如何证明一条循环有进展？
+::: details 如何证明一条循环有进展？
 对这个脚本可验证每轮减少一个待查项。开放模型还要限制重复的工具参数、总轮数和耗时，保留退出原因。
 :::
 
 ## 限制循环时，先解释每条退出路径
 
-将上面的 payment 读操作临时改成返回 unpaid，仍然保留回到 plan 的边。打断点观察更新序列。
+当支付结果为 `unpaid` 时，图仍然会从 `read` 回到 `plan`。已有付款事实足以结束调查，所以这次只出现三条更新。
 
 ```text [未付款的路径]
 {'plan': {'route': 'payment'}}
@@ -57,7 +57,7 @@ import AgentLab from '../.vitepress/theme/AgentLab.vue'
 
 三个状态更新只包含一次读取。若故意让 read 返回空字典，下一次 plan 会继续提议 payment。此时提高 `recursion_limit` 只能推迟报错。需要把“读完但没得到结果”表示为明确观察，并把连续重试次数或截止时间纳入条件。
 
-在 PyCharm 把下面的代码追加到原实验末尾。它刻意给正常的五步链路一个过低的图步数上限，验证异常出口。运行后恢复原来的 paid 和 read 实现。
+下面是使用本页已编译对象 `app` 的异常处理片段。对原来需要五步的已付款路径，图步数上限 2 只够走完 `plan → read`，没有到达终点，所以进入异常分支。
 
 ```python
 from langgraph.errors import GraphRecursionError
@@ -68,17 +68,15 @@ except GraphRecursionError:
     print("图未完成，检查最后一次状态更新")
 ```
 
-::: details 面试追问 · 图上限触发时，能把已经查到的付款事实当作最终回答吗？
+这时输出“图未完成，检查最后一次状态更新”。这里的上限计算图的执行步数，和第一节里的工具读取次数是两个指标。
+
+::: details 图上限触发时，能把已经查到的付款事实当作最终回答吗？
 可以在有可靠记录的前提下披露已经验证的部分，并标注缺失信息。不能推断发放成功或失败。正常收尾、业务拒绝、预算耗尽和图异常要分别统计，避免误把中止计入成功。
 :::
 
-## 自己动手
+## 明明查了两次，为什么还要查支付？
 
-在 PyCharm 中运行 `agent_labs/a12_routing.py`。将 read 中支付结果改为 `unpaid`，再把 facts 更新改成只返回最新键并恢复 paid，观察区别。
-
-::: details 展开参考解法与验收结果
-未支付时只需 plan、read、plan 三步。只保留新键时 payment 与 delivery 互相覆盖，会触发 `GraphRecursionError`。修复时保留原字典内容。
-:::
+关键在 `{**state["facts"], name: value}`。前半段把已有事实展开，后半段放入新事实。如果只返回 `{name: value}`，第二次读完发放时付款记录会消失，`plan` 就又会要求查支付。这样两个键轮流覆盖，最后触发图步数上限。正确版本在第 4 次更新里同时有 `payment` 和 `delivery`，下一步才有足够信息结束。
 
 **LangChain 与 LangGraph 入门** · [本篇目录](../catalog#agent) · [实验环境与复现](../reference#agent)
 

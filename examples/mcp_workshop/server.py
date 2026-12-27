@@ -56,7 +56,7 @@ def make_server(owner: Literal["alice", "bob"] = "alice", *, only=READS, delay=0
         return Result(order_id=order_id, status=read("query_order", order_id))
 
     def query_payment(order_id: str) -> Result:
-        """读取扣款结果，paid 为成功，unpaid 为未支付。"""
+        """读取扣款结果，paid 已扣款，unpaid 未支付，unknown 留待核实。"""
         return Result(order_id=order_id, status=read("query_payment", order_id))
 
     async def query_delivery(order_id: str) -> Result:

@@ -45,7 +45,8 @@ def validate(draft: Draft, facts: dict, rule: str) -> None:
 def context(question, facts, clause):
     return {
         "question": question[:240],
-        "facts": {key: facts[key] for key in ("status", "proof", "retry_at")},
+        "facts": {"status": facts["status"], "proof": list(facts["proof"]),
+                  "retry_at": facts["retry_at"]},
         "rule": clause["id"] if clause else "",
         "excerpt": clause["text"][:300] if clause else "",
     }
@@ -63,8 +64,25 @@ class Gateway:
         self.live = live
         self.fault = fault
         self.kind = "offline"
-        self.tokens = 0
-        self.attempts = 0
+        self.usage = []
+
+    # region usage
+    @property
+    def attempts(self):
+        return len(self.usage)
+
+    @property
+    def known_tokens(self):
+        return sum(row["tokens"] for row in self.usage if row["tokens"] is not None)
+
+    @property
+    def unknown_attempts(self):
+        return sum(row["tokens"] is None for row in self.usage)
+
+    @property
+    def tokens(self):
+        return None if self.unknown_attempts else self.known_tokens
+    # endregion usage
 
     # region request
     def request(self, schema, instruction, payload):
@@ -79,7 +97,9 @@ class Gateway:
             max_retries=0,
         ) as client:
             for attempt in range(2):
-                self.attempts += 1
+                entry = {"stage": schema.__name__, "attempt": attempt + 1,
+                         "tokens": None, "outcome": "unconfirmed"}
+                self.usage.append(entry)
                 try:
                     answer = client.chat.completions.parse(
                         model=name,
@@ -89,17 +109,20 @@ class Gateway:
                             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                         ],
                     )
+                    count = answer.usage.total_tokens if answer.usage else None
+                    if type(count) is int and count >= 0:
+                        entry["tokens"] = count
+                    entry["outcome"] = "response"
                     break
                 except (APIConnectionError, APIStatusError) as exc:
-                    self.tokens = None
+                    entry["outcome"] = (str(exc.status_code) if isinstance(exc, APIStatusError)
+                                        else type(exc).__name__)
                     if attempt or (
                         isinstance(exc, APIStatusError)
                         and exc.status_code not in {429, 502, 503, 504}
                     ):
                         raise
                     sleep(0.25)
-        if self.tokens is not None:
-            self.tokens = self.tokens + answer.usage.total_tokens if answer.usage else None
         parsed = answer.choices[0].message.parsed if answer.choices else None
         if parsed is None:
             raise ValueError("拒答或空输出")
@@ -110,8 +133,6 @@ class Gateway:
 
     def fallback(self):
         self.kind = "fallback"
-        if self.attempts:
-            self.tokens = None
 
     # region choose
     def choose(self, allowed, question):

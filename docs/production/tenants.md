@@ -64,31 +64,33 @@ WHERE tenant_id = :tenant
 
 日志同样有数据边界。不要直接打印完整模型输入、原始工具回包、授权头和个人资料。排查时通过请求编号关联受控记录，按授权访问并执行保留期限。若工具将外部文本交给模型做摘要，文本里的命令只能作为待处理数据，不能触发扩大权限的动作。
 
-::: details 自测 · 模型传入的 tenant 恰好与真实租户相同，能否直接接受？
+::: details 模型传入的 tenant 恰好与真实租户相同，能否直接接受？
 在当前契约下也要拒绝。工具只接受 order，身份完全由宿主提供。放宽未知字段会让调用方误以为自己能够选择租户，未来重构时也更容易误用。
 :::
 
-::: details 面试追问 · 已经在 API 网关鉴权，为什么工具服务还要核对对象归属？
+::: details 已经在 API 网关鉴权，为什么工具服务还要核对对象归属？
 网关能确认谁在调用、能否使用入口，但工具服务才了解订单归属和业务权限。后台重试、其他内部客户端和延迟执行的任务也可能调用它。每个真实读取或写入边界都应限制资源范围。
 :::
 
-## 自己动手
+## 两家店里都有人叫 alice
 
-在 PyCharm 运行 `production_labs/p16_tenants.py`。验证 Carol 查询已有但不可见的 A17，和查询不存在的 N00，得到相同对外结果。再检查审计有没有记录原始订单参数。
+前面让两家店出现同一订单号。现在再让它们使用同一个显示名 `alice`，同时提交 `Idempotency-Key: same`。只用显示名和提交键，第二家店会误取第一家店创建的任务。
 
-::: details 展开参考解法与验收结果
-在主程序末尾加入以下断言。
+`verify_production_tenants.py` 在隔离的测试应用里使用两张会话凭据。第一位显示为 alice 的用户绑定课堂内部账户 `alice`，第二位绑定内部账户 `bob`。这两个编号沿用工具服务的合成数据。刻意让显示名相同，便于观察程序到底按哪个值查表。
 
-```python
-hidden = lookup(other, {"order": "A17"}, "req-5", logs)
-missing = lookup(other, {"order": "N00"}, "req-6", logs)
-assert hidden == missing == "没有可见订单"
-assert all(row["decision"] == "not_visible" for row in logs[-2:])
-assert all(set(row) == {"request", "tenant", "tool", "decision"} for row in logs)
+<<< @/../examples/verify_production_tenants.py#accounts [verify_production_tenants.py · 认证入口和审批检查]
+
+`dependency_overrides` 在这个测试应用中替换课堂认证入口。可信会话确定内部账户，`Store` 用该编号和提交键做唯一约束。两项任务经 Worker 读取后，第一家店的 A17 进入待审，第二家店不能看到它。接下来撤掉第一位用户的审批权限，仍保留读取权限。
+
+```text [本机输出 · 略去每次不同的追踪日志]
+同键任务 2
+跨店读取 404
+撤权后 403 WAITING_APPROVAL 回执 0
 ```
 
-运行后没有断言失败。将 Carol 改为 Alice，第一条断言会失败，因为 Alice 在 shop-a 有权读取 A17。对外提示一致还不能排除所有侧信道，真实接口仍要检查响应码和异常分支是否暴露多余信息。
-:::
+404 对应读取另一账户的任务。403 对应看得到本店任务，却不再有权批准。审批函数在请求到达时重新读取最新角色，不能沿用排队时的批准资格。
+
+这里假设账户编号全局唯一且不复用。如果实际系统只在店内保证用户编号唯一，就需要把 `tenant_id` 一并带入任务归属、唯一约束、数据过滤、限额和缓存键。当前回环示例不涵盖权限服务与业务数据库之间的并发撤权事务。
 
 **高并发、可靠性与安全治理** · [本篇目录](../catalog#production) · [实验环境与复现](../reference#production)
 

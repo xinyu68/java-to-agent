@@ -18,7 +18,7 @@ Planner 提议做哪些动作、按什么顺序做。Executor 核实计划符合
 
 ## 先校验整份计划，再执行第一步
 
-代码中的 `planner` 是一个可切换顺序的离线替身。`Plan.model_validate` 使用 Pydantic v2。`ROWS` 只含 Alice 有权查看的两条课堂记录，三个读取函数用元组字段模拟各服务的结果，全程无需模型密钥。
+代码中的 `planner` 是一个可切换顺序的离线替身。`Plan.model_validate` 使用 Pydantic v2。`ROWS` 只含 Alice 有权查看的三条课堂记录，三个读取函数用元组字段模拟各服务的结果，全程无需模型密钥。
 
 <<< @/../examples/multi_labs/u10_execute.py [multi_labs/u10_execute.py]
 
@@ -28,6 +28,8 @@ Planner 提议做哪些动作、按什么顺序做。Executor 核实计划符合
 {'query_order': 'not_found'}
 extra_forbidden
 顺序或覆盖范围有误
+读取 query_order → 读取 query_payment → 跳过 query_delivery unpaid
+读取 query_order → 读取 query_delivery → 读取 query_payment unpaid
 ```
 
 按调用顺序看第一组结果。执行器确认动作名称和数量，再检查是否各出现一次、订单查询是否排在第一位。随后从授权视图里取订单，最后按动作顺序调用对应的读取函数。字典按插入顺序显示，所以第二行能看出发放先于付款。这次工具返回 `timeout`，仅表示发放状态未知，支付仍然有自己的证据。
@@ -47,47 +49,53 @@ extra_forbidden
 
 本例的三步已经很固定，直接由程序生成计划通常更简单。引入 Planner 的价值要在存在多种可选取证路径时验证。若每一步都需要上一轮的新结果，可以一次规划一个小阶段。
 
-::: details 自测 · 为什么不读到一个合法动作就立刻执行？
+::: details 为什么不读到一个合法动作就立刻执行？
 假设前两个动作合法，最后一个却是重复扣款请求。逐条执行可能在发现整份计划不合格前就读了数据、占用了额度。先检查整个阶段，可以把格式和顺序错误挡在请求之前。
 :::
 
-::: details 面试追问 · 计划已经审核过，还要在业务接口鉴权吗？
+::: details 计划已经审核过，还要在业务接口鉴权吗？
 要。审核至执行之间权限和资源状态都可能变化。每个数据服务都应核对真实调用身份与资源范围。计划只能描述意图。
 :::
 
-## 计划已经通过检查，为什么执行前还要再看一次
+## 同一笔 U50，为什么两种顺序的读取次数不同
 
-10:20 计划中允许按顺序读取订单、支付和发放。10:21 查询支付返回 unpaid。如果执行器把旧计划当成固定脚本，接着查发放会浪费一次请求，甚至使报告误用另一条流水。
+最后两行都是 U50。两份计划都含三个动作，也都通过了整体验证。区别出现在循环的第三次迭代。
 
-```python [可独立运行 · 只在依赖满足时消费动作]
-def following(plan, facts):
-    if facts.get("payment") == "unpaid":
-        return []
-    return [name for name in plan if name not in facts]
+| 当前步骤 | 支付优先 | 发放优先 |
+|---|---|---|
+| 1 | 确认 U50 可见 | 确认 U50 可见 |
+| 2 | 收到 `query_payment=unpaid` | 收到 `query_delivery=empty`，还不知道付款状态 |
+| 3 | 检查付款事实，跳过发放读取 | 收到 `query_payment=unpaid` |
+| 已发出的读取 | 2 次 | 3 次，保留已完成的发放记录 |
 
-steps = ["order", "payment", "delivery"]
-print(following(steps, {"order": "A17", "payment": "unpaid"}))
-print(following(steps, {"order": "A17", "payment": "paid"}))
+上面的完整程序定义了 `planner` 和 `execute`。这里直接调用它们，两次传入相同的 U50。每次都从空的 `trace` 开始，避免把上一次的读取也统计进来。
+
+```python
+from multi_labs.u10_execute import execute, planner
+
+for preferred in (False, True):
+    trace = []
+    facts = execute("U50", planner(preferred), trace=trace)
+    print(trace)
+    print(facts)
 ```
 
-依次输出 `[]` 和 `['delivery']`。这段程序假设计划已通过动作、依赖与身份校验。实际执行仍要重新检查当前权限和剩余预算。为每个动作记录执行、跳过或阻止的原因。否则看见只读取两次时，无法分辨是正常提前结束，还是第三个动作因错误丢失。
-
-**接到 Java 服务。** 使用明确的动作枚举映射到预先注册的只读方法。订单号来自已经核对的任务对象。模型传来的描述可以帮助解释选择原因，不可直接映射成任意接口名。
-
-## 自己动手
-
-在 PyCharm 中运行 `multi_labs/u10_execute.py`。给 `bad` 遍历的列表多加两项，一项把订单检查移到末尾，另一项把发放动作替换为 create_ticket。
-
-::: details 展开参考解法与验收结果
-在原列表的末尾追加以下两个元素。
-
-```py
-{"actions": ["query_delivery", "query_payment", "query_order"]},
-{"actions": ["query_order", "query_payment", "create_ticket"]},
+```text
+['读取 query_order', '读取 query_payment', '跳过 query_delivery']
+{'query_order': '普通', 'query_payment': 'unpaid'}
+['读取 query_order', '读取 query_delivery', '读取 query_payment']
+{'query_order': '普通', 'query_delivery': 'empty', 'query_payment': 'unpaid'}
 ```
 
-最后两行应依次显示 `顺序或覆盖范围有误` 和 `literal_error`。在 `ROWS.get(order)` 处放一个断点，确认这两项都没有走到查询。
-:::
+两条轨迹都写了三项。第一条最后写的是“跳过”，实际只读了两次，返回的字典中也没有 `query_delivery` 这个键。
+
+`facts.get("query_payment")` 用的键必须与写入事实的动作名完全相同。若写成 `get("payment")`，即使已经收到未付款，取出的仍是 `None`，程序就会发出多余的请求。`continue` 让当前动作停在调用 `readers[name]()` 之前。
+
+发放优先时，付款结果出现得晚，程序无法撤回已经发生的读取。报告仍以未付款为依据，不能把先前的 `empty` 解释成“扣款后的发放异常”。
+
+## 两种非法计划，分别被谁拦住
+
+`["query_delivery", "query_payment", "query_order"]` 的名字都合法，到了顺序检查才会失败。`["query_order", "query_payment", "create_ticket"]` 连动作类型检查都过不了，会得到 `literal_error`。这两条路径都不会访问 `ROWS`。
 
 **任务规划与自主执行** · [本篇目录](../catalog#multi) · [实验环境与复现](../reference#multi)
 

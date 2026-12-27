@@ -4,7 +4,7 @@
 
 ## 先定义应用需要的响应
 
-这里仅处理非流式文本。两套格式均为虚构协议，目的是练习在边界处转换数据。
+这里仅处理非流式文本。两套格式均为虚构协议，用来展示同一业务字段如何从两种格式中取出。
 
 | 应用视角 | east | west |
 |---|---|---|
@@ -17,7 +17,7 @@
 
 ## 真实走一遍 HTTP 序列化
 
-在 PyCharm 打开配套工程，按[实验环境](../reference#production)安装默认依赖。程序使用 HTTPX 和 Pydantic。`MockTransport` 在进程内拦住请求，交给 fixture 检查实际发送的 JSON，再返回模拟响应。无需启动服务器或配置密钥。
+程序使用 HTTPX 和 Pydantic。`MockTransport` 在进程内拦住请求，交给 fixture 检查实际发送的 JSON，再返回模拟响应。无需启动服务器或配置密钥。
 
 <<< @/../examples/production_labs/p10_providers.py [production_labs/p10_providers.py]
 
@@ -45,34 +45,26 @@ Java 中可以先把上游响应解成专用 DTO，再映射为内部统一对�
 
 文本适配成功不代表其他能力也兼容。带工具的请求还要核对参数结构、调用编号和终止原因。流式响应要能识别文本增量、工具参数片段、结束和异常。若备用部署缺少必需能力，发送前就应拒绝切换。不能静默丢弃业务要求的工具定义。
 
-::: details 自测 · 输出用量为整数 0 与供应商没有返回用量相同吗？
+::: details 输出用量为整数 0 与供应商没有返回用量相同吗？
 不同。前者是明确报告的数值，后者是未知。示例允许 0，字段缺失时 `get` 返回 None，会触发整数校验错误。
 :::
 
-::: details 面试追问 · 升级模型 SDK 时优先回归哪些样本？
+::: details 升级模型 SDK 时优先回归哪些样本？
 保留经过脱敏的成功、空响应、用量缺失、限流、工具调用和流中断样本。既检查请求发出的字段，也检查归一化结果、错误分类和费用状态。使用离线样本做回归，另用获准的真实接口检查实际兼容性。
 :::
 
-## 自己动手
+## 同样是用量字段不合格，为什么错误名不一样
 
-在 PyCharm 运行 `production_labs/p10_providers.py`。把 west 坏样本中的字符串 "6" 改成整数 -1。接着删除 completion_count 字段，预测两次报错有什么不同。
+西区协议把输出量放在 `completion_count`。适配器先用 `get` 取值，再交给 `Answer.output_tokens`。
 
-::: details 展开参考解法与验收结果
-第一次将 count 赋值改为下式。
+| 原始值 | 传入模型的值 | 严格校验的结果 |
+|---|---|---|
+| 数字 6 | 整数 6 | 通过 |
+| 字符串 "6" | 字符串 | `int_type` |
+| 数字 -1 | 整数 -1 | `greater_than_equal` |
+| 字段不存在 | `None` | `int_type` |
 
-```python
-count = -1 if payload["parts"] == ["坏样本"] else 6
-```
-
-负数类型合法，但不满足大于等于 0 的范围约束，最后一行变成 `west output_tokens greater_than_equal`。第二次只让坏样本缺字段，可在 west 的 return 前加以下判断。
-
-```python
-if payload["parts"] == ["坏样本"]:
-    return httpx.Response(200, json={"content": "等待复核", "prompt_count": 90})
-```
-
-最后一行改为 `west output_tokens int_type`。因为本例主动传入了 None，而非省略 Answer 的构造参数。前两条正常结果应始终一致。
-:::
+最后一行容易被误判成“字段缺失”。适配器其实已显式传入了 `output_tokens=None`，所以校验器拿到了一个值，只是类型不对。省略整个必填参数时才会看到 `missing`。
 
 **大模型网关与模型治理** · [本篇目录](../catalog#production) · [实验环境与复现](../reference#production)
 

@@ -22,7 +22,7 @@ def public(row):
             "trace_id": row["carrier"]["traceparent"].split("-")[1]}
 
 
-def create_app(store, version="v1", telemetry=None):
+def create_app(store, version="v1", telemetry=None, *, can_approve=None):
     app = FastAPI()
     telemetry = telemetry or tracer()
 
@@ -53,6 +53,9 @@ def create_app(store, version="v1", telemetry=None):
 
     @app.post("/tasks/{uid}/{action}")
     def decide(uid: str, action: Literal["cancel", "approve"], user: Owner):
+        # 每次请求重新查服务端授权。默认单店样本允许所有已认证的任务所有者审批。
+        if action == "approve" and can_approve is not None and not can_approve(user):
+            raise HTTPException(403, "当前身份无审批权限")
         try:
             return public(store.decide(user, uid, action))
         except Conflict:

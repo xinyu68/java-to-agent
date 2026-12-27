@@ -1,8 +1,25 @@
 # LangChain Agent 开发
 
-“查一下这笔订单扣款了吗？”程序收到一个编号匹配、执行成功的工具回执，最后的回答却可能是错的。本章就用这一个故障学习 LangChain。做完以后，你应该能从一段消息历史还原真实发生了几次调用，能把订单绑定到本次请求，也能拦住证据不足的回答。
+用户问“B01 付了吗？”支付工具确实执行成功，回执编号也和请求一致。页面上却出现一句错误的“已扣款”。为什么换上 LangChain 还是会答错？
 
-先用配套工程的 Python 3.12、LangChain 1.7.0 和 langchain-core 1.9.5。前两个实验都不需要模型账号。想自己从空文件开始，先按[实验环境](../reference#agent)准备解释器，第二个实验的四段代码可以依次写进一个文件。暂时没有电脑，也可以先在每个表格里遮住最后一列，预测下一条消息。
+先看框架要解决的事情。上次我们自己维护消息、执行工具、把结果放回列表，再请模型回答。LangChain 提供了一套消息类型和现成的执行循环。**框架把工具的结果送回模型，应用仍要核实模型说的话有没有依据。** 本章会让两种写法遇到同一个错误，再一步步找到拦截位置。
+
+## 先把一段对话展开
+
+下面是一段任务中真正保存的四条消息。第一列是对象的类型，后一列是它携带的重要信息。为了稳定地重现错误，这次用本地脚本扮演模型，故意让它不看回执就回答。
+
+| 顺序 | 消息对象 | 主要内容 | 谁产生它 |
+|---|---|---|---|
+| 1 | `HumanMessage` | B01 付了吗 | 应用把用户问题装进消息 |
+| 2 | `AIMessage` | 希望调用 `payment`，订单 B01，编号 p1 | 模型第一次回复 |
+| 3 | `ToolMessage` | 调用 p1 成功，内容 `unknown` | 工具执行器 |
+| 4 | `AIMessage` | 已扣款 | 模型第二次回复 |
+
+读到第 2 条时，程序还没有访问支付系统。第 3 条里同时存在两种状态，`success` 表示调用正常返回，`unknown` 表示这条教学记录无法确认扣款。第 4 条已经没有工具请求，循环按约定停止。**错误发生在第 3 条到第 4 条之间。**
+
+两次模型调用加一次工具执行，共用一次 `agent.invoke(...)`。这个入口类似 Java 服务对外提供的一个方法，方法内部可以多次调用其他服务。
+
+正文使用 Python 3.12、LangChain 1.7.0 和 langchain-core 1.9.5。前两个例子都不需要模型账号。可选运行环境见[配套工程](../reference#agent)。
 
 ## 先把手写循环翻译成框架调用
 
@@ -17,55 +34,55 @@
 | 回到下一轮 | 模型再次看到包含工具回执的消息 | 继续、回答或因预算用尽而停止 |
 | 返回 `answer` | 本例末条 AI 消息没有新的调用 | 是否可以向用户展示，如何核对事实 |
 
-如果你在旧代码里见过 `langgraph.prebuilt.create_react_agent`，本章按 [v1 迁移说明](https://docs.langchain.com/oss/python/migrate/langgraph-v1)采用 `langchain.agents.create_agent`。先把这条预置循环用明白。后面需要显式的审批、并行和恢复节点时，再动手定义自己的图。
+如果你在旧代码里见过 `langgraph.prebuilt.create_react_agent`，本章按 [v1 迁移说明](https://docs.langchain.com/oss/python/migrate/langgraph-v1)采用 `langchain.agents.create_agent`。先把这条预置循环用明白。后面需要显式的审批、并行和恢复节点时，[LangGraph](./graph)会把这些步骤展开。
 
-## 实验一，先做出一个会答错的 Agent
+## 同一个问题，循环放在哪儿？
 
-在 PyCharm 中运行 `agent_labs/a09_langchain.py`。先读工具和 `responses` 两行，再读中间部分。试着找出“paid”由谁生成。
+先看两个入口，暂时把 `script(order)` 理解成会按顺序回复两条固定消息的模型。`payment` 是真正执行的本地 Python 函数。下面这五行摘自完整示例。
 
-<<< @/../examples/agent_labs/a09_langchain.py [a09_langchain.py · 固定回放]
+```python [框架版本的入口 · 依赖下方定义]
+def automatic(order):
+    agent = create_agent(script(order), tools=[payment])
+    question = HumanMessage(content=f"{order} 付了吗")
+    result = agent.invoke({"messages": [question]}, config={"recursion_limit": 8})
+    return result["messages"]
+```
+
+- `create_agent` 把模型与可调用的工具装配在一起。执行到这一行，模型还没有回答问题。
+- `HumanMessage(content=...)` 把文本变成带角色的消息。字典中的 `messages` 是列表，因为稍后还要追加提议、回执和答案。
+- `agent.invoke` 启动图。模型如果返回工具请求，框架会根据工具名找到对应函数，把回执追加到消息里，再进入模型节点。这个例子里第二次回复没有工具请求，图便结束了。
+- 返回值是状态字典。读取 `result["messages"]` 拿到的是整个消息列表。`[-1].content` 只看最后一句，会错过判断依据。
+
+### 一份能直接运行的对照代码
+
+`@tool` 把普通函数包装成带有名称、说明和参数模式的工具。这里函数名是 `payment`，文档字符串说明用途，`order: str` 指明订单参数。`Script` 继承框架的回放模型，`bind_tools` 只返回它本身。真实提供方如何收到工具定义，见本页最后的选修。
+
+<<< @/../examples/agent_labs/a09_langchain.py [agent_labs/a09_langchain.py]
 
 ```text
-本轮最后一条 human
-本轮最后一条 tool
-human A17 付了吗
-ai 请求工具
-tool paid
-ai 已扣款
+A17 manual p1 p1 paid 已扣款
+A17 automatic p1 p1 paid 已扣款
+B01 manual p1 p1 unknown 已扣款
+B01 automatic p1 p1 unknown 已扣款
 ```
 
-`@tool` 根据函数名、文档字符串和参数类型描述工具。模型看见描述后可以提议调用，真正的读取发生在 Python 函数里。`Script.bind_tools` 在这份回放中只是返回自己，跳过了供应商的工具绑定。第一条预设消息发起请求，第二条固定说“已扣款”。中间的 `paid` 是框架执行函数得到的。
+每行的两个 p1 分别来自提议的 `id` 和回执的 `tool_call_id`。每次运行都是独立任务，所以这里可以重复使用 p1。前两行的观察 `paid` 能证明“已扣款”，后两行的 `unknown` 只能支持“状态未知”。
 
-`@before_model` 在每次进入模型前运行。输出前两行是这个钩子的打印，后四行才是最终历史。按 Java 服务常见的统计方式，一个 HTTP 请求可能对应一次 `invoke`、两次模型调用和一次工具执行。只记入口次数会漏掉后两项。
+### 手写版本里最容易忽略的三行
 
-### 先让断言失败
+1. `call, = reply.tool_calls` 是单元素解包，逗号表示从列表里取出唯一的一项。这个小循环只处理一个调用，多个调用会在这里失败。
+2. `payment.invoke(call)` 收到了完整的工具调用对象。框架按里面的 `args` 执行函数，并用 `id` 包出带编号的 `ToolMessage`。若只给普通参数字典，得到的可以只是函数返回的字符串，不能直接当一条已配对的消息使用。
+3. `history.append(...)` 让第二次调用能看见工具结果。回放模型**能看到**结果，却按预设脚本固定回答。换成 `create_agent` 只改变谁负责循环，四条消息的业务含义完全相同。
 
-把文件里 `call` 和用户问题中的 A17 都换成 B01。保留 `payment` 函数中的 A17。这个小函数只认识一个编号，其他编号一律返回 `unknown`。这里还没有接入完整应用的订单表。
+这里的手写版还检查了建议中的订单号。框架版只注册了工具，暂时没有这道业务校验。两条轨迹在固定样本上一致，不能据此认为它们对恶意参数有相同的处理。下一段直接把订单号移出模型可填写的参数。
 
-```python [追加在 a09_langchain.py 末尾]
-human, proposal, receipt, final = result["messages"]
-call, = proposal.tool_calls
-print(call["name"], call["args"], call["id"])
-print(receipt.name, receipt.tool_call_id, receipt.content)
-assert receipt.tool_call_id == call["id"]
-assert final.content != "已扣款" or receipt.content == "paid"
-```
-
-```text
-payment {'order': 'B01'} p1
-payment p1 unknown
-AssertionError
-```
-
-第一条断言通过，说明回执确实属于 p1。第二条断言失败，说明“已扣款”没有事实依据。这里的 `unknown` 既不能推出已支付，也不能推出未支付。换一个更会措辞的模型，仍然需要在展示之前检查这层含义。
-
-::: details 为什么只看 result 的最后一条很难排查？
-如果工具从未执行、执行报错、回执编号不匹配，或者模型忽略了正确回执，末条文字都可能相同。按提议、回执、结论的顺序检查，才知道该修执行器、消息拼接还是回答校验。
+::: details 为什么同样写 invoke，返回值却有三种？
+调用 `model.invoke(history)` 得到一条模型消息，`payment.invoke(call)` 在这里得到工具消息，`agent.invoke(...)` 得到包含历史的任务状态。读代码时先看点号左边的对象。排查问题时，再按提议、回执、结论的顺序检查。
 :::
 
-## 实验二，从空文件接入可信订单
+## 怎样让 B01 的错误结论出不了门？
 
-新建 `a09_verified.py`，或者打开同名配套文件。目标是让模型仍可选择动作，却无法把订单从 A17 换成别的编号。这个例子假设入口已完成身份与资源校验，只演示把绑定结果传入工具。真实查询还要按租户和资源约束取数。
+第二个例子仍然只查一次付款。业务入口已经核对了身份和目标订单。模型只需要知道有一个叫 payment 的工具，不能自行指定要查的订单。下面四段按 `agent_labs/a09_verified.py` 的源码顺序展开，配套文件可直接运行。
 
 ### 1. 把订单从模型参数移到请求上下文
 
@@ -81,13 +98,13 @@ AssertionError
 
 `frozen=True` 限制了数据类字段被重新赋值。它不替代权限校验。这里也没有配置持久化，两次独立的 `invoke` 不应自行继承上次的订单。
 
-### 2. 写一个会读取观察的本地聊天模型
+### 2. 模型怎样读取上一条观察？
 
 <<< @/../examples/agent_labs/a09_verified.py#model [a09_verified.py · 第 2 段]
 
 `BaseChatModel` 规定了聊天模型接口。`bind_tools` 在这里检查工具列表，`_generate` 负责给一次模型请求生成一条消息。`ChatGeneration` 包住一条候选，`ChatResult` 再承载候选列表。这个替身只生成一条候选，故意保留 `fixed=True` 让你随时重现错误。
 
-第一次末条是用户消息，模型发出 `payment({}, id="p1")`。第二次末条是 `ToolMessage`，它会读取 `last.content`。此时把断点停在 `text = ...`，先看 `last.tool_call_id` 和 `last.content`，再单步执行。只改 `fixed`，同一份 B01 的工具结果就会导向两种回答。
+第一次末条是用户消息，模型发出 `payment({}, id="p1")`。第二次末条是 `ToolMessage`，它会读取 `last.content`。`fixed=False` 时，B01 的 `unknown` 被映射为“状态未知”。`fixed=True` 时，前半个条件已经成立，无论收到什么内容，都会固定输出“已扣款”。同一份工具结果由此产生了两种不同回答。
 
 ### 3. 在工具执行前与答案展示前分别检查
 
@@ -113,10 +130,19 @@ B01 p1 unknown 状态未知 → 状态未知
 
 三次都是两次模型生成、一次工具执行。第一行和第三行的回执完全相同。分歧发生在第二次模型生成，观察值既要影响模型，也要供应用独立验算。
 
-::: details 自己动手 · 在不改工具的情况下制造错配
-把下列代码追加到文件末尾。先看消息序列，再复制一条换掉编号。保持内容不变，验算仍须失败。
+## 三种看上去相似的错误，拦截点各不相同
 
-```python [追加验证 · p1 被写成 p2]
+| 故障 | 有没有真的读取订单 | 能定位到哪里 |
+|---|---|---|
+| 模型在本应为空的参数中夹带 `order` | 没有 | `guard` 在工具执行前拒绝 |
+| 请求 p1，回执错写成 p2 | 已读，无法与提议配对 | `verify` 拒绝错误关联 |
+| 回执 p1 且 `unknown`，模型仍说已扣款 | 已读，配对也正确 | `verify` 拒绝没有依据的结论 |
+
+::: details 同一条回执，只改编号会发生什么？
+
+```python
+from agent_labs.a09_verified import Reader, ask, verify
+
 answer, history = ask(Reader(), "A17")
 print([m.type for m in history])
 wrong = history[2].model_copy(update={"tool_call_id": "p2"})
@@ -128,10 +154,10 @@ print(answer, verify([*history[:2], wrong, history[3]]))
 已扣款 拦截
 ```
 
-再把 `Reader` 的空参数改成 `{"order": "B01"}`，在工具函数体打断点。这次 `guard` 应抛出异常，断点一次也不会命中。
+`model_copy` 得到新对象，原来的回执保持不变。`*history[:2]` 展开前两条，接着放入错误回执和原结论。这样两次校验之间只有一个字段不同。
 :::
 
-## 实验三，换成提供方适配器
+## 选修 · 框架把哪些消息发到了 HTTP 层？
 
 上一节的 `Reader` 在本地构造消息。要知道真实客户端怎样把工具定义、回执和编号放进 HTTP 请求，需要再过一层适配器。
 
@@ -143,7 +169,7 @@ print(answer, verify([*history[:2], wrong, history[3]]))
 
 这是选修。基础依赖没有包含 `langchain-openai`。在 PyCharm 单独建一个 Python 3.12 虚拟环境，先按工程的 `requirements.txt` 准备依赖，再用 Python Packages 搜索 `langchain-openai`，选择本例验证过的 `1.8.11`。只给 `a09_provider.py` 选这个解释器。
 
-右键运行 `agent_labs/a09_provider.py`。这里显式选择 Chat Completions，给同步客户端装入内存 HTTP 替身。没有发送在线请求。模型提供方的响应仍是合成的，工具描述生成、请求序列化、调用解析、实际执行与二次请求都走真实库。
+`agent_labs/a09_provider.py` 这里显式选择 Chat Completions，给同步客户端装入内存 HTTP 替身。没有发送在线请求。模型提供方的响应仍是合成的，工具描述生成、请求序列化、调用解析、实际执行与二次请求都走真实库。
 
 ::: details 展开完整适配器实验 · 和 a09_verified.py 放在同一目录
 <<< @/../examples/agent_labs/a09_provider.py [a09_provider.py · 本地拦截两次 HTTP 请求]
@@ -174,13 +200,9 @@ if os.getenv("TUTORIAL_LIVE") == "1":
 正常路径会把合成问题和工具状态发给模型。模型可能直接回答、输出不同措辞或要求多次查询。先判断是 `guard` 拒绝了动作、`verify` 拦截了措辞，还是客户端请求失败。本章只验证离线路径，无法据此判断真实模型的选路质量或费用。
 :::
 
-## 学完以后能独立改什么
+## 未付款和未知有什么区别？
 
-给工具增加一个本地教学编号 U50，返回 `unpaid`。让它在正常路径展示“尚未扣款”。保留 B01 的 `unknown` 和故意说错的第一行，不允许把所有非 paid 都解释成未付款。
-
-::: details 参考解法与验收
-工具把 A17 和 U50 映射到 `paid`、`unpaid`，其他返回 `unknown`。在 `Reader` 的观察分支增加 `unpaid` 对应的回复，更新 `system_prompt` 和 `verify` 的允许映射。先改工具再跑，旧验算应拦截新值。补齐之后 U50 才能通过，B01 仍只能展示“状态未知”。若也要验证第三个实验，记得同步更新它的合成响应。
-:::
+假设支付服务以后能明确返回 `unpaid`。它可以支持“尚未扣款”，与 `unknown` 的“暂时无法确认”含义不同。只有服务已经明确区分这两种返回值，模型提示、读取观察的分支、应用校验映射和测试样例才有依据增加第三种结果。当前校验器遇到未约定的值会拦截，避免把未知一概展示成“尚未扣款”。
 
 下一步看[中间件](./middleware)。同一个动作在不同用户的工具列表里是否出现，以及模型越过列表提出调用后如何拒绝，都要有独立的检查。
 

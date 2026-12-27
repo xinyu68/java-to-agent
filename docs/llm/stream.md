@@ -16,7 +16,7 @@
 
 ## 比较四段简化的事件记录
 
-这里只模拟单条文本回答，用短名称代替完整事件名。
+只看一段文本。`prefix` 是四条记录共有的开头，先收到“接口”，再收到“支持”。`tail` 是各自的结尾。`prefix + tail` 连接两个事件列表，`print(*consume(...))` 把返回的状态和正文分别打印出来。这里用短名称代替完整事件名。
 
 <<< @/../examples/labs/l14_stream.py [labs/l14_stream.py]
 
@@ -31,23 +31,57 @@
 
 ## 接入 SDK 时该读什么
 
-下面的片段用于已有的异步客户端。`stream=True` 返回可异步迭代的事件流。离开上下文时关闭流，避免客户端取消后长时间占用连接。
+下面回放第二种情况。即使服务返回 HTTP 200，后续也可能只收到两截文字。`partial_reply` 把两条事件编码成 SSE 后就结束，刻意不发送 `response.completed`。`offline_client` 把这份本地回包交给 SDK，过程不需要密钥。示例可放在[配套工程](../reference#llm)根目录运行。
 
-```python
-stream = await client.responses.create(model=model, input=question, stream=True)
-async with stream:
-    async for event in stream:
-        if event.type == "response.output_text.delta":
-            print(event.delta, end="", flush=True)
+读 `main` 时分三步看。`await` 等到流对象，`async with` 管理连接的关闭，`async for` 逐条取事件。循环结束仅表示没有下一条可读。
+
+```python [partial_stream.py · 离线回放]
+import asyncio
+
+import httpx2
+from qa.offline import event, offline_client
+
+
+def partial_reply(request):
+    body = ""
+    for index, word in enumerate(["接口", "支持"]):
+        body += event("output_text.delta", index, delta=word,
+                      item_id="msg_1", output_index=0, content_index=0, logprobs=[])
+    return httpx2.Response(200, headers={"Content-Type": "text/event-stream"},
+                           content=body.encode())
+
+
+async def main():
+    async with offline_client(partial_reply) as client:
+        stream = await client.responses.create(
+            model="demo", input="接口支持分页吗？", stream=True
+        )
+        async with stream:
+            async for item in stream:
+                if item.type == "response.output_text.delta":
+                    print(item.delta, end="", flush=True)
+                elif item.type == "response.completed":
+                    print("（收到完成事件）")
+                    return
+        print("（未收到完成事件）")
+
+
+asyncio.run(main())
 ```
 
-这段代码只展示如何看到增量。完整状态检查见 [综合实战](./workshop)。如果允许并行输出，需按照项目编号和内容索引分别累积。工具参数的增量也可能只有半个 JSON，应等参数完整、通过校验后才执行。不要把这类事件直接转发给用户。
+```text
+接口支持（未收到完成事件）
+```
 
-::: details 自测 · 收到 response.output_text.done 就可以认定整个任务成功了吗？
+`end=""` 让两次输出接在同一行，`flush=True` 让刚收到的文字尽快显示。只有收到完成事件，才会走到 `return`。这里两次都只看见增量，最后一行就打印了中断提示。真实服务还要区分失败和拒答，并校验最终正文，完整处理见[综合实战](./workshop)。
+
+如果允许并行输出，需按照项目编号和内容索引分别累积。工具参数的增量也可能只有半个 JSON，应等参数完整、通过校验后才执行。不要把这类事件直接转发给用户。
+
+::: details 收到 response.output_text.done 就可以认定整个任务成功了吗？
 不能。这只意味着一个文本部分结束。还要等响应的终态并确认任务无需继续调用工具，内容完整且业务检查通过。
 :::
 
-::: details 面试追问 · 服务收到回调两次，怎样判断是不是重复文字？
+::: details 服务收到回调两次，怎样判断是不是重复文字？
 文本可能本来就重复，不应按内容去重。优先检查响应标识、事件序号、输出项和内容索引。对协议不提供稳定编号的情况，不能承诺无缝续传。
 :::
 
@@ -63,19 +97,15 @@ response.incomplete  reason=max_output_tokens
 
 界面可以暂显“支持分”，最后必须标为未完成。第二行带完整片段，若当作增量再追加，界面会重复。流中若有多项输出，至少按响应 ID、输出项和内容索引分开缓冲。工具参数增量进入对应调用的缓冲区，结束并完成参数校验之前不执行。
 
-在 `qa/answer.py` 中找到 `response.completed` 分支。本例只允许单一文本答案，逐段拼接后与最终 `output_text` 对照，差异会触发失败。若打算支持交错到达的多项输出，先按原始索引重建，再对照最终对象。
+`qa/answer.py` 的 `response.completed` 分支还会校验最终文字。本例只允许单一文本答案，逐段拼接后与最终 `output_text` 对照，差异会触发失败。若打算支持交错到达的多项输出，先按原始索引重建，再对照最终对象。
 
-::: details 故障演练 · 模拟流只发一段然后正常关闭 TCP
-运行 `tests/test_qa.py` 的 test_partial_is_not_success，选 eof。预期流式结果中有 chunk 和 failed，缺少 done，普通接口返回 502。网络读完只能证明没有更多字节可读。
+::: details 上游发完一段后直接结束，应用怎么处理
+`tests/test_qa.py` 的 `test_partial_is_not_success` 用 eof 模拟没有终态的流。应用把它转换为 chunk 和 failed，缺少 done，普通接口返回 502。网络读完只能证明没有更多字节可读。
 :::
 
-## 自己动手
+## 已经收到四个字，为什么界面出现了八个字
 
-在 PyCharm 中运行 `labs/l14_stream.py`。给 prefix 后面加一个 text_done，内容是已经拼好的“接口支持”。让它再跟一个 completed。试试把 text_done 也当增量会怎样。
-
-::: details 展开参考解法与验收结果
-原逻辑忽略 text_done，结果正常。若把两者都追加，拼接成“接口支持接口支持”，最终对比失败。保留这个反例，防止改动事件处理器时重复显示。
-:::
+两次增量分别是“接口”和“支持”，随后 `output_text.done` 报告这个内容块的全文“接口支持”。若对三次事件都做追加，界面就变成“接口支持接口支持”。正确做法是只追加增量，把全文用于核对，到整个响应完成才确认成功。
 
 **流式输出与异步处理** · [本篇目录](../catalog#llm) · [环境与验证说明](../reference#versions)
 

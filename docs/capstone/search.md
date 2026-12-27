@@ -42,7 +42,7 @@
 
 ## 复现三道题的完整排名
 
-在 PyCharm 的配套工程根目录运行，无需启动数据库、模型或 HTTP 服务。
+这段配套代码使用小型词表与内置规则，无需额外启动数据库、模型或 HTTP 服务。
 
 ```python [compare_search.py]
 from reconcile.rules import search
@@ -76,7 +76,7 @@ rerank ['R05-v1', 'R02-v1', 'R08-v1']
 
 ## 选修 · 用本地神经网络复查一个失败样本
 
-按[第五篇的检索实验](../reference#rag)在当前解释器安装 `retrieval/requirements.txt`，首次用 PyCharm 运行 `fetch_models.py` 获取并校验约 321 MB 公开权重。已有缓存可以直接运行下一段。`Models()` 只读本地权重。默认工作台仍使用前面透明、可手算的方案。
+这条选修路径沿用[第五篇](../reference#rag)的 `retrieval/requirements.txt` 和 `fetch_models.py` 已校验的本地缓存。`Models()` 只读本地权重。默认工作台仍使用前面透明、可手算的方案。
 
 ```python [neural_search.py]
 from rag.neural import Models
@@ -93,17 +93,16 @@ vector ['R04-v1', 'R02-v1', 'R01-v1']
 rerank ['R05-v1', 'R01-v1', 'R06-v1']
 ```
 
-本机使用第五篇相同的 BGE 中文小模型和重排模型。短问法“卡住”在纯向量前三名中漏掉 R05，重排后它回到第一。注意 `k=3` 只限制**最终输出**。这次重排从融合后的前 20 个片段中取候选，八份简短规则有机会全部进入。若在重排前已经裁成三条，重排器无法从候选之外捡回 R05。换模型版本或改动语料后请重新测量。
+本机使用第五篇相同的 BGE 中文小模型和重排模型。短问法“卡住”在纯向量前三名中漏掉 R05，重排后它回到第一。注意 `k=3` 只限制**最终输出**。这次重排从融合后的前 20 个片段中取候选，八份简短规则有机会全部进入。若在重排前已经裁成三条，重排器无法从候选之外捡回 R05。模型版本或语料变化后，这份名次也可能变化。
 
-::: details 自测 · 为什么给规则编号加 1 也可能出错？
+::: details 为什么给规则编号加 1 也可能出错？
 提问者可能引用了错误的规则，例如问“按 R02 处理超时吗”。精确匹配理应让用户看见 R02，但系统不能因此按 R02 判定故障。要由事实先确定状态，再核对适用规则和版本。下一章会构造这个反例。
 :::
 
-## PyCharm 练习 · 给 RRF 写最小测试
+## 为什么放大一百倍也没有改变顺序
 
-只保留两个片段 A、B。词法排序为 A、B，向量只有 B。先手算结果，再把词法分数同时放大 100 倍。检查融合排名和分值有没有变化。
+这里词法一路给 A、B，另一路只有 B。每一路先把分值换成名次。即使第一路的分值放大 100 倍，名次也保持不变。
 
-::: details 参考解法与验收
 ```python [rank_test.py]
 from reconcile.rules import fuse
 
@@ -120,7 +119,28 @@ print(round(normal["A"], 6), round(normal["B"], 6))
 ```
 
 每一路只要名次保持不变，融合值就不变。代价也很直观，A 领先 B 一点和领先几百倍提供了相同的名次信息。
-:::
+
+## 排名第 2 的正确规则，重排还能看见吗
+
+下面把候选名次固定下来，单独研究重排前的窗口大小。词法一路先给 R02，再给 R05。另一路只有 R08。问题明确带有 R05，因此按当前的教学重排规则，R05 只要进入候选就能得到编号加分。
+
+```python [candidate_window.py]
+from reconcile.rules import fuse, rerank
+
+lexical = [("R02-v1@0", 7), ("R05-v1@0", 4)]
+parts = {"R02-v1@0": "延迟", "R05-v1@0": "超时", "R08-v1@0": "回放"}
+for width in (1, 2):
+    scores = fuse(dict(lexical[:width]), {"R08-v1@0": 1})
+    final = rerank("R05", scores, parts)
+    print(width, sorted(final, key=lambda k: (-final[k], k)))
+```
+
+```text
+1 ['R02-v1@0', 'R08-v1@0']
+2 ['R05-v1@0', 'R02-v1@0', 'R08-v1@0']
+```
+
+第一行已经丢掉 R05，调整重排权重没有办法把它找回来。第二行先留出两个位置，R05 才进入重排。这段用固定分数分离原因，和前面真实模型的输出分开看。
 
 延伸阅读 · [BM25 参数](https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity) · [RRF 融合](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion) · [本地 BGE 重排模型](https://huggingface.co/Xenova/bge-reranker-base)
 

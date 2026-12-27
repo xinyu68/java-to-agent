@@ -13,6 +13,7 @@ ROWS = {
     "U50": ("alice", "普通", "unpaid", "empty"),
     "X60": ("alice", "普通", "unknown", "empty"),
     "B01": ("bob", "普通", "paid", "empty"),
+    "A18": ("alice", "普通", "paid", "empty"),
 }
 READS = ("query_order", "query_payment", "query_delivery", "search_rules")
 

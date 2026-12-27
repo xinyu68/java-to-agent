@@ -49,7 +49,7 @@ Content-Type: application/json
 
 对照[本篇综合项目](./workshop)时请注意两个差异。完整接口沿用第八篇的批量请求体，例如 `{"orders":["A17"],"minute":20}`。它从响应体读取 task_id 后拼出查询路径，不依赖本章示范的 Location 响应头。
 
-## 把单进程练习改成可恢复的提交协议
+## 进程重启后，怎样认出同一份提交
 
 示例里的 Lock 只能协调当前进程的线程。多个 API 进程各有一份字典，进程退出后任务也会丢失。真实流程要在受理响应之前提交任务记录。
 
@@ -64,30 +64,25 @@ Content-Type: application/json
 
 FastAPI 的 BackgroundTasks 适合在响应后执行轻量工作。Java 服务在 Controller 里提交一个进程内线程池任务也很方便。但要保障进程重启后仍能找到已经接受的任务，还需要[持久化记录](./state)和[独立消费机制](./queue)。
 
-::: details 自测 · 两次查询同一笔订单，第二次想看到十分钟后的最新结果，应该复用原提交键吗？
+::: details 两次查询同一笔订单，第二次想看到十分钟后的最新结果，应该复用原提交键吗？
 这是新的业务调查，应使用新键。若调整 minute 却复用旧键，本章会返回 409。网络重试原请求才应复用。
 :::
 
-::: details 面试追问 · 为什么不直接用订单号做唯一键？
+::: details 为什么不直接用订单号做唯一键？
 同一订单可能在不同时点、不同业务意图下被调查多次。订单号描述对象，提交键描述一次操作，还应结合发起主体和操作类型校验。
 :::
 
-## 自己动手
+## 为什么有时是 409，有时是 422
 
-在 PyCharm 运行 `production_labs/p05_async.py`。观察相同提交键下的第三次请求，再尝试为 P40 单独分配新键。最后省略提交键观察参数校验。
+假设 `submit-1` 已经绑定 A17，再提交 P40 时，服务会先判断有没有传入有效的提交键，再查这个键是否已绑定其他请求。
 
-::: details 展开参考解法与验收结果
-把下面的代码放在 `with TestClient(service) as client:` 块内，接在原有请求之后。
+| P40 请求带的请求头 | HTTP 结果 | 任务记录 |
+|---|---|---|
+| `Idempotency-Key: submit-1` | 409 | 与旧请求内容不同，J1 保留 |
+| `Idempotency-Key: submit-2` | 202 | 新增 J2，J1 的报告不变 |
+| 没有提交键 | 422 | 框架在进入业务函数前拒绝 |
 
-```python
-body = {"order": "P40", "minute": 20}
-new = client.post("/tasks", headers={"Idempotency-Key": "submit-2"}, json=body)
-assert new.status_code == 202 and new.json()["task_id"] == "J2"
-assert client.post("/tasks", json=body).status_code == 422
-```
-
-两个断言均应通过。J1 的记录仍然是原来的 review。省略必填请求头时，FastAPI 会在进入提交逻辑前拒绝请求。
-:::
+网络中断后重发同一请求，应沿用原键。用户确实发起一项新调查，才需要分配新键。
 
 **Agent 长任务与异步执行系统** · [本篇目录](../catalog#production) · [实验环境与复现](../reference#production)
 

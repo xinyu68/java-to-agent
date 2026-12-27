@@ -336,3 +336,25 @@ def test_optional_model_with_local_transport(tmp_path, monkeypatch, capsys):
     assert seen[1]["input"][-1]["type"] == "function_call_output"
     assert seen[1]["tool_choice"] == "none"
     assert "'mock': False" in capsys.readouterr().out
+
+
+def test_same_question_three_paths():
+    from try_qa_paths import replay
+
+    ok, denied, cut = replay()
+    assert [len(row["requests"]) for row in (ok, denied, cut)] == [2, 1, 2]
+    assert [row["reads"] for row in (ok, denied, cut)] == [1, 0, 1]
+    assert ok["requests"][0] == denied["requests"][0] == cut["requests"][0]
+    assert "接口查询支持分页。" not in str(denied["requests"])
+    for row in (ok, cut):
+        call, feedback = row["requests"][1]["input"][-2:]
+        assert call["call_id"] == feedback["call_id"]
+        assert json.loads(feedback["output"]) == {"body": "接口查询支持分页。"}
+    assert [k for k, _ in ok["events"]] == ["chunk", "chunk", "done"]
+    assert [k for k, _ in denied["events"]] == ["failed"]
+    assert [k for k, _ in cut["events"]] == ["chunk", "failed"]
+    assert cut["events"][0] == ok["events"][0]
+    assert ok["events"][-1][1]["request_tokens"] == 218
+    for row in (denied, cut):
+        error = row["events"][-1][1]
+        assert error["code"] == 502 and error["request_tokens"] is None

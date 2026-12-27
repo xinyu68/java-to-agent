@@ -4,7 +4,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 Action = Literal["query_order", "query_payment", "query_delivery"]
-ROWS = {"A17": ("普通", "paid", "empty"), "T30": ("普通", "paid", "timeout")}
+ROWS = {"A17": ("普通", "paid", "empty"), "T30": ("普通", "paid", "timeout"),
+        "U50": ("普通", "unpaid", "empty")}
 
 
 class Plan(BaseModel):
@@ -19,20 +20,33 @@ def planner(prefer_delivery=False):
     return {"actions": ["query_order", *actions]}
 
 
-def execute(order, proposal):
+def execute(order, proposal, *, trace=None):
     actions = Plan.model_validate(proposal).actions
     if len(set(actions)) != 3 or actions[0] != "query_order":
         raise ValueError("顺序或覆盖范围有误")
     # ROWS 模拟已按 Alice 的身份过滤的查询视图。
     row = ROWS.get(order)
     if row is None:
+        if trace is not None:
+            trace.append("读取 query_order")
         return {"query_order": "not_found"}
     readers = {
         "query_order": lambda: row[0],
         "query_payment": lambda: row[1],
         "query_delivery": lambda: row[2],
     }
-    return {name: readers[name]() for name in actions}
+    # region follow
+    facts = {}
+    for name in actions:
+        if name == "query_delivery" and facts.get("query_payment") == "unpaid":
+            if trace is not None:
+                trace.append("跳过 query_delivery")
+            continue
+        facts[name] = readers[name]()
+        if trace is not None:
+            trace.append(f"读取 {name}")
+    return facts
+    # endregion follow
 
 
 if __name__ == "__main__":
@@ -49,3 +63,7 @@ if __name__ == "__main__":
             print(error.errors()[0]["type"])
         except ValueError as error:
             print(error)
+    for delivery_first in (False, True):
+        log = []
+        result = execute("U50", planner(delivery_first), trace=log)
+        print(" → ".join(log), result["query_payment"])

@@ -8,6 +8,11 @@ from coding.history.api import history_app
 from coding.history.fixtures import example_store
 from production.jobs import jobs
 from verify_history import ALICE, BOB, verify
+from verify_history_paths import verify as verify_paths
+
+
+def test_actual_query_paths(tmp_path):
+    verify_paths(tmp_path)
 
 
 @pytest.fixture()
@@ -46,6 +51,19 @@ def test_insert_between_pages(lab):
     assert [r["task_id"] for r in last["items"]] == [f"{1:032x}"]
     refreshed = api.get("/tasks", headers=ALICE).json()
     assert refreshed["items"][0]["task_id"] == created.json()["task_id"]
+    assert api.get("/tasks", headers=BOB).json()["items"][0]["task_id"] == f"{4:032x}"
+
+
+def test_other_owner_insert_between_pages(lab):
+    api, _ = lab
+    first = api.get("/tasks", headers=ALICE).json()
+    new = api.post("/tasks", headers={**BOB, "Idempotency-Key": "new-b"},
+                   json={"orders": ["B01"], "minute": 20})
+    assert new.status_code == 202
+    last = api.get("/tasks", headers=ALICE, params={"cursor": first["next_cursor"]}).json()
+    assert [row["task_id"] for row in last["items"]] == [f"{1:032x}"]
+    assert api.get("/tasks", headers=ALICE).json() == first
+    assert api.get("/tasks", headers=BOB).json()["items"][0]["task_id"] == new.json()["task_id"]
 
 
 def test_unknown_and_invisible_cursor_are_indistinguishable(lab):
