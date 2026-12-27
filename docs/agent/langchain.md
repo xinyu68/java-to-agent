@@ -1,5 +1,66 @@
 # LangChain Agent 开发
 
+从最常见的结果开始。用户选中 A17，程序问“付了吗？”支付工具返回 `paid`。在[上一版手写循环](./loop)里，我们显式写了 `for`。用 LangChain 时，下面几行就是调用者看见的全部动作。
+
+```python [配套工程 · 一次成功的付款查询]
+from agent_labs.a09_langchain import automatic
+
+messages = automatic("A17")
+for message in messages:
+    print(type(message).__name__, repr(message.content))
+```
+
+```text
+HumanMessage 'A17 付了吗'
+AIMessage ''
+ToolMessage 'paid'
+AIMessage '已扣款'
+```
+
+`type(message).__name__` 显示对象类型，`repr` 让空字符串的引号也可见。第一条来自人。第二条虽然没有文字，仍有一份**准备调用哪个函数、参数是什么**的清单，存在 `tool_calls` 属性里。第三条是函数实际返回的值。只有第四条才是模型想让人看到的话。
+
+```python [接上段 · 查看第二条消息]
+proposal = messages[1].tool_calls[0]
+print(proposal["name"], proposal["args"], proposal["id"])
+print(messages[2].tool_call_id)
+```
+
+```text
+payment {'order': 'A17'} p1
+p1
+```
+
+两个 `p1` 让一条提议和它的回执配成一对。`automatic` 的模型是本地脚本，事先准备好两条模型消息，查询函数则由真实的 LangChain 执行。创建时 `create_agent` 接受模型和可用工具，返回一个能执行循环的对象。调用时 `invoke` 送入初始消息，一次调用可以在内部来回多次。
+
+本页沿用第一章的两笔独立教学记录，B01 付款信息未知。综合服务中另一个同号订单归 Bob，Alice 不能查询。这里不使用那张表。
+
+## 没选订单之前，不启动框架
+
+下表把三次请求放在一起。入口继续使用[选择函数](./intro)，只在有目标时开始一段新查询。`manual` 和 `automatic` 都在本页下方给出。对照代码只接受这里固定的四条消息，末列数的是配对后的工具回执。它不具备处理任意模型输出或多次调用的能力。
+
+| 页面选择 | 交给循环的第一条消息 | 交付给用户 | 付款回执 |
+|---|---|---|---|
+| 两笔都没选 | 无 | 请先选择订单 | 0 |
+| A17 | A17 付了吗 | 已扣款 | 1 |
+| 改为 B01 | B01 付了吗 | 无法确认付款 | 1 |
+
+::: details 同一份入口，逐行对照手写版和框架版
+`run` 是传入的执行函数。结果按顺序拆成四个对象。`call, = ...` 要求恰好一项工具提议。这里核对编号和参数发生在读取之后，只能检查交付结果。真正的访问控制要放在读取之前，后半页会用可信上下文限制目标。
+
+<<< @/../examples/agent_labs/a09_compare.py [agent_labs/a09_compare.py]
+
+```text
+manual ('请先选择订单', 0)
+automatic ('请先选择订单', 0)
+manual ('已扣款', 1)
+automatic ('已扣款', 1)
+manual ('无法确认付款', 1)
+automatic ('无法确认付款', 1)
+```
+:::
+
+## 第二个订单，为什么模型原话和交付结果不同
+
 用户问“B01 付了吗？”支付工具确实执行成功，回执编号也和请求一致。页面上却出现一句错误的“已扣款”。为什么换上 LangChain 还是会答错？
 
 先看框架要解决的事情。上次我们自己维护消息、执行工具、把结果放回列表，再请模型回答。LangChain 提供了一套消息类型和现成的执行循环。**框架把工具的结果送回模型，应用仍要核实模型说的话有没有依据。** 本章会让两种写法遇到同一个错误，再一步步找到拦截位置。
