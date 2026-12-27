@@ -434,3 +434,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 
 .track.delivery { --tone:#7c3d89; --soft:#f8eafa; }
 .dark .track.delivery { --tone:#efb3fb; --soft:#422749; }
+
+.track.data { --tone:#086759; --soft:#d5f5ed; }
+.dark .track.data { --tone:#9bead9; --soft:#123f3d; }

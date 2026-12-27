@@ -532,6 +532,31 @@ export const sections = [
       ['mock', '模拟答辩与面试复盘'],
     ],
   },
+  {
+    slug: 'data',
+    title: 'Data Agent 与 Text-to-SQL',
+    note: '选修 · 追查退款率为什么上升。从八笔支付手算指标，用只读查询还原分子分母，再用 LangGraph 处理追问和失败。',
+    skill: '构建有口径、权限与证据的问数服务',
+    modules: {
+      1: '从业务问题到数据口径',
+      5: '生成与约束查询',
+      9: '分析、报告与评估',
+    },
+    chapters: [
+      ['intro', '上月退款率为什么上升'],
+      ['database', '从八笔支付搭建经营数据集'],
+      ['joins', '多表关联、聚合与窗口函数'],
+      ['metrics', '让指标字典说清分子和分母'],
+      ['schema', '把用户用语关联到表和字段'],
+      ['compile', '从结构化意图生成候选 SQL'],
+      ['guard', '只读权限、租户范围和执行上限'],
+      ['repair', '什么能自动修复，什么需要追问'],
+      ['chart', '用 pandas 复算指标并画对照图'],
+      ['explain', '拆解异常贡献，区分变化与原因'],
+      ['graph', '用 LangGraph 编排问数和报告'],
+      ['evaluation', '评估查询结果与开源方案取舍'],
+    ],
+  },
 ]
 
 export const chapters = sections.flatMap(section =>

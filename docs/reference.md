@@ -479,6 +479,20 @@ outline: [2, 2]
 
 [模拟答辩](./delivery/mock)给出下一层追问和复盘示例，不需要启动配套服务。
 
+## 第十四篇 Data Agent 与 Text-to-SQL {#data}
+
+这是数据助手方向的选修。默认在 PyCharm 用原来的 Python 3.12 环境运行 `verify_data_agent.py`。不需要安装数据库或准备模型密钥。只使用独立临时经营数据，既不读对账文件，也不连接现有业务库。
+
+| 要核验的问题 | 阅读位置 | 入口 |
+|---|---|---|
+| 二月为什么是两笔退款订单 | [样本](./data/database) · [交互图](./data/chart) | `data_agent/fixture.py` |
+| 如何让模型无法改变租户 | [生成 SQL](./data/compile) · [只读约束](./data/guard) | `data_agent/query.py` |
+| 超时和旧字段能否重试 | [纠错](./data/repair) · [图编排](./data/graph) | `verify_data_agent.py` |
+| 实际 PostgreSQL 与 pandas | [临时数据库](./data/database) · [聚合](./data/chart) | 各自为可选项。Windows x64 可在独立解释器安装 `production/requirements.txt` 后运行 `verify_data_pg.py`。另装 pandas 后运行 `try_data_frame.py` |
+| SQL 写法不同如何评分 | [独立参考查询](./data/evaluation) | `tests/test_data_agent.py` |
+
+主线讲的是受约束的查询生成。自由 SQL、真实模型与生产账号不在默认实验范围。
+
 ## 示例版本与实测范围 {#versions}
 
 下面按数据来源区分结果。**同一道题用本地替身跑通，只能说明程序按预定方式处理了该输入。** 实际模型效果、真实用户通过率和生产费用需要独立的数据。
