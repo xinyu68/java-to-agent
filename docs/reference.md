@@ -493,6 +493,19 @@ outline: [2, 2]
 
 主线讲的是受约束的查询生成。自由 SQL、真实模型与生产账号不在默认实验范围。
 
+## 第十五篇 模型推理、部署与选型 {#inference}
+
+[先看一次请求](./inference/intro) · [模型版本与文件](./inference/files) · [缓存估算](./inference/cache) · [本机服务](./inference/local) · [测量原始结果](./inference/measure)
+
+| 场景 | 入口与条件 |
+|---|---|
+| 不准备权重，先看 HTTP 与 SSE | `verify_inference.py` 自动启动和关闭回环服务。`fixture` 只回放协议，不计模型速度 |
+| 自己打开接口 | 在 PyCharm 运行 `main_inference.py`，本机端口 8040。未设置规格时只回放，可用 `/health` 区分 |
+| 真实 CPU 推理 | 按[文件说明](./inference/files)准备公开版本、校验值与可选依赖。在 `try_inference_bench.py` 里选 int8 或 q4，一次只载入一份权重 |
+| 已有其他服务 | `try_local_provider.py` 默认使用模拟传输。显式选择[Ollama](./inference/ollama)或 [vLLM](./inference/serving)才会请求相应的本机端口 |
+
+本地验证范围为 Windows x64、CPU、ONNX Runtime 1.32.0、两种固定导出。下载包没有模型文件。没有对 GPU、Ollama、vLLM 或外部托管服务做性能测试。
+
 ## 示例版本与实测范围 {#versions}
 
 下面按数据来源区分结果。**同一道题用本地替身跑通，只能说明程序按预定方式处理了该输入。** 实际模型效果、真实用户通过率和生产费用需要独立的数据。

@@ -129,14 +129,14 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .dark .track.hybrid { --tone:#84e2dc; --soft:#103b42; }
 .dark .track.production { --tone:#b4c3ff; --soft:#283355; }
 @media(min-width:901px) {
-  .paths :is(.production,.hybrid,.coding,.capstone) .mini-list { display:grid; gap:22px; grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone) { grid-column:1/-1; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone) .lesson-list { columns:2; column-gap:48px; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone) .lesson-list h3 { break-after:avoid; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone) .lesson-list h3:first-child { margin-top:0; }
+  .paths :is(.production,.hybrid,.coding,.capstone,.delivery) .mini-list { display:grid; gap:22px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone,.delivery) { grid-column:1/-1; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone,.delivery) .lesson-list { columns:2; column-gap:48px; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone,.delivery) .lesson-list h3 { break-after:avoid; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone,.delivery) .lesson-list h3:first-child { margin-top:0; }
   .catalog :is(.coding,.capstone) .lesson-list h3:nth-of-type(5),
   .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid) .lesson-list h3:nth-of-type(4) { break-before:column; margin-top:0; }
-  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone) .lesson-list a { break-inside:avoid; }
+  .catalog :is(.rag,.agent,.mcp,.multi,.production,.hybrid,.coding,.capstone,.delivery) .lesson-list a { break-inside:avoid; }
 }
 .lesson-list h3 { color:var(--tone); font-size:14px; margin:14px 0 5px; }
 .dark .track { --tone:#b6acff; --soft:#37325a; }
@@ -432,8 +432,11 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
   *, *::before, *::after { transition-duration:0s !important; }
 }
 
-.track.delivery { --tone:#7c3d89; --soft:#f8eafa; }
+.track.delivery { --tone:#7c3d89; --soft:#f8eafa; grid-column:1/-1; }
 .dark .track.delivery { --tone:#efb3fb; --soft:#422749; }
 
 .track.data { --tone:#086759; --soft:#d5f5ed; }
 .dark .track.data { --tone:#9bead9; --soft:#123f3d; }
+
+.track.inference { --tone:#784125; --soft:#ffebde; }
+.dark .track.inference { --tone:#ffc292; --soft:#4e3024; }

@@ -557,6 +557,27 @@ export const sections = [
       ['evaluation', '评估查询结果与开源方案取舍'],
     ],
   },
+  {
+    slug: 'inference',
+    title: '模型推理、部署与选型',
+    note: '选修 · 跟一条请求走过分词、预填充和逐词生成。用本机 CPU 服务核对首段、缓存和吞吐，比较不同部署条件。',
+    skill: '评估部署成本和验证本机推理链路',
+    modules: {
+      1: '理解模型与推理',
+      4: '服务接入与验证',
+      7: '测量和选型',
+    },
+    chapters: [
+      ['intro', '从一次回答分清训练与推理'],
+      ['files', '读懂权重、分词器与对话模板'],
+      ['cache', '量化与 KV Cache 到底占多少空间'],
+      ['local', '在本机加载模型并验证聊天接口'],
+      ['ollama', '已有 Ollama 服务怎么接入'],
+      ['serving', '从单请求到 vLLM 和连续批处理'],
+      ['measure', '测量首段、吞吐、缓存与答案'],
+      ['choice', '托管调用、本地部署与微调如何选'],
+    ],
+  },
 ]
 
 export const chapters = sections.flatMap(section =>
