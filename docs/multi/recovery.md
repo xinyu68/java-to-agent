@@ -64,6 +64,38 @@ import MultiLab from '../.vitepress/theme/MultiLab.vue'
 
 参考 [Python 3.12 任务组与取消](https://docs.python.org/3.12/library/asyncio-task.html#task-groups) 和 [LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence)。
 
+## 真正换一个进程，成功分支会不会重跑
+
+把第一份实验扩大一步。普通订单 A17 已经核实归属，本例固定为扣款后 20 分钟、普通条款适用，只考察并行查询和恢复。第一个 Python 进程收到付款结果后，让发放分支抛出连接异常并退出。第二个进程重新打开相同的检查点，用同一任务号继续。下面是实际记录。
+
+```text
+第一进程 支付返回 发放中断
+第二进程 ['empty', 'paid', 'review']
+{'delivery': 2, 'payment': 1, 'report': 1}
+```
+
+最后一行来自另一个 SQLite 文件。每进入一个节点，独立计数加一。付款和发放各得到一条结果，但付款只执行了一次，发放执行了两次。只看最终的 `rows` 列表推不出这个区别。
+
+### 先看并行的两个入口和会合点
+
+`State` 沿用上文的列表合并规则。`recorded` 是线程间的通知开关。`add_edge(["payment", "delivery"], "report")` 等两个分支都完成后才进入汇总。这里的 `review` 是这个固定普通订单的合成结论，实际规则仍由完整调查图核对。
+
+<<< @/../examples/try_multi_restart.py#parallel [try_multi_restart.py · 两个并行节点和汇总]
+
+### 再看第一次输入与第二次恢复
+
+第一次调用的 `stream_mode="updates"` 让协调方看见付款节点已经返回，再允许发放失败。第二次传 `None`，让持久化的图读取原线程的待处理步骤。这里恢复的是运行错误。人工中断需要提供对应的决定，见[第六篇](../agent/recovery)。
+
+<<< @/../examples/try_multi_restart.py#reopen [try_multi_restart.py · 关闭后重新打开检查点]
+
+如果外部服务已经扣费，进程在记录这次成功**之前**崩溃，计数可能不同。图无法仅凭本地检查点得知外部事实。重试前需要原请求号、幂等记录或结果查询。这个实验验证的是已保存的分支结果在正常关库后能被第二个进程找回。
+
+::: details 可选 · 一次运行两个子进程
+PyCharm 运行 `try_multi_restart.py` 即可。临时目录里一份数据库给 LangGraph，一份记录实际节点次数。父进程只传目录和阶段，结束后临时库自动清理。
+
+<<< @/../examples/try_multi_restart.py [try_multi_restart.py]
+:::
+
 ## 如果发放查询连续失败两次
 
 上面的程序第一次恢复就成功。继续沿用同一线程，假设允许总共三次发放尝试，结果会如何变化？

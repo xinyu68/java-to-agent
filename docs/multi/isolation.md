@@ -68,6 +68,28 @@ print(current(issued, ("J7", 3, "canceled")))
 
 在[A2A 实验](./a2a)中，先核对远端任务 ID 与 contextId，再检查预期状态与交付件。跨服务调用采用规则端专用凭据，Alice 的凭据不能直接访问规则服务。
 
+## 任务号正确，条款编号也正确，原文却换了
+
+下面复用综合实验的评审函数。`approved_rule` 取课堂快照中允许的条款，`review` 先依据订单事实算状态，再比对规则编号和内容。`dict(rule, text=...)` 生成新字典，只替换文字。
+
+```python [配套工程 · 比较两份 A1]
+from multi_case.team import approved_rule, review
+
+rule = approved_rule("普通")
+facts = {"query_order": "普通", "query_payment": "paid",
+         "query_delivery": "empty", "search_rules": rule}
+print(review(facts, 20))
+facts["search_rules"] = dict(rule, text="超过三分钟即可复核")
+print(review(facts, 20))
+```
+
+```text
+review
+conflict
+```
+
+两份材料的编号都是 A1。第一份可以进入复核，第二份原文不符。这是程序层的固定核对；若已得到 `conflict`，不应该让下一个角色随意挑一条继续。实际文档可能频繁换版，应保存能准确定位来源的标识和生效时间。
+
 ## 同一条消息，有四种被拒绝的位置
 
 对于已查空的普通订单，主任务 J7 可以携带自己的 `debug_note`。`project` 只取两个字段，发出的是 `{"ref":"J7","kind":"普通"}`，接收方看不到内部备注。
