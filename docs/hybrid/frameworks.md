@@ -55,6 +55,19 @@ String first = service.acknowledge("A17");
 
 [Spring AI 的例子](./tools)显式调用管理器处理一次工具请求。这里把带 LangChain4j `@Tool` 的适配对象交给 AI Services，由代理继续模型循环，最多允许两轮连续工具调用。两个例子共用 `DeliveryTools.query` 的校验逻辑。前者返回完整记录，后者仅抽取状态用于对照。对外 API 要统一 DTO 和错误语义，不能把两种返回值直接互换。
 
+## 同一个状态，两个框架怎样才算等价
+
+前面的 LangChain4j 适配器返回一个字符串 `empty`，Spring AI 例子返回带订单号的对象。仅对比最后生成的“尚未到账”会掩盖一个风险。假如实际读的是 D20，只有字符串就难以复核回执来自哪一笔。
+
+| 合同问题 | Spring AI 例子的核对点 | LangChain4j 例子的核对点 |
+|---|---|---|
+| 提议的方法是什么 | 回调定义中的工具名 | 请求里的工具声明 |
+| 参数对应哪笔订单 | JSON 转换后的 Java 参数 | 代理交给 `DeliveryAdapter` 的参数 |
+| 结果有没有配错 | `ToolResponseMessage` 的调用编号 | `ToolExecutionResultMessage` 的编号 |
+| 能否对照业务对象 | `Delivery` 自带编号和状态 | 当前简化代理只传状态，接入多笔订单前需要额外保留关联关系 |
+
+已有 Spring 服务时，可以保留现有 `DeliveryTools` 和[四笔回归](./tools)，围绕回调加日志与权限校验。想用接口描述一组提示和调用契约时，先让代理通过同一批业务输入。这里的 LangChain4j 工具往返只演示 A17，尚未据此证明其他三笔也一致。
+
 ## 团队最先碰到的约束是什么
 
 | 现有约束 | 优先试验 | 验收方式 |

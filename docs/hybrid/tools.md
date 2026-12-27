@@ -44,6 +44,36 @@ public Delivery query(@ToolParam(description = "订单号，如 A17") String ord
 
 把读取动作放进构造函数传入的 `lookup`，就能只替换数据来源。测试用 Lambda 返回查空，也能模拟下游返回其他订单。即使参数格式合法，下游也必须根据用户身份校验订单归属。工具参数不允许模型替用户选择身份。
 
+## 从一个普通方法走到工具回调
+
+先看最熟悉的调用。`service.query("A17")` 收到 Java 字符串，返回一个带订单号和状态的 `Delivery` 对象。模型只能提出一份带名字和 JSON 参数的请求。两边差了一层翻译，Spring AI 用 `ToolCallback` 表示这层可调用的适配器。
+
+下面的测试在 JDK 21 模块运行。`snapshot` 事先列出课堂身份能看到的结果。`id -> ...` 这段函数替代远端查询，`reads` 每进入一次查询就加一。`ToolCallbacks.from(service)[0]` 取出这个对象唯一暴露的工具；`call` 接受 JSON 字符串，回传序列化后的结果。`readValue` 再把它转成和普通调用相同的类型。
+
+<<< @/../examples/hybrid/ai/src/test/java/lab/ai/DeliveryRoutesTest.java [DeliveryRoutesTest.java]
+
+```text
+A17 empty empty
+D20 sent sent
+T30 timeout timeout
+B01 not_found not_found
+```
+
+第一列是输入，第二列来自普通方法，第三列来自 Spring 回调。把方法注册成工具以后计数仍是 0。四个订单各走两条路线，一共读了 8 次。`Delivery` 是 Java 的 `record`，同类型的两个结果会按组件值比较。若适配器把 T30 的未知改成查空，第二、三列会在这一行分开。
+
+### 在 IDEA 里顺着一次调用找源码
+
+下面给出配套工程中 Spring AI 1.1.2 的调用位置。先看输入输出即可，暂时不用进入框架的每个类。
+
+| 位置 | 这一层的动作 | A17 在这里长什么样 |
+|---|---|---|
+| `ToolCallbacks.from` | 通过 `MethodToolCallbackProvider` 找出被标记的方法 | 名为 `query_delivery` 的回调，尚未读订单 |
+| `MethodToolCallback.call` | 解析输入并由 `buildMethodArguments` 组装实参 | JSON 的 `order_id` 变成字符串 `A17` |
+| `DeliveryTools.query` | 反射调用进入业务方法，核对参数及回执 | `Delivery("A17", "empty")` |
+| 结果转换器 | 按返回类型序列化结果 | 含 `order_id`、`status` 的 JSON |
+
+上例从回调开始，尚未经历模型对话。下一段把带 `c1` 的整条助手消息交给 `DefaultToolCallingManager`。管理器负责按名称找到回调并把结果配回原调用。看清这两层，才能在“模型提出了查询，业务却没收到请求”时确定该在哪一层打断点。
+
 ## 让框架真正执行一次
 
 <<< @/../examples/hybrid/ai/src/test/java/lab/ai/ToolTest.java [ToolTest.java]
