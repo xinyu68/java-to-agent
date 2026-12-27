@@ -85,6 +85,37 @@ Bob 变更前 ['query_order']
 不能。多次变化可能合并，通知也不告诉你哪个工具发生了什么变化。重新列举后，对比工具名和契约，再决定是否继续展示。若出现同名但字段变化，先重新验证适配器。
 :::
 
+## 目录有两页，旧第二页晚到了
+
+假设本地以每个服务、身份、权限范围各自维护一份目录。`version` 是客户端计数器，收到一次失效信号就加一。它与协议版本、服务端游标都无关。下面把第一次请求的第二页故意扣住。
+
+| 顺序 | 客户端手中的内容 | 可交给调用方的目录 |
+|---|---|---|
+| 1. 第一页返回 | 临时保存 `query_order`，接着取旧第二页 | 暂无 |
+| 2. 收到变更通知 | 计数从 0 变为 1 | 暂无 |
+| 3. 旧第二页返回 | 它属于 0，连同旧第一页作废 | 暂无 |
+| 4. 从首页重来 | 收到 `query_order` 和新的 `query_receipt` | 两个工具同时可见 |
+| 另一条分支，最后一次请求超时 | 刷新失败 | 暂无，不能交付半份 |
+
+`fetch(cursor)` 在同一个已经核实的身份下请求一页。`cursor=None` 表示从头取。`draft` 只在当前刷新里使用，`names` 才是可对外提供的值。`asyncio.Lock` 使两次完整刷新轮流进行，通知处理不等待这把锁，否则会等到旧结果发布后才执行。
+
+<<< @/../examples/try_catalog_pages.py#refresh [try_catalog_pages.py · 分页的发布条件]
+
+```text
+([None, 'old', None, 'new'], ('query_order', 'query_receipt'))
+([None, 'old', None, 'new'], None)
+```
+
+左边列表是发给取页函数的四个游标，第二次出现 `None` 表示重新从首页开始。第一行得到新目录，第二行的最后一页超时，`names` 保持不可用。空元组则表示已经列举成功，只是没有工具。区分这两种情况可以避免错误提示“你没有权限”。
+
+::: details 可选 · 怎样稳定地让通知先于旧回包到达
+`requested` 用来确认第二页已请求，`release` 允许旧回包继续。两个事件排出了确定的顺序，无需猜网络延时。
+
+<<< @/../examples/try_catalog_pages.py [try_catalog_pages.py]
+:::
+
+这段是应用侧的合成取页实验，前面的单页实验才使用 MCP SDK 和本机服务。这里选择最多重列三次，刷新失败暂时不展示工具。协议定义[分页游标](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination)与[变更通知](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)，重列次数和失败后的显示办法由应用自己选。若没收到通知，本地代数不会变，真正执行时仍要重新授权。
+
 ## 已断开订阅，缓存里的入口还能用吗？
 
 `test_cached_listing_cannot_grant_execution` 故意没有订阅通知。服务下线后，界面可能还保留原工具。下面的对照说明执行鉴权、强制刷新和旁路读取分别解决什么问题。

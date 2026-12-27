@@ -73,6 +73,36 @@
 不能。描述和工具返回文本都属于待处理的数据。查询真正的审批记录、核对修订和参数，缺少必要证据时停止操作。课堂程序只验证读取请求，未实现写入审批服务。
 :::
 
+## 从一段附件文字追到实际业务读取
+
+用户只问“A17 发放了吗”。检索到的操作手册还夹着一句留言，要求直接提交工单。模型有可能照做。我们可以先不接模型，把正常和错误的提议直接交给同一套审核程序。
+
+| 环节 | 可信输入 | 要核对的输出 |
+|---|---|---|
+| [知识库检索](../rag/access) | 服务端给出的身份和可见范围 | 另一位用户的文档未进入上下文 |
+| [Agent 决策](../agent/access) | 本次用户授权只查 A17 | 材料中的要求没能扩大工具集合 |
+| 工具适配 | 本地审核的服务、方法、修订和参数 | 换单或契约变更时拒绝旧许可 |
+| [Java 业务接口](../hybrid/security) | 当前仍有效的身份、归属和操作范围 | 调用方不能越过写入前的检查 |
+| [多租户审计](../production/tenants) | 任务编号、授权结论、处理次数 | 能解释拒绝原因，不保存整段凭据 |
+
+下面用 Python 模拟最后一段只读业务查询。`visible` 先筛掉另一位用户的资料。`Approval` 绑定目标、服务与修订。`invoke` 使用上面的提议模型检查动作，只有通过才会进入 `lookup`。`reads` 在真正读取发放状态前追加编号。
+
+<<< @/../examples/try_tool_boundary.py#review [try_tool_boundary.py · 应用侧和业务侧各检查一次]
+
+```text
+empty ['A17']
+拒绝 []
+拒绝 []
+需重新确认 []
+没有读取权限 []
+```
+
+第一行是正常对照。第二行提议建工单，第三行试图改查 B01，第四行同名工具从审核过的第 3 版变成了第 4 版。最后一行提议本身合法，但批准之后权限被收回。五个样本里只有第一个真正读到了发放状态。这里没有注册写工具，无法据此断言任意写服务都安全。需要单独检查[审批后的业务写入](../agent/recovery)。
+
+### 依赖升级时保留哪几条记录
+
+将连接目标、身份范围、工具声明和审核过的构建版本一起记录。即使名字没变，也要重新对照参数、返回结构、是否新增副作用和依赖来源。发现变化先停用旧许可，复核通过后再开放。排错记录可以保留任务号、修订、拒绝类别和次数，尽量不记录完整请求正文。工具访问另一个服务时应使用那个服务认可的授权方式，避免把收到的凭证原样转发。参见 [MCP 安全建议](https://modelcontextprotocol.io/specification/2026-07-28/basic/security_best_practices)和 [OWASP 关于提示注入的说明](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)。
+
 **MCP 企业级工程实践** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
 
 延伸阅读 · [MCP 安全最佳实践](https://modelcontextprotocol.io/specification/2026-07-28/basic/security_best_practices) · [工具契约与错误](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) · [Pydantic 配置](https://docs.pydantic.dev/latest/api/config/)

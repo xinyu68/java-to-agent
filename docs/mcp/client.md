@@ -77,6 +77,12 @@ asyncio.run(example("p2"))
 
 `mcp_workshop/reader.py` 中的 `discover` 遵守同样的结束条件，只保留事先审核的工具。中途网络失败也不会返回半份名单。旧目录如何更新见[动态发现](./discovery)。
 
+## 每一页都合法，合起来仍可能有问题
+
+开始列举时有两个工具，第一页是订单，第二页是发放。读到第一页后管理员撤掉发放查询，再加入回执查询。握在手里的旧游标可能返回旧结果，也可能报错。游标是服务端提供的不透明值，客户端不要自己给它加一或猜测含义。
+
+这个问题和“同一游标重复出现”不同。即使只发了两次请求，拿到的目录也可能已经过期。下面进入[动态发现的双页实验](./discovery)，把通知安排在第二次请求和第二次响应之间。
+
 **Resources、Prompts 与 MCP Client** · [本篇目录](../catalog#mcp) · [实验环境与复现](../reference#mcp)
 
 延伸阅读 · [Python Client](https://py.sdk.modelcontextprotocol.io/client/) · [SDK 分页](https://py.sdk.modelcontextprotocol.io/advanced/pagination/) · [SDK 迁移指南](https://py.sdk.modelcontextprotocol.io/migration/)
