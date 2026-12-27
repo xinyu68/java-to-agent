@@ -156,6 +156,30 @@ data: ！
 真实代码在 `finally` 里关闭上游流、释放并发名额，捕获取消后继续向外传播。若模型任务由另一个工作进程独立运行，仅关闭本连接不会自动停掉推理，需明确发送取消信号或允许任务继续并保留回放。数据库连接何时归还可回看 [作用域实验](./depends)。
 :::
 
+## HTTP 都是 200，预览却只完成了一次
+
+把前面[预览接口](./async)的正常返回改为两条事件。`count` 告诉页面找到了几篇，`done` 才代表这次传输完整结束。`mode` 是教学用的情景开关，`Literal` 限制它只能是列出的三个词。`marks` 是每次请求独享的记录列表。`asyncio.Event().wait()` 故意等一个不会主动到来的信号，以便模拟首段之后客户端离开。
+
+<<< @/../examples/web/f11_boundary.py#endpoint [web/f11_boundary.py · 应用工厂]
+
+```text
+0 normal 422
+2 slow 504 entered read timeout
+2 pause 200 entered read count closed
+2 normal 200 entered read count done closed
+```
+
+- 第一行没有 `entered`，请求被参数校验拦下。
+- 第二行已经发起读取，首段还没送出，仍可用 504 表示失败。
+- 第三行先收到 `count`，客户端断开使生成器进入 `finally`。清理完成却没有 `done`，页面不应显示“预览已完成”。
+- 最后一行也有 `closed`，多出来的 `done` 才是关键差异。`closed` 在这个实验里只证明走到了清理位置。
+
+::: details 可选 · 四次输入怎样交给 FastAPI
+完整文件给应用传入 ASGI 2.3 格式的请求，记录 `http.response.start` 的状态码。只有停顿场景在收到第一段后发出 `http.disconnect`。这是确定性的应用层实验，没有远程服务或网络代理。`nonlocal` 用来更新外层函数的变量，`first` 是两个协程之间的通知信号。
+
+<<< @/../examples/web/f11_boundary.py [web/f11_boundary.py · PyCharm 可直接运行]
+:::
+
 ## 末尾多一个句号，游标怎么算
 
 回到本页最初的 JSON 事件协议。假如结果由“找到”“两篇”“文档”“。”四段构成，`len(words)` 是 4，编号上限和 `done.total` 都是 4。

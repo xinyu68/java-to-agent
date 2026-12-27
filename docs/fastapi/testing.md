@@ -30,6 +30,29 @@
 
 运行这个文件应看到 `3 passed`。后两项都返回了错误状态，但状态正好符合预期。若只删掉依赖替换那一行，第一项会得到 404，另两项仍会通过。
 
+## 看一次失败断言怎样缩小排查范围
+
+设想测试写了“HTTP 200 就显示完成”。[四条预览路径](./sse)中的 `pause` 会让这项测试通过，页面却只拿到第一条事件。把应用层的记录也作为判断条件，就能区分两种 200。
+
+```python [配套工程 · web/f11_boundary.py 的调用方]
+import asyncio
+from web.f11_boundary import request
+
+async def inspect():
+    for mode in ["pause", "normal"]:
+        status, marks = await request(2, mode)
+        print(status, "done" in marks, marks[-1])
+
+asyncio.run(inspect())
+```
+
+```text
+200 False closed
+200 True closed
+```
+
+在 PyCharm 看同一轮请求时，先看 `limit`，确认 2 已经通过校验。再看 `status`，它在响应开始时就已确定。最后看 `marks`，第一处差异出现在 `count` 后面。若两条记录都没有 `closed`，再去检查清理逻辑。这个判断顺序也适用于只有日志、无法挂断点的场合。
+
 ## 应该在哪一层测什么
 
 | 层次 | 典型用例 | 看什么 |

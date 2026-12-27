@@ -11,6 +11,7 @@ import pytest
         "f01_pipeline",
         "f04_contract",
         "f08_scope",
+        "f11_boundary",
         "f11_overlap",
         "f12_blocks",
         "f13_relations",

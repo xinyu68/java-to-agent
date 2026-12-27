@@ -320,6 +320,33 @@ except ValueError as error:
 
 这个 `preview` 只在初始化时计算一次。若之后允许修改标题，预览也需要同步更新，或者用[属性方法](./classes)在读取时重新计算。
 
+## 想把选项限制为两个词，怎么写
+
+`str` 能告诉人“这里传文字”，却没写清允许哪些文字。例如预览服务只约定两种显示方式，简短和详细。标准库 `typing` 中的 `Literal` 可以在方括号里列出确切取值。
+
+```python
+from typing import Literal
+
+def label(mode: Literal["short", "full"]) -> str:
+    if mode == "short":
+        return "简短"
+    if mode == "full":
+        return "详细"
+    return "无法识别"
+
+print(label("short"))
+print(label("full"))
+print(label("other"))
+```
+
+```text
+简短
+详细
+无法识别
+```
+
+最后一次是有意传错。PyCharm 可以根据注解提醒调用者，直接执行时 Python 仍然进了函数。末尾那句返回值来自我们写的分支。Java 中把参数声明成枚举，编译器会约束调用类型；这里传进去的仍是一个普通字符串。到第三篇，FastAPI 会主动读这些注解，在调用函数之前检查请求。
+
 ## 联合类型和泛型如何选
 
 前面的 `int | str` 表示一个位置允许两种类型。假如有个函数取列表第一项，传进整数列表就应该得到整数，传进标题列表就应该得到字符串。这里还要把输入和输出的类型**关联起来**。

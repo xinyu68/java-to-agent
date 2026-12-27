@@ -179,6 +179,40 @@ asyncio.run(main())
 
 读取函数只需清理时，用 `finally` 就够了。需要记录取消原因时，可以专门捕获 `asyncio.CancelledError`，记录后用单独的 `raise` 原样抛出。它继承自 `BaseException`，普通的 `except Exception` 不会接住它。强行吞掉取消还会干扰超时和任务组的收尾。
 
+## 等待方放弃后，已经开始的工作怎样了
+
+假设预览任务由另一个组件持有。页面只负责等它的结果，等待预算已经用光。`asyncio.shield` 把“取消这次等待”和“取消里面那个任务”分开。这里先用一道门挡住任务，最后显式开门并收取结果。
+
+```python
+import asyncio
+
+async def preview(ready):
+    await ready.wait()
+    return "找到两篇"
+
+async def main():
+    ready = asyncio.Event()
+    job = asyncio.create_task(preview(ready))
+    try:
+        async with asyncio.timeout(0):
+            await asyncio.shield(job)
+    except TimeoutError:
+        print("不再等", job.done(), job.cancelled())
+    ready.set()
+    print(await job)
+
+asyncio.run(main())
+```
+
+```text
+不再等 False False
+找到两篇
+```
+
+`Event` 初始是关着的，`wait()` 等 `set()` 把门打开。`timeout(0)` 在下一次事件循环调度时触发，省掉了靠睡眠猜顺序的步骤。两个 `False` 分别表示任务还没完成，也没有被取消。示例保留了 `job` 引用，并在最后等待它结束。直接等待尚未完成的任务通常会向它传递取消请求。
+
+只在有明确持有方和结束条件时才需要这种隔离。这个任务还在当前进程内，进程崩溃后不会自己恢复。后续[跨语言流式接口](../hybrid/stream-relay)中的调查有独立任务编号和持久记录，恢复依据也不同。
+
 ## 同组有一项真的出错时
 
 B 如果遇到无效编号，程序直接抛出 `ValueError`，任务组会请求取消尚未完成的 A，等 A 收尾，再把异常交给外层。组内可能有多项出错，Python 用 **ExceptionGroup** 把这类异常合在一起。`errors.exceptions` 可以取到这一组里的直接成员。

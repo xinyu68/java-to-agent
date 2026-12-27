@@ -57,6 +57,46 @@
 线程池和数据库连接池分别排队。增加线程却没有增加可用连接，可能只把等待从前者搬到后者。压测时分别记录等待借连接的时间、SQL 执行耗时和请求尾延迟。
 :::
 
+## 请求是在哪里停下的
+
+一个预览接口约定 `limit` 只能是 1 到 3。输入 0 时，理想情况是预览函数一次都没被调用。输入 2 时，参数合法，仍可能等不到下游结果。两种错误都没有正文预览，但要修的代码不同。
+
+```python [页面示例 · 可单独运行]
+import asyncio
+from typing import Annotated
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.testclient import TestClient
+
+app = FastAPI()
+steps = []
+
+@app.get("/preview")
+async def preview(limit: Annotated[int, Query(ge=1, le=3)]):
+    steps.append("entered")
+    try:
+        async with asyncio.timeout(0):
+            await asyncio.sleep(0)
+    except TimeoutError:
+        raise HTTPException(504, "预览超时") from None
+    return {"count": limit}
+
+with TestClient(app) as client:
+    for n in [0, 2]:
+        steps.clear()
+        response = client.get("/preview", params={"limit": n})
+        print(n, response.status_code, steps)
+```
+
+```text
+0 422 []
+2 504 ['entered']
+```
+
+`TestClient` 在本进程里向应用发请求，`params` 把字典放到问号后面。`Query(ge=1, le=3)` 表示至少 1、最多 3。`HTTPException` 的第一个参数是接口要返回的状态码，`from None` 让这次抛出只展示主动转换后的异常。
+
+先读 422 那行。连 `steps.append` 都没执行，排查重点是请求参数和类型声明。504 那行已经进入端点，例子用零等待预算和一次让出执行权来稳定触发超时。正常业务要根据实际耗时留出预算。后面[流式输出](./sse)再看第三种情况，用户已经收到内容才断线。
+
 ## 标签超时和没有标签怎么分开
 
 标题是必需的，标签只影响展示。这里用 `asyncio.Event` 表示一个迟迟没到的结果。没有人设置这个事件，等待会一直持续到 10 毫秒的期限。`asyncio.timeout` 在退出超时范围时抛出 `TimeoutError`，所以捕获写在范围外面。
