@@ -69,7 +69,7 @@ export default defineConfig({
     siteTitle: 'Java to Agent',
     nav: [
       { text: '首页', link: '/', activeMatch: '^/$' },
-      { text: '教程目录', link: '/catalog', activeMatch: '^/(catalog|basics/|engineering/|fastapi/|llm/|rag/|agent/|mcp/|multi/|production/|hybrid/|coding/|capstone/)' },
+      { text: '教程目录', link: '/catalog', activeMatch: '^/(catalog|' + sections.map(section => section.slug + '/').join('|') + ')' },
       { text: '问题速查', link: '/reference' },
       { text: '我的学习', link: '/library' },
     ],

@@ -104,4 +104,6 @@ with TemporaryDirectory() as folder:
 
 示例工程中的 `reconcile/delivery.md` 保留相同口径。若用作作品说明，教程提供的实现、本人验证过的行为和个人新增设计需要分开列出。公开内容只保留教学数据与可解释的结果，移除账号、本机路径和凭据。
 
+准备给同事交接时，可以对照[完整交付说明](../delivery/scope)，看看谁负责验收、哪些动作被排除、出了问题怎么退回。
+
 **项目交付与独立开发验收 · 31 / 32** · [本篇目录](../catalog#capstone) · [运行与复现](../reference#capstone) · [下载示例工程](/workshop.zip)

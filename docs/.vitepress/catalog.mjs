@@ -509,6 +509,29 @@ export const sections = [
       ['defense', '综合毕业设计与项目答辩'],
     ],
   },
+  {
+    slug: 'delivery',
+    title: '企业交付与项目答辩',
+    note: '给一段含糊的需求划出可验收的范围。跟着六组面试追问，从一句结论找到代码、证据和局限。',
+    skill: '用可复查的证据说明项目价值与设计取舍',
+    modules: {
+      1: '需求与交付',
+      2: '六组技术追问',
+      8: '项目表达与复盘',
+    },
+    chapters: [
+      ['scope', '从一句需求到一份交付说明'],
+      ['value', '业务价值如何验证，哪些收益还不能说'],
+      ['choices', '为什么不用规则，为什么要分两个服务'],
+      ['memory', '改口后会不会串单，工具由谁授权'],
+      ['evaluation', 'RAG 命中了，为什么答错了'],
+      ['operations', '调用量翻倍，成本和发布怎么查'],
+      ['review', 'AI 写的补丁通过测试就能合并吗'],
+      ['pitch', '同一个项目的 90 秒与 5 分钟介绍'],
+      ['incident', '沿一笔未知结果追到快照版本'],
+      ['mock', '模拟答辩与面试复盘'],
+    ],
+  },
 ]
 
 export const chapters = sections.flatMap(section =>

@@ -437,6 +437,7 @@ outline: [2, 2]
 | 逐步复现 | `checkpoints_reconcile.py` 里的 `STOP_AFTER` 可选 1–8 | 默认到第 8 步，REC-018 仍有 1000 分差额且已复核 |
 | 核对结果和评测 | `verify_reconcile.py` | 临时库内 10:05 等待、10:12 对齐，三组各 20 道开发题，MCP 回环可查三项工具 |
 | 比较调查路径 | `verify_reconcile_routes.py` | [两组各六题](./capstone/compare)，纯规则各 5/6，漏掉晚到依据。固定与动态各 6/6，保留逐题轨迹 |
+| 同样的时间条件下谁更好 | `verify_reconcile_cases.py` | [同等条件的对照](./capstone/compare)及[改口、故障和规则换版](./capstone/dataset) |
 | 跨日与退款 | `reconcile/boundaries.py` | [独立计算](./capstone/defense)，到达可见时刻才计入，退款重放后净额 8 000 分 |
 | 操作完整产品 | `main_reconcile.py` → [本机工作台](http://127.0.0.1:8022/) | 八个页面，导入 `reconcile/sample.csv` 两次，第二次识别四条重复。工作记录保存在本地 data 目录 |
 | 联调 Java 8 | IDEA 打开 `reconcile/java/pom.xml`，运行 `lab.LedgerService`，按[第 22 章](./capstone/integration)配置 Python 并启动 | 右键 `verify_reconcile_stack.py` 检查真实跨进程调用，也可配置 `RECON_MCP=1` |
@@ -446,6 +447,21 @@ outline: [2, 2]
 **网页演示** · [时间回放](./capstone/intro) · [双流水匹配](./capstone/match) · [规则版本](./capstone/rules) · [证据校验](./capstone/verify) · [调查图](./capstone/graph) · [复核恢复](./capstone/resume) · [三种方案](./capstone/compare) · [故障注入](./capstone/failure)
 
 工作台与静态教程相互独立。浏览器收藏和阅读进度不会重置本地数据库。`reconcile/assignments.md` 汇总反例，`reconcile/delivery.md` 收录可复核的交付记录。
+
+## 第十三篇 企业交付与项目答辩 {#delivery}
+
+六组追问都能单独阅读。答辩里的数字来自配套工程的合成样本。先看[一页交付说明](./delivery/scope)，再看[同一个项目的两种讲法](./delivery/pitch)。
+
+| 遇到的问题 | 在哪看答案 | 想核实证据时 |
+|---|---|---|
+| 为什么不用固定流程，省了多少 | [架构取舍](./delivery/choices) · [业务价值](./delivery/value) | `verify_reconcile_cases.py` 比对两组六题，展开 `routes` |
+| 为什么换单后旧审批无效 | [记忆与权限](./delivery/memory) | `try_order_switch.py` 查最终受理表 |
+| 怎样判断换模型后效果退化 | [分层评测](./delivery/evaluation) | `verify_reconcile.py` 区分检索与业务题 |
+| 调用量翻倍，账单要翻倍吗 | [重试与发布](./delivery/operations) | `try_gateway_trace.py` 查看 T4 的两层尝试 |
+| 有测试为什么还会改坏调用方 | [补丁审查](./delivery/review) | `try_contract_review.py` 对比两种参数绑定 |
+| 业务侧查不到，到底有没有到账 | [完整排错](./delivery/incident) | 轻量路径看报告，进程联调见[第十二篇](#capstone) |
+
+[模拟答辩](./delivery/mock)给出下一层追问和复盘示例，不需要启动配套服务。
 
 ## 示例版本与实测范围 {#versions}
 

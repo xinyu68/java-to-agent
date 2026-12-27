@@ -92,4 +92,6 @@ REC-020 在 10:20 超过了等待窗口。如果一份报告写了“确定缺�
 
 配套工程的 `reconcile/assignments.md` 汇集了常见反例，`reconcile/delivery.md` 留有交付记录。整篇项目使用合成数据，真实权限、写账、生产部署和线上效果都超出了这份演示的验证范围。
 
+继续阅读 · [六组项目追问与模拟答辩](../delivery/mock) · [90 秒概述和 5 分钟讲解](../delivery/pitch) · [一次快照异常的排查过程](../delivery/incident)
+
 **项目交付与独立开发验收 · 32 / 32** · [本篇目录](../catalog#capstone) · [运行与复现](../reference#capstone) · [下载示例工程](/workshop.zip)

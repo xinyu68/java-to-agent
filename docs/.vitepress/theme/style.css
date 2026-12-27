@@ -431,3 +431,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 @media (prefers-reduced-motion:reduce) {
   *, *::before, *::after { transition-duration:0s !important; }
 }
+
+.track.delivery { --tone:#7c3d89; --soft:#f8eafa; }
+.dark .track.delivery { --tone:#efb3fb; --soft:#422749; }
