@@ -107,6 +107,16 @@ for value in ("sent", "empty", "timeout"):
 恢复时节点从开头执行。把邮件通知直接放在 interrupt 前就可能重复发送。用单独节点和可去重的业务事件表示通知，复核节点只负责等待输入与解释决定。参见 [LangGraph 中断](https://docs.langchain.com/oss/python/langgraph/interrupts)。
 :::
 
+## 两次复核时，两笔订单恰好都符合条件
+
+只检查“还没发放”无法发现用户已经换单。`try_order_switch.py` 先用 `current(path)` 读出本会话最新的任务和订单，再用 `config(task)` 找到对应线程。没有中断时直接返回已知状态。`Command(resume=decision)` 把这次回答送进选中的中断点。
+
+<<< @/../examples/try_order_switch.py#resume [try_order_switch.py · 提交前核对任务]
+
+先后申请 A17 和 A18，随后批准第一份时，函数第一行就会返回 `expired`。批准第二份才会进入图。若对第二份先明确拒绝，结果为 `rejected`，随后再按批准仍读到原来的拒绝结果。想重新申请应建立新任务。
+
+还有一个时间窗口。检查当前任务时用户尚未改口，写入前却已经换单。[下一页](./recovery)把最后一次核对放到业务写入事务里。
+
 ## 如果复核人点了拒绝
 
 只有精确匹配 `approve` 的决定才能通过本页第一个示例。“false”即使是非空字符串，也不能作为同意的依据。完整流程收到 `reject` 后直接结束，状态为 `rejected`，只有挂起前的一次发放查询，没有第二次读取，也不会创建工单。
