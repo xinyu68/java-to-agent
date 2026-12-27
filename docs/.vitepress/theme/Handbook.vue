@@ -17,7 +17,10 @@ const resume = computed(() => {
   return chapters.slice(last + 1).find(item => !reading.done.includes(item.link))
     || chapters.find(item => !reading.done.includes(item.link)) || chapters[last]
 })
-const linkTo = path => withBase(path + '.html')
+function linkTo(path) {
+  const [page, anchor] = path.split('#')
+  return withBase(page + '.html') + (anchor ? '#' + anchor : '')
+}
 const unfinished = section => section.chapters.find(([slug]) =>
   !reading.done.includes('/' + section.slug + '/' + slug)) || section.chapters[0]
 const tab = ref('saved')
@@ -27,7 +30,9 @@ const shortcuts = [
   ['环境配置', '在 PyCharm 里选择解释器', '/basics/pycharm'],
   ['请求校验', '怎么定位 422 参数错误？', '/fastapi/constraints'],
   ['并发调用', '多个请求怎样同时等待？', '/engineering/asyncio'],
-  ['检索实验', '比较四种检索结果', '/rag/hybrid']
+  ['检索实验', '比较四种检索结果', '/rag/hybrid'],
+  ['业务排查', '支付未知，可以开工单吗？', '/reference#payment-unknown'],
+  ['项目答辩', '为什么不用固定流程？', '/delivery/choices']
 ]
 </script>
 
