@@ -156,6 +156,8 @@ API 把追踪头写入任务行，Worker 在接管时提取它。验收脚本使
 
 `tests/test_production.py` 还覆盖两种交错。审批方刚读到 RUNNING 时，Worker 把任务更新到 WAITING_APPROVAL，早到的批准得到冲突，重新读取后才能批准。另一条路径在首单保存后完成取消，Worker 在下一次状态检查停下，任务保持 CANCELLED。
 
+主线项目到这里已经完整。需要处理第二种业务时，可以继续看[多业务网关选修](./platform)。准备从 Java 后端接入时，可以直接去[第十篇的技术路线](../hybrid/intro)。
+
 **部署、发布与生产实战** · [本篇目录](../catalog#production) · [实验环境与复现](../reference#production)
 
 延伸阅读 · [PostgreSQL 行锁与 SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html) · [Redis 事务](https://redis.io/docs/latest/develop/using-commands/transactions/) · [SQLAlchemy 连接和事务](https://docs.sqlalchemy.org/en/20/core/connections.html) · [本机部署](./compose)

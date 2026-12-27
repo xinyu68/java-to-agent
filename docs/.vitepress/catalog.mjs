@@ -327,7 +327,7 @@ export const sections = [
   {
     slug: 'production',
     title: 'AI 应用生产级工程化',
-    note: '将调查助手拆成 API 和独立 Worker，演练任务恢复、模型降级、调用追踪和版本回滚。',
+    note: '将调查助手拆成 API 和独立 Worker，演练恢复、降级与回滚。篇末选修用两种业务对照资源争用和灰度发布。',
     skill: '可恢复、可观测的 AI 调查服务',
     modules: {
       1: 'AI 应用生产架构设计',
@@ -336,6 +336,7 @@ export const sections = [
       13: '高并发、可靠性与安全治理',
       17: 'AI 可观测性与质量保障',
       21: '部署、发布与生产实战',
+      25: '选修 · 多业务模型网关与平台治理',
     },
     chapters: [
       ['intro', '从 AI Demo 到生产级应用'],
@@ -362,6 +363,10 @@ export const sections = [
       ['runtime', '服务运行与生产运维'],
       ['rollout', 'CI/CD、灰度发布与版本回滚'],
       ['workshop', '综合实战 · 可持续运行的企业级 AI 调查服务'],
+      ['platform', '在线助手和批量评测怎样共用网关'],
+      ['queues', '两个执行位怎样分，谁会等得更久'],
+      ['metering', '分业务核账与流式中断处理'],
+      ['migration', '回放新旧路由，验证灰度与回退'],
     ],
   },
   {

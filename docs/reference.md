@@ -12,7 +12,7 @@ outline: [2, 2]
 
 [前三篇运行入口与故障排查](#extension) · [异步数据库](./fastapi/async-orm) · [迁移](./fastapi/migrations) · [鉴权](./fastapi/oauth)
 
-[支付未知](#payment-unknown) · [Java 工具回调](./hybrid/tools) · [面对面解释项目](./delivery/mock)
+[支付未知](#payment-unknown) · [Java 工具回调](./hybrid/tools) · [面对面解释项目](./delivery/mock) · [按问题找回放脚本](#case-index)
 
 ## 支付未知，为什么不能按未支付处理 {#payment-unknown}
 
@@ -405,6 +405,16 @@ outline: [2, 2]
 
 默认入口使用临时 SQLite、fakeredis、内存追踪和模拟供应商。需要单独验证真实 PostgreSQL 时，可在 Windows x64 的 Python 3.12 环境安装 `production/requirements.txt`，运行 `verify_production_pg.py`。该脚本通过 pgserver 创建临时数据库，Redis 仍用替身。其他平台可用 Compose。两种网络实验共用本机 8019 端口，请一次只启动一套。所有身份和审批回执仅供教学。
 
+### 两个业务争用网关，要先查哪里 {#platform}
+
+第九篇 25–28 章是独立选修。直接运行 `verify_platform.py`，不启动 Worker、数据库、外部模型或容器。它使用合成时钟与两套单独的计量规则。
+
+| 症状 | 对照入口 |
+|---|---|
+| 批量任务占满两个位置，在线请求超时 | [身份与业务约束](./production/platform) · [逐拍查看队列](./production/queues) |
+| 中断后只留下半句，费用为什么未知 | [按业务核对每一次尝试](./production/metering) |
+| 请求成功率没变，任务通过率降低 | [新旧路由与切回时刻](./production/migration) |
+
 ## 第十篇 Java 与 Python 混合 AI 应用架构 {#hybrid}
 
 **先从一个问题入手。** 手机可以直接做[架构选型](./hybrid/choices)、[跟踪 ChatClient](./hybrid/chat)、[校验跨语言请求](./hybrid/contract)、[模拟 SSE 断开](./hybrid/stream-relay)、[重试预算](./hybrid/resilience)和[分布式追踪](./hybrid/tracing)。实验用浏览器本地数据，不会访问你的业务服务。
@@ -505,6 +515,27 @@ outline: [2, 2]
 | 已有其他服务 | `try_local_provider.py` 默认使用模拟传输。显式选择[Ollama](./inference/ollama)或 [vLLM](./inference/serving)才会请求相应的本机端口 |
 
 本地验证范围为 Windows x64、CPU、ONNX Runtime 1.32.0、两种固定导出。下载包没有模型文件。没有对 GPU、Ollama、vLLM 或外部托管服务做性能测试。
+
+## 按业务问题找回放脚本 {#case-index}
+
+[下载示例工程](/workshop.zip)的根目录也有这份索引。下列入口安装基础依赖后可独立运行，使用教学样本，不要求单独启动 Java、容器或外部模型。只看结果时，直接打开第一列的章节。
+
+| 正在查什么 | PyCharm 入口 | 看哪些结果 |
+|---|---|---|
+| [为什么下次提问还带着旧回执](./llm/context) | `try_context_packet.py` | 比较消息筛选、预算和提示版本 |
+| [文档换版后引用错了行](./rag/updates) | `try_table_release.py` | 核对表格、脚注、索引和回滚 |
+| [任务通过率和工具选择率为什么不同](./agent/evaluation) | `try_agent_audit.py` | 按轨迹区分提议、拦截和执行 |
+| [撤回的偏好还会不会被发送](./agent/memory) | `try_memory_view.py` | 看撤回之后的新消息 |
+| [换单后旧审批迟到了](./agent/recovery) | `try_order_switch.py` | 两个进程核对当前目标和受理表 |
+| [目录翻页时工具被撤回](./mcp/discovery) | `try_catalog_pages.py` | 比较迟到的旧回包和刷新结果 |
+| [文档里夹着写入指令](./mcp/safety) | `try_tool_boundary.py` | 区分内容、提议、权限和读取次数 |
+| [并行分支中断后谁会重跑](./multi/recovery) | `try_multi_restart.py` | 支付、发放和报告分开计数 |
+| [请求量不变，费用为什么可能增加](./production/tracing) | `try_gateway_trace.py` | 展开跨层重试与缺失回执 |
+| [为什么批量评测拖慢了在线问答](./production/queues) | `verify_platform.py` | 对照队列、账单和模型切回 |
+| [一个位置参数怎样使查询变成空页](./coding/review) | `try_contract_review.py` | 比较旧调用、兼容签名和中断恢复 |
+| [给固定流程相同条件后还差多少](./capstone/compare) | `verify_reconcile_cases.py` | 读取同一组路径的报告和挑战样本 |
+| [退款订单怎么算，何时不出报告](./data/intro) | `verify_data_agent.py` | 临时经营数据与受限查询 |
+| [暂时没有模型，怎样检查流式协议](./inference/local) | `verify_inference.py` | 只做本机协议回放，模型用量为空 |
 
 ## 示例版本与实测范围 {#versions}
 
