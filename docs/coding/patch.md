@@ -46,6 +46,30 @@
 
 <<< @/../examples/coding/mini/runner.py
 
+## 语法检查通过，旧页面却空了
+
+前面的补丁将新参数放在末尾。现在单独考察另一种容易通过审查的写法，把有默认值的 `status` 插到 `limit` 前面，再给 `limit` 一个默认值。两份实现都先筛身份和状态，最后取前几条，唯一要观察的是参数顺序。
+
+`signature` 来自标准库 `inspect`，能读出函数的参数声明。`bind` 按实际调用规则把值对应到参数名，尚未执行函数体。`binding.arguments` 只列显式绑定的参数，所以未传的 `limit` 用 `get` 读取时是 `None`，真正执行时用的是默认值 20。
+
+<<< @/../examples/try_contract_review.py#calls [try_contract_review.py · 两个签名和两种旧调用]
+
+```python [配套工程 · 比较入口]
+from try_contract_review import broken, compare, compatible
+
+for method in (broken, compatible):
+    print(method.__name__, *compare(method))
+```
+
+```text
+broken None 2 [] ['03', '02']
+compatible 2 None ['03', '02'] ['03', '02']
+```
+
+从方法名往右，依次是原位置调用显式传给 `limit` 和 `status` 的值、位置调用的结果、具名调用的结果。第一行把数字 2 当作状态，数据里只有 `OPEN` 与 `DONE`，所以得到空列表。只运行 `limit=2` 的测试，两份实现都会通过。
+
+一个更可靠的回归断言是旧的两种调用均要按原顺序返回 03、02。然后再看用户新要求的 `DONE` 筛选是否返回 02、01。两类证据互相独立。
+
 ## 把候选和测试放在不同的位置
 
 `CHECK` 保存的是作者编写的固定验证程序。它通过 `runpy.run_path` 加载临时目录中的教学函数。先检查内容是否为原始版本或两种受控候选，再启动子进程。不能把这个执行器直接拿来运行自由生成的 Python 文件。

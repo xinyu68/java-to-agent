@@ -98,6 +98,12 @@ print("两处都修复", page(True, True))
 
 第一行的唯一名额被 Bob 占走。第二行已经排除了 Bob，但 02 和 03 的排序键一样，保留了原输入次序。把这两个反例分开，就能判断一份补丁到底修到了哪一步。
 
+## 一条可以直接交给修改者的评审意见
+
+> 原调用 `list_tasks(rows, "alice", 2)` 的第三个参数控制返回条数。新签名把它绑定到 `status`，导致原本返回 03、02 的查询变为空列表。请将新增的可选参数置于 `limit` 之后，并保留位置和具名两类旧调用的断言。动态转发的目标仍待核实。
+
+这条意见指出具体输入、预期、实际结果、改动点与剩余风险。仅写“注意兼容性”会把定位工作全部交还给作者。可在[两份签名的对照](./patch)核对失败，在[中断交接](./handoff)核对测试之后文件是否已经变化。
+
 **AI Code Review 与自动化测试** · [本篇目录](../catalog#coding) · [实验环境与复现](../reference#coding)
 
 延伸阅读 · [Git Diff 的比较范围](https://git-scm.com/docs/git-diff) · [PostgreSQL 排序与分页](https://www.postgresql.org/docs/current/queries-limit.html) · [GitHub Copilot 代码审查](https://docs.github.com/en/copilot/concepts/agents/code-review)
