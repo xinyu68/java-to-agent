@@ -31,6 +31,12 @@ Java 的 `/v2/business/{order}` 只供独立日期快照对照，要求首行带
 
 真实模型仅在为本机工作台显式配置 `RECON_LIVE=1`、`RECON_MODEL` 和 `RECON_API_KEY` 后尝试调用，可选 `RECON_BASE_URL` 指向支持本项目结构化输出的服务。不要写进源码。可能产生费用且会发送问题和合成证据。评测面板始终离线，实际模型实验另用 evaluate.run("smoke", live=True)，注意费用和端点能力。
 
+## 单独复核一份离线对照
+
+在 PyCharm 运行上级目录的 `verify_reconcile_cases.py`。它只用临时库，输出 `review-v2` JSON。`intake` 是选单与改口，`investigation` 是回执和版本，`approval` 调用独立订单示例，`feedback` 回放三笔筛选反例。`routes` 分别给两组六题加上同等条件的固定流程 `timed`。原固定流程每组 12 个逻辑动作，带时间判断的固定流程和离线 Agent 都是 11。每组两侧读取数都是 6。`live` 与 `cost` 的空值表示没有实模与费用测量。
+
+`reconcile/intake.py` 接收已确认的编号。工作台仍按单笔调查，未增加自然语言猜单或交易写入。
+
 ## 练习与限制
 
 把 [独立练习](assignments.md) 复制到自己的练习区。保留输入、预期、一次失败和回归结果。看到 holdout 的答案并据此调参后要补新题。[交付检查表](delivery.md) 用于记录环境和证据。

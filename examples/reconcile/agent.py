@@ -48,7 +48,7 @@ def route(s, gateway):
             return "report"
         rows = s["observations"]["business"]
         late = any(row["visible"] > row["occurred"] for row in rows)
-        if s["mode"] == "workflow" or (s["mode"] == "agent" and late):
+        if s["mode"] == "workflow" or (s["mode"] in ("timed", "agent") and late):
             return "visibility"
         return "report"
     remaining = [key for key in ("account", "business") if key not in s["observations"]]
@@ -72,7 +72,7 @@ def ask(db, *, order=None, rule_code=None, mode="agent", question="",
         tenant="demo-a", day="2026-03-01", at="10:05"):
     if order is not None:
         return investigate(db, order, at, tenant=tenant, mode=mode, question=question, day=day)
-    if mode not in ("rules", "workflow", "agent"):
+    if mode not in ("rules", "workflow", "timed", "agent"):
         raise ValueError("未知的调查模式")
     actions = ["rules"] if rule_code else []
     doc = rules.by_code(rule_code, tenant, day, db=db) if rule_code else None
@@ -277,7 +277,7 @@ def investigate(
     diagnostics=None,
 ):
     started = perf_counter()
-    if mode not in ("agent", "workflow", "rules") or fault not in (
+    if mode not in ("agent", "workflow", "timed", "rules") or fault not in (
         "",
         "timeout",
         "model",

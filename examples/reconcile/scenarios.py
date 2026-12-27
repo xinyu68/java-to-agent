@@ -82,11 +82,11 @@ def judge(case, result, mode):
 # endregion judge
 
 
-def run(split):
+def run(split, modes=("rules", "workflow", "agent")):
     cases = {"dev": DEV, "holdout": HOLDOUT}[split]
     reports = []
     with TemporaryDirectory() as tmp:
-        for mode in ("rules", "workflow", "agent"):
+        for mode in modes:
             db = Path(tmp) / f"{mode}.db"
             ledger.seed(db)
             if split == "holdout":
@@ -100,11 +100,13 @@ def run(split):
                     "status": result["status"], "state": result["state"],
                     "tools": result["tools"], "evidence": result["evidence"],
                     "rule": result["rule"], "extra_rule": result.get("extra_rule", ""),
+                    "summary": result["summary"], "model_attempts": result.get("attempts", 0),
                     "ok": not reason, "reason": reason,
                 })
             totals = Counter(tool for row in entries for tool in row["tools"])
             reports.append({
-                "split": split, "mode": mode, "strategy_version": VERSION,
+                "split": split, "mode": mode,
+                "strategy_version": "routes-timed-v2" if mode == "timed" else VERSION,
                 "passed": sum(row["ok"] for row in entries), "total": len(entries),
                 "ledger_reads": sum(totals[key] for key in BOTH),
                 "actions": totals.total(), "cases": entries,
